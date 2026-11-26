@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {
+  curveValue,
+  evaluate,
+  mapRange,
+  scheduleOn,
+  segmentText,
+  simTemp,
+  thermostatNext,
+  validate
+} from "./logic.mjs";
+
+const def = JSON.parse(fs.readFileSync(new URL("./default.json", import.meta.url), "utf8"));
+
+assert.equal(validate(def), "");
+assert.equal(curveValue(def.blocks[0].points, 360), 0);
+assert.equal(curveValue(def.blocks[0].points, 540), 50);
+assert.equal(curveValue(def.blocks[0].points, 720), 100);
+assert.equal(curveValue(def.blocks[0].points, 900), 100);
+assert.equal(curveValue(def.blocks[0].points, 1080), 100);
+assert.equal(curveValue(def.blocks[0].points, 1170), 50);
+assert.equal(curveValue(def.blocks[0].points, 1260), 0);
+assert.equal(curveValue(def.blocks[0].points, 200), 0);
+assert.equal(curveValue(def.blocks[0].points, 1400), 0);
+
+assert.equal(segmentText(def.blocks[0].points, 120), "Do 06:00 drží 0 %");
+assert.equal(segmentText(def.blocks[0].points, 540), "06:00–12:00 stoupá");
+assert.equal(segmentText(def.blocks[0].points, 900), "12:00–18:00 drží 100 %");
+assert.equal(segmentText(def.blocks[0].points, 1170), "18:00–21:00 klesá");
+assert.equal(segmentText(def.blocks[0].points, 1300), "Od 21:00 drží 0 %");
+
+let on = false;
+on = thermostatNext(on, 23, 24, 0.5, "heat", 5, 40);
+assert.equal(on, true);
+on = thermostatNext(on, 24, 24, 0.5, "heat", 5, 40);
+assert.equal(on, true);
+on = thermostatNext(on, 24.5, 24, 0.5, "heat", 5, 40);
+assert.equal(on, false);
+on = thermostatNext(on, 24, 24, 0.5, "heat", 5, 40);
+assert.equal(on, false);
+on = thermostatNext(on, 23.5, 24, 0.5, "heat", 5, 40);
+assert.equal(on, true);
+
+on = false;
+on = thermostatNext(on, 26, 25, 0.5, "cool", 5, 40);
+assert.equal(on, true);
+on = thermostatNext(on, 24.4, 25, 0.5, "cool", 5, 40);
+assert.equal(on, false);
+on = thermostatNext(on, 4, 25, 0.5, "cool", 5, 40);
+assert.equal(on, false);
+
+assert.equal(scheduleOn([{ start: 1320, end: 360 }], 1380), true);
+assert.equal(scheduleOn([{ start: 1320, end: 360 }], 180), true);
+assert.equal(scheduleOn([{ start: 1320, end: 360 }], 720), false);
+assert.equal(scheduleOn([{ start: 1320, end: 360 }], 360), false);
+assert.equal(scheduleOn([{ start: 1320, end: 360 }], 1320), true);
+
+assert.equal(mapRange(22, 22, 32, 0, 100), 0);
+assert.equal(mapRange(27, 22, 32, 0, 100), 50);
+assert.equal(mapRange(32, 22, 32, 0, 100), 100);
+assert.equal(mapRange(10, 22, 32, 0, 100), 0);
+
+const mem = {};
+const at9 = evaluate(def, 9 * 3600, 0, mem);
+assert.ok(Math.abs(at9.pwm1.out - 50) < 0.001);
+assert.equal(at9.temp1.valid, true);
+assert.equal(at9.temp1.temp, simTemp(0));
+assert.equal(at9.therm1.output, true);
+
+const clash = structuredClone(def);
+clash.blocks[2].pin = 4;
+assert.match(validate(clash), /GPIO 4/);
+
+const sensors = structuredClone(def);
+sensors.blocks.push({
+  id: "ph1", kind: "sensor", name: "pH", appearance: "cislo", pinned: true, order: 3,
+  pin: 1, pin2: -1, source: "ph", metric: "value", offset: 0, v4: 3, v7: 2.5, scale: 1, kh: 4
+});
+sensors.blocks.push({
+  id: "hum1", kind: "sensor", name: "Vlhkost", appearance: "cislo", pinned: true, order: 4,
+  pin: 7, pin2: -1, source: "dht22", metric: "hum", offset: 0, v4: 3, v7: 2.5, scale: 1, kh: 0
+});
+sensors.blocks.push({
+  id: "lux1", kind: "sensor", name: "Lux", appearance: "cislo", pinned: true, order: 5,
+  pin: 8, pin2: 9, source: "bh1750", metric: "value", offset: 0, v4: 3, v7: 2.5, scale: 1, kh: 0
+});
+sensors.blocks.push({
+  id: "oled", kind: "display", name: "Displej", appearance: "cislo", pinned: true, order: 6,
+  pin: 8, pin2: 9, source: "ssd1306"
+});
+assert.equal(validate(sensors), "");
+sensors.blocks.push({
+  id: "lux2", kind: "sensor", name: "Další lux", appearance: "cislo", pinned: true, order: 7,
+  pin: 10, pin2: 11, source: "veml7700", metric: "value", offset: 0, v4: 3, v7: 2.5, scale: 1, kh: 0
+});
+assert.match(validate(sensors), /I2C/);
+
+const linked = structuredClone(def);
+linked.blocks.push({
+  id: "motor", kind: "digital_out", name: "Voda", appearance: "spinac", pinned: true, order: 5,
+  pin: 6, on: false, activeLow: false
+});
+linked.blocks.push({
+  id: "r1", kind: "rule", name: "Horko", appearance: "veta", pinned: true, order: 6, pin: -1, join: "and",
+  when: [{ id: "temp1", op: "gt", value: 26, not: false }],
+  then: [{ id: "pwm1", act: "pwm", value: 50 }, { id: "motor", act: "on" }],
+  else: [{ id: "pwm1", act: "pwm", value: 100 }, { id: "motor", act: "off" }]
+});
+assert.equal(validate(linked), "");
+const cool = evaluate(linked, 12 * 3600, 0, {});
+assert.equal(cool.r1.valid, true);
+assert.equal(cool.r1.output, false);
+assert.equal(cool.pwm1.out, 100);
+assert.equal(cool.motor.output, false);
+const warm = evaluate(linked, 12 * 3600, 30, {});
+assert.equal(warm.r1.output, true);
+assert.equal(warm.pwm1.out, 50);
+assert.equal(warm.motor.output, true);
+const held = structuredClone(linked);
+held.blocks[0].manual = true;
+held.blocks[0].manualValue = 10;
+const manual = evaluate(held, 12 * 3600, 30, {});
+assert.equal(manual.pwm1.out, 10);
+assert.equal(manual.motor.output, true);
+const blind = structuredClone(linked);
+blind.blocks.find((b) => b.id === "temp1").source = "ds18b20";
+const missing = evaluate(blind, 9 * 3600, 0, {});
+assert.equal(missing.r1.valid, false);
+assert.ok(Math.abs(missing.pwm1.out - 50) < 0.001);
+const either = structuredClone(linked);
+const rule = either.blocks.find((b) => b.id === "r1");
+rule.join = "or";
+rule.when.push({ id: "motor", op: "on", not: true });
+const orCool = evaluate(either, 12 * 3600, 0, {});
+assert.equal(orCool.r1.output, true);
+assert.equal(orCool.motor.output, true);
+
+const memRs = {};
+const rs = structuredClone(linked);
+const rsRule = rs.blocks.find((b) => b.id === "r1");
+rsRule.join = "rs";
+rsRule.when = [{ id: "temp1", op: "gt", value: 26, not: false }];
+rsRule.reset = [{ id: "temp1", op: "lt", value: 24, not: false }];
+rsRule.then = [{ id: "pwm1", act: "pwm", value: 50 }];
+rsRule.else = [{ id: "pwm1", act: "pwm", value: 100 }];
+rs.blocks.push({
+  id: "r2", kind: "rule", name: "Voda", appearance: "veta", pinned: true, order: 7, pin: -1, join: "and",
+  when: [{ id: "r1", op: "on", not: false }, { id: "temp1", op: "gt", value: 26, not: false }],
+  then: [{ id: "motor", act: "on" }],
+  else: [{ id: "motor", act: "off" }]
+});
+assert.equal(validate(rs), "");
+const hot = evaluate(rs, 12 * 3600, 30, memRs);
+assert.equal(hot.r1.output, true);
+assert.equal(hot.pwm1.out, 50);
+assert.equal(hot.motor.output, true);
+const heldQ = evaluate(rs, 12 * 3600, 10, memRs);
+assert.equal(heldQ.r1.output, true);
+assert.equal(heldQ.pwm1.out, 50);
+assert.equal(heldQ.motor.output, false);
+const cleared = evaluate(rs, 12 * 3600, 0, memRs);
+assert.equal(cleared.r1.output, false);
+assert.equal(cleared.pwm1.out, 100);
+const xorCfg = structuredClone(linked);
+const xor = xorCfg.blocks.find((b) => b.id === "r1");
+xor.join = "xor";
+xor.when = [{ id: "temp1", op: "gt", value: 26, not: false }, { id: "motor", op: "on", not: false }];
+assert.equal(evaluate(xorCfg, 12 * 3600, 30, {}).r1.output, true);
+xorCfg.blocks.find((b) => b.id === "motor").on = true;
+assert.equal(evaluate(xorCfg, 12 * 3600, 30, {}).r1.output, false);
+
+const back = structuredClone(linked);
+const backRule = back.blocks.find((b) => b.id === "r1");
+backRule.then = [{ id: "pwm1", act: "pwm", value: 50 }, { id: "motor", act: "on" }];
+backRule.else = [{ id: "motor", act: "off" }, { id: "pwm1", act: "own" }];
+assert.equal(validate(back), "");
+const restored = evaluate(back, 12 * 3600, 0, {});
+assert.equal(restored.pwm1.out, 100);
+assert.equal(restored.motor.output, false);
+const dimmed = evaluate(back, 12 * 3600, 30, {});
+assert.equal(dimmed.pwm1.out, 50);
+assert.equal(dimmed.motor.output, true);
+const morning = evaluate(back, 9 * 3600, 0, {});
+assert.equal(morning.pwm1.out, 50);
+
+console.log("logic ok");

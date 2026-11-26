@@ -1,0 +1,7 @@
+node_modules/
+firmware/.pio/
+firmware/src/web_page.h
+firmware/src/baked_config.h
+firmware/baked.json
+host/project.json
+host/node_modules/

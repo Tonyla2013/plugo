@@ -1,0 +1,697 @@
+#include "config.h"
+
+#include <ArduinoJson.h>
+#include <LittleFS.h>
+#include <algorithm>
+
+#include "baked_config.h"
+
+AppConfig gCfg;
+static bool fsOk = false;
+static bool savePending = false;
+static uint32_t saveAt = 0;
+
+Block::Block()
+    : kind(Kind::DigitalOut),
+      pinned(true),
+      order(0),
+      x(-1),
+      y(-1),
+      w(-1),
+      h(-1),
+      pin(-1),
+      pin2(-1),
+      freq(5000),
+      invert(false),
+      manual(false),
+      manualValue(0),
+      on(false),
+      activeLow(false),
+      offset(0),
+      metric("value"),
+      v4(3.0f),
+      v7(2.5f),
+      scale(1.0f),
+      kh(0),
+      target(24),
+      hysteresis(0.5f),
+      tmin(5),
+      tmax(40),
+      inMin(22),
+      inMax(32),
+      outMin(0),
+      outMax(100),
+      join("and") {}
+
+const char *kindName(Kind kind) {
+  switch (kind) {
+    case Kind::PwmCurve: return "pwm_curve";
+    case Kind::PwmMap: return "pwm_map";
+    case Kind::DigitalOut: return "digital_out";
+    case Kind::DigitalSchedule: return "digital_schedule";
+    case Kind::Temperature: return "temperature";
+    case Kind::Thermostat: return "thermostat";
+    case Kind::Sensor: return "sensor";
+    case Kind::Display: return "display";
+    case Kind::Rule: return "rule";
+  }
+  return "digital_out";
+}
+
+static bool kindFrom(const char *name, Kind &kind) {
+  if (!name) return false;
+  if (!strcmp(name, "pwm_curve")) { kind = Kind::PwmCurve; return true; }
+  if (!strcmp(name, "pwm_map")) { kind = Kind::PwmMap; return true; }
+  if (!strcmp(name, "digital_out")) { kind = Kind::DigitalOut; return true; }
+  if (!strcmp(name, "digital_schedule")) { kind = Kind::DigitalSchedule; return true; }
+  if (!strcmp(name, "temperature")) { kind = Kind::Temperature; return true; }
+  if (!strcmp(name, "thermostat")) { kind = Kind::Thermostat; return true; }
+  if (!strcmp(name, "sensor")) { kind = Kind::Sensor; return true; }
+  if (!strcmp(name, "display")) { kind = Kind::Display; return true; }
+  if (!strcmp(name, "rule")) { kind = Kind::Rule; return true; }
+  return false;
+}
+
+static bool pinOk(int pin) {
+  static const int kPins[] = {1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47, 48};
+  for (int p : kPins) if (p == pin) return true;
+  return false;
+}
+
+static float clampRange(float v, float lo, float hi) {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
+}
+
+static int readLay(JsonObject item, const char *key, int lo, int hi) {
+  if (item[key].isNull()) return -1;
+  int value = item[key] | -1;
+  if (value < 0) return -1;
+  return (int)clampRange(value, lo, hi);
+}
+
+static String cleanText(const char *in, size_t maxLen) {
+  String out;
+  if (!in) return out;
+  for (size_t i = 0; in[i] && out.length() < maxLen; i++) {
+    unsigned char c = (unsigned char)in[i];
+    if (c >= 32) out += (char)c;
+  }
+  return out;
+}
+
+static bool validId(const String &id) {
+  if (id.length() < 1 || id.length() > 16) return false;
+  for (unsigned i = 0; i < id.length(); i++) {
+    char c = id[i];
+    bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+static bool validLook(const String &look) {
+  if (look.length() < 1 || look.length() > 16) return false;
+  for (unsigned i = 0; i < look.length(); i++) {
+    char c = look[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+  }
+  return true;
+}
+
+static const char *defaultLook(Kind kind) {
+  switch (kind) {
+    case Kind::PwmCurve: return "graf";
+    case Kind::PwmMap: return "cislo";
+    case Kind::Temperature: return "cislo";
+    case Kind::Thermostat: return "termostat";
+    case Kind::Sensor: return "cislo";
+    case Kind::Display: return "cislo";
+    case Kind::Rule: return "veta";
+    default: return "spinac";
+  }
+}
+
+enum class PinUse : uint8_t { None, Exclusive, SharedDht, I2c };
+
+static bool knownSensor(const char *source) {
+  if (!source) return false;
+  static const char *ok[] = {"dht11", "dht22", "sht31", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"};
+  for (const char *s : ok) if (!strcmp(source, s)) return true;
+  return false;
+}
+
+static PinUse pinUse(const Block &b) {
+  if (b.kind == Kind::Rule) return PinUse::None;
+  if (b.kind == Kind::Display) return PinUse::I2c;
+  if (b.kind == Kind::Temperature) return b.source == "ds18b20" ? PinUse::Exclusive : PinUse::None;
+  if (b.kind == Kind::Sensor) {
+    if (b.source == "dht11" || b.source == "dht22") return PinUse::SharedDht;
+    if (b.source == "sht31" || b.source == "bh1750" || b.source == "veml7700" || b.source == "vl53l0x" || b.source == "vl53l1x" || b.source == "as7341") return PinUse::I2c;
+    if (b.source == "ph" || b.source == "tds" || b.source == "ntc") return PinUse::Exclusive;
+    return PinUse::None;
+  }
+  return PinUse::Exclusive;
+}
+
+static bool isTempInput(const Block &b) {
+  if (b.kind == Kind::Temperature) return true;
+  if (b.kind != Kind::Sensor || b.metric == "hum") return false;
+  return b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "ntc";
+}
+
+static bool isValueInput(const Block &b) {
+  return b.kind == Kind::Temperature || b.kind == Kind::Sensor;
+}
+
+static bool knownJoin(const String &join) {
+  return join == "and" || join == "or" || join == "xor" || join == "nand" || join == "nor" || join == "not" || join == "rs";
+}
+
+static bool readConds(JsonVariant list, std::vector<Cond> &out, const String &name, String &err) {
+  int count = 0;
+  for (JsonObject row : list.as<JsonArray>()) {
+    if (count++ >= 8) {
+      err = "„" + name + "“ má příliš mnoho řádků.";
+      return false;
+    }
+    Cond c;
+    c.id = cleanText(row["id"] | "", 16);
+    c.op = cleanText(row["op"] | "gt", 8);
+    if (c.op != "gt" && c.op != "lt" && c.op != "gte" && c.op != "lte" && c.op != "eq" && c.op != "on" && c.op != "off") c.op = "gt";
+    c.value = clampRange(row["value"] | 0.0f, -1000, 10000);
+    c.neg = row["not"] | false;
+    if (c.id.length() && !validId(c.id)) {
+      err = "„" + name + "“ odkazuje na neznámou kartu.";
+      return false;
+    }
+    out.push_back(c);
+  }
+  return true;
+}
+
+static bool readActs(JsonVariant list, std::vector<Act> &out, const String &name, String &err) {
+  int count = 0;
+  for (JsonObject row : list.as<JsonArray>()) {
+    if (count++ >= 8) {
+      err = "„" + name + "“ má příliš mnoho řádků.";
+      return false;
+    }
+    Act a;
+    a.id = cleanText(row["id"] | "", 16);
+    a.act = cleanText(row["act"] | "pwm", 8);
+    if (a.act != "pwm" && a.act != "on" && a.act != "off" && a.act != "own") a.act = "pwm";
+    a.value = clampRange(row["value"] | 0.0f, 0, 100);
+    if (a.id.length() && !validId(a.id)) {
+      err = "„" + name + "“ odkazuje na neznámou kartu.";
+      return false;
+    }
+    out.push_back(a);
+  }
+  return true;
+}
+
+static void addPoint(Block &b, int t, float v) {
+  Point p;
+  p.t = t;
+  p.v = v;
+  b.points.push_back(p);
+}
+
+static void addWindow(Block &b, int start, int end) {
+  Window w;
+  w.start = start;
+  w.end = end;
+  b.windows.push_back(w);
+}
+
+void loadDefaults(AppConfig &cfg) {
+  cfg = AppConfig();
+  cfg.bakeId = "default";
+  Block pwm;
+  pwm.id = "pwm1";
+  pwm.name = "Denní křivka";
+  pwm.kind = Kind::PwmCurve;
+  pwm.appearance = "graf";
+  pwm.pin = 4;
+  pwm.order = 0;
+  addPoint(pwm, 360, 0);
+  addPoint(pwm, 720, 100);
+  addPoint(pwm, 1080, 100);
+  addPoint(pwm, 1260, 0);
+  Block temp;
+  temp.id = "temp1";
+  temp.name = "Teplota";
+  temp.kind = Kind::Temperature;
+  temp.appearance = "cislo";
+  temp.source = "sim";
+  temp.pin = -1;
+  temp.order = 1;
+  Block therm;
+  therm.id = "therm1";
+  therm.name = "Termostat";
+  therm.kind = Kind::Thermostat;
+  therm.appearance = "termostat";
+  therm.pin = 5;
+  therm.input = "temp1";
+  therm.mode = "heat";
+  therm.order = 2;
+  cfg.blocks.push_back(pwm);
+  cfg.blocks.push_back(temp);
+  cfg.blocks.push_back(therm);
+}
+
+static String bakeOf(const String &json) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json)) return "";
+  if (doc["bakeId"].isNull()) return "";
+  return cleanText(doc["bakeId"].as<const char *>(), 40);
+}
+
+static bool readFile(String &out) {
+  if (!LittleFS.exists("/config.json")) return false;
+  File file = LittleFS.open("/config.json", "r");
+  if (!file) return false;
+  out = file.readString();
+  file.close();
+  return out.length() > 0;
+}
+
+bool parseConfig(const String &json, AppConfig &cfg, String &err) {
+  JsonDocument doc;
+  DeserializationError derr = deserializeJson(doc, json);
+  if (derr) {
+    err = "JSON nejde přečíst.";
+    return false;
+  }
+  if (!doc["blocks"].is<JsonArray>()) {
+    err = "Chybí seznam prvků.";
+    return false;
+  }
+
+  AppConfig next;
+  next.bakeId = cleanText(doc["bakeId"] | "", 40);
+  next.ssid = cleanText(doc["wifi"]["ssid"] | "", 32);
+  next.pass = cleanText(doc["wifi"]["password"] | "", 64);
+
+  int index = 0;
+  for (JsonObject item : doc["blocks"].as<JsonArray>()) {
+    if (next.blocks.size() >= 32) {
+      err = "Nejvýše 32 prvků.";
+      return false;
+    }
+    if (item.isNull()) {
+      err = "Prvek nejde přečíst.";
+      return false;
+    }
+    Block b;
+    b.id = cleanText(item["id"] | "", 16);
+    if (!validId(b.id)) {
+      err = "Neplatný identifikátor prvku.";
+      return false;
+    }
+    for (auto &have : next.blocks) {
+      if (have.id == b.id) {
+        err = "Duplicitní prvek.";
+        return false;
+      }
+    }
+    const char *kname = item["kind"] | "";
+    if (!kindFrom(kname, b.kind)) {
+      err = "Neznámý typ prvku.";
+      return false;
+    }
+    b.name = cleanText(item["name"] | "", 48);
+    if (b.name.length() == 0) {
+      err = "Prvek nemá název.";
+      return false;
+    }
+    String look = cleanText(item["appearance"] | "", 16);
+    b.appearance = validLook(look) ? look : defaultLook(b.kind);
+    b.pinned = item["pinned"] | true;
+    b.order = item["order"] | index;
+    b.x = readLay(item, "x", 0, 3000);
+    b.y = readLay(item, "y", 0, 4000);
+    b.w = readLay(item, "w", 160, 1200);
+    b.h = readLay(item, "h", 140, 900);
+    b.freq = item["freq"] | 5000;
+    if (b.freq < 100 || b.freq > 20000) b.freq = 5000;
+    b.invert = item["invert"] | false;
+    b.manual = item["manual"] | false;
+    b.manualValue = clampRange(item["manualValue"] | 0.0f, 0, 100);
+    b.on = item["on"] | false;
+    b.activeLow = item["activeLow"] | false;
+    b.offset = clampRange(item["offset"] | 0.0f, -50, 50);
+    b.input = cleanText(item["input"] | "", 16);
+    b.mode = (strcmp(item["mode"] | "heat", "cool") == 0) ? "cool" : "heat";
+    b.target = clampRange(item["target"] | 24.0f, -40, 125);
+    b.hysteresis = clampRange(item["hysteresis"] | 0.5f, 0, 30);
+    b.tmin = clampRange(item["tmin"] | 5.0f, -40, 125);
+    b.tmax = clampRange(item["tmax"] | 40.0f, -40, 125);
+    if (b.tmax < b.tmin) {
+      float swap = b.tmin;
+      b.tmin = b.tmax;
+      b.tmax = swap;
+    }
+    b.inMin = clampRange(item["inMin"] | 22.0f, -100, 5000);
+    b.inMax = clampRange(item["inMax"] | 32.0f, -100, 5000);
+    b.outMin = clampRange(item["outMin"] | 0.0f, 0, 100);
+    b.outMax = clampRange(item["outMax"] | 100.0f, 0, 100);
+    const char *source = item["source"] | "";
+    if (b.kind == Kind::Temperature) {
+      b.source = !strcmp(source, "ds18b20") ? "ds18b20" : "sim";
+    } else if (b.kind == Kind::Display) {
+      b.source = "ssd1306";
+    } else if (b.kind == Kind::Sensor) {
+      if (!knownSensor(source)) {
+        err = "Neznámé čidlo u „" + b.name + "“.";
+        return false;
+      }
+      b.source = source;
+    } else {
+      b.source = "sim";
+    }
+    const char *metric = item["metric"] | "";
+    if (!strcmp(metric, "hum")) b.metric = "hum";
+    else if (!strcmp(metric, "temp")) b.metric = "temp";
+    else if (b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "ntc") b.metric = "temp";
+    else b.metric = "value";
+    b.v4 = clampRange(item["v4"] | 3.0f, 0.05f, 3.25f);
+    b.v7 = clampRange(item["v7"] | 2.5f, 0.05f, 3.25f);
+    if (b.v4 < b.v7) {
+      float swap = b.v4;
+      b.v4 = b.v7;
+      b.v7 = swap;
+    }
+    b.scale = clampRange(item["scale"] | 1.0f, 0.01f, 20.0f);
+    b.kh = clampRange(item["kh"] | 0.0f, 0.0f, 30.0f);
+
+    if (b.kind == Kind::PwmCurve) {
+      int count = 0;
+      for (JsonObject p : item["points"].as<JsonArray>()) {
+        if (count++ >= 48) {
+          err = "Příliš mnoho bodů křivky.";
+          return false;
+        }
+        addPoint(b, (int)clampRange(p["t"] | 0, 0, 1439), clampRange(p["v"] | 0.0f, 0, 100));
+      }
+      std::stable_sort(b.points.begin(), b.points.end(), [](const Point &a, const Point &c) { return a.t < c.t; });
+      std::vector<Point> uniq;
+      for (auto &p : b.points) {
+        if (!uniq.empty() && uniq.back().t == p.t) uniq.back() = p;
+        else uniq.push_back(p);
+      }
+      b.points.swap(uniq);
+    }
+
+    if (b.kind == Kind::DigitalSchedule) {
+      int count = 0;
+      for (JsonObject w : item["windows"].as<JsonArray>()) {
+        if (count++ >= 24) {
+          err = "Příliš mnoho intervalů.";
+          return false;
+        }
+        addWindow(b, (int)clampRange(w["start"] | 0, 0, 1439), (int)clampRange(w["end"] | 0, 0, 1439));
+      }
+    }
+
+    if (b.kind == Kind::Rule) {
+      String join = cleanText(item["join"] | "and", 8);
+      b.join = knownJoin(join) ? join : "and";
+      if (!readConds(item["when"], b.when, b.name, err)) return false;
+      if (!readConds(item["reset"], b.reset, b.name, err)) return false;
+      if (!readActs(item["then"], b.thenDo, b.name, err)) return false;
+      if (!readActs(item["else"], b.elseDo, b.name, err)) return false;
+    }
+
+    PinUse use = pinUse(b);
+    if (use == PinUse::None) {
+      b.pin = -1;
+      b.pin2 = -1;
+    } else {
+      b.pin = item["pin"] | -1;
+      b.pin2 = use == PinUse::I2c ? (item["pin2"] | -1) : -1;
+    }
+
+    if (b.kind == Kind::PwmMap && !(b.inMax > b.inMin)) {
+      err = "„" + b.name + "“ má horní teplotu nižší než spodní.";
+      return false;
+    }
+    next.blocks.push_back(b);
+    index++;
+  }
+
+  int busSda = -2;
+  int busScl = -2;
+  String busName;
+  for (auto &b : next.blocks) {
+    PinUse use = pinUse(b);
+    if (use == PinUse::None) continue;
+    if (!pinOk(b.pin)) {
+      err = "GPIO " + String(b.pin) + " u „" + b.name + "“ nelze použít.";
+      return false;
+    }
+    if (use == PinUse::I2c) {
+      if (!pinOk(b.pin2)) {
+        err = "SCL u „" + b.name + "“ nelze použít.";
+        return false;
+      }
+      if (b.pin2 == b.pin) {
+        err = "SDA a SCL u „" + b.name + "“ musí být různé.";
+        return false;
+      }
+      if (busSda != -2 && (busSda != b.pin || busScl != b.pin2)) {
+        err = "I2C může být jen jedna sběrnice. „" + busName + "“ a „" + b.name + "“ se liší.";
+        return false;
+      }
+      busSda = b.pin;
+      busScl = b.pin2;
+      busName = b.name;
+    }
+  }
+  for (auto &b : next.blocks) {
+    PinUse use = pinUse(b);
+    if (use != PinUse::Exclusive && use != PinUse::SharedDht) continue;
+    for (auto &other : next.blocks) {
+      if (other.id == b.id) continue;
+      PinUse otherUse = pinUse(other);
+      if (otherUse == PinUse::None) continue;
+      bool sameData = other.pin == b.pin || (otherUse == PinUse::I2c && (other.pin == b.pin || other.pin2 == b.pin));
+      if (!sameData) continue;
+      if (use == PinUse::SharedDht && otherUse == PinUse::SharedDht && other.source == b.source && other.pin == b.pin) continue;
+      err = "GPIO " + String(b.pin) + " je u „" + other.name + "“ i u „" + b.name + "“.";
+      return false;
+    }
+  }
+  if (busSda != -2) {
+    for (auto &b : next.blocks) {
+      PinUse use = pinUse(b);
+      if (use != PinUse::Exclusive && use != PinUse::SharedDht) continue;
+      if (b.pin == busSda || b.pin == busScl) {
+        err = "GPIO sběrnice I2C je už použité jiným prvkem.";
+        return false;
+      }
+    }
+  }
+  for (auto &b : next.blocks) {
+    if (b.kind != Kind::Thermostat && b.kind != Kind::PwmMap) continue;
+    bool found = false;
+    for (auto &other : next.blocks) {
+      if (other.id != b.input) continue;
+      if (b.kind == Kind::Thermostat && isTempInput(other)) found = true;
+      if (b.kind == Kind::PwmMap && isValueInput(other)) found = true;
+    }
+    if (!found) {
+      err = b.kind == Kind::Thermostat ? "„" + b.name + "“ nemá teploměr." : "„" + b.name + "“ nemá vstup.";
+      return false;
+    }
+  }
+  for (auto &b : next.blocks) {
+    if (b.kind != Kind::Rule) continue;
+    const std::vector<Cond> *conds[2] = {&b.when, &b.reset};
+    for (auto *list : conds) {
+      for (auto &c : *list) {
+        if (!c.id.length()) continue;
+        bool found = false;
+        for (auto &other : next.blocks) if (other.id == c.id) found = true;
+        if (!found) {
+          err = "„" + b.name + "“ odkazuje na neznámou kartu.";
+          return false;
+        }
+      }
+    }
+    const std::vector<Act> *lists[2] = {&b.thenDo, &b.elseDo};
+    for (auto *list : lists) {
+      for (auto &a : *list) {
+        if (!a.id.length()) continue;
+        const Block *target = nullptr;
+        for (auto &other : next.blocks) if (other.id == a.id) target = &other;
+        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule);
+        if (!writable) {
+          err = "„" + b.name + "“ může nastavit jen světlo nebo spínač.";
+          return false;
+        }
+      }
+    }
+  }
+
+  cfg = next;
+  return true;
+}
+
+String configToJson(const AppConfig &cfg) {
+  JsonDocument doc;
+  doc["version"] = 1;
+  doc["bakeId"] = cfg.bakeId;
+  JsonObject wifi = doc["wifi"].to<JsonObject>();
+  wifi["ssid"] = cfg.ssid;
+  wifi["password"] = cfg.pass;
+  JsonArray blocks = doc["blocks"].to<JsonArray>();
+  for (auto &b : cfg.blocks) {
+    JsonObject o = blocks.add<JsonObject>();
+    o["id"] = b.id;
+    o["kind"] = kindName(b.kind);
+    o["name"] = b.name;
+    o["appearance"] = b.appearance;
+    o["pinned"] = b.pinned;
+    o["order"] = b.order;
+    o["x"] = b.x;
+    o["y"] = b.y;
+    o["w"] = b.w;
+    o["h"] = b.h;
+    o["pin"] = b.pin;
+    if (b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) {
+      o["freq"] = b.freq;
+      o["invert"] = b.invert;
+      o["manual"] = b.manual;
+      o["manualValue"] = b.manualValue;
+    }
+    if (b.kind == Kind::PwmCurve) {
+      JsonArray pts = o["points"].to<JsonArray>();
+      for (auto &p : b.points) {
+        JsonObject po = pts.add<JsonObject>();
+        po["t"] = p.t;
+        po["v"] = p.v;
+      }
+    }
+    if (b.kind == Kind::PwmMap) {
+      o["input"] = b.input;
+      o["inMin"] = b.inMin;
+      o["inMax"] = b.inMax;
+      o["outMin"] = b.outMin;
+      o["outMax"] = b.outMax;
+    }
+    if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat) {
+      o["activeLow"] = b.activeLow;
+    }
+    if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule) {
+      o["on"] = b.on;
+    }
+    if (b.kind == Kind::DigitalSchedule) {
+      o["manual"] = b.manual;
+      JsonArray wins = o["windows"].to<JsonArray>();
+      for (auto &w : b.windows) {
+        JsonObject wo = wins.add<JsonObject>();
+        wo["start"] = w.start;
+        wo["end"] = w.end;
+      }
+    }
+    if (b.kind == Kind::Temperature) {
+      o["source"] = b.source;
+      o["offset"] = b.offset;
+    }
+    if (b.kind == Kind::Sensor || b.kind == Kind::Display) {
+      o["source"] = b.source;
+      o["metric"] = b.metric;
+      o["offset"] = b.offset;
+      o["pin2"] = b.pin2;
+      o["v4"] = b.v4;
+      o["v7"] = b.v7;
+      o["scale"] = b.scale;
+      o["kh"] = b.kh;
+    }
+    if (b.kind == Kind::Rule) {
+      o["join"] = b.join;
+      auto writeConds = [](JsonArray arr, const std::vector<Cond> &list) {
+        for (auto &c : list) {
+          JsonObject row = arr.add<JsonObject>();
+          row["id"] = c.id;
+          row["op"] = c.op;
+          row["value"] = c.value;
+          row["not"] = c.neg;
+        }
+      };
+      writeConds(o["when"].to<JsonArray>(), b.when);
+      writeConds(o["reset"].to<JsonArray>(), b.reset);
+      auto writeActs = [](JsonArray arr, const std::vector<Act> &list) {
+        for (auto &a : list) {
+          JsonObject row = arr.add<JsonObject>();
+          row["id"] = a.id;
+          row["act"] = a.act;
+          row["value"] = a.value;
+        }
+      };
+      writeActs(o["then"].to<JsonArray>(), b.thenDo);
+      writeActs(o["else"].to<JsonArray>(), b.elseDo);
+    }
+    if (b.kind == Kind::Thermostat) {
+      o["input"] = b.input;
+      o["mode"] = b.mode;
+      o["target"] = b.target;
+      o["hysteresis"] = b.hysteresis;
+      o["tmin"] = b.tmin;
+      o["tmax"] = b.tmax;
+    }
+  }
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+void saveNow() {
+  savePending = false;
+  if (!fsOk) return;
+  File file = LittleFS.open("/config.json", "w");
+  if (!file) {
+    Serial.println("Ulozeni nastaveni selhalo");
+    return;
+  }
+  file.print(configToJson(gCfg));
+  file.close();
+}
+
+void requestSave() {
+  savePending = true;
+  saveAt = millis() + 800;
+}
+
+void cancelSave() { savePending = false; }
+
+void storeLoop() {
+  if (savePending && (int32_t)(millis() - saveAt) >= 0) saveNow();
+}
+
+void bootConfig() {
+  fsOk = LittleFS.begin(true);
+  if (!fsOk) Serial.println("LittleFS nejde pripojit");
+  String baked = BAKED_CONFIG;
+  String file;
+  bool has = fsOk && readFile(file);
+  String bakedId = bakeOf(baked);
+  String fileId = has ? bakeOf(file) : "";
+  bool replace = has && bakedId.length() > 0 && bakedId != fileId;
+  String use = (!has || replace) ? baked : file;
+  String err;
+  bool ok = parseConfig(use, gCfg, err);
+  if (!ok) {
+    Serial.println(err);
+    ok = parseConfig(baked, gCfg, err);
+  }
+  if (!ok) {
+    Serial.println(err);
+    loadDefaults(gCfg);
+  }
+  if (!has || replace || !ok) saveNow();
+  Serial.printf("prvku: %u\n", (unsigned)gCfg.blocks.size());
+}

@@ -1,0 +1,696 @@
+#include "sensors.h"
+
+#include <Adafruit_AS7341.h>
+#include <Adafruit_VEML7700.h>
+#include <DHT.h>
+#include <SparkFun_VL53L1X.h>
+#include <VL53L0X.h>
+#include <Wire.h>
+#include <math.h>
+
+static int sdaPin = -1;
+static int sclPin = -1;
+static bool wireOk = false;
+
+static bool wantDht = false;
+static bool wantSht = false;
+static bool wantPh = false;
+static bool wantTds = false;
+static bool wantNtc = false;
+static bool wantBh = false;
+static bool wantVeml = false;
+static bool wantL0 = false;
+static bool wantL1 = false;
+static bool wantPar = false;
+static bool wantOled = false;
+
+static float waterC = 25.0f;
+static bool waterOk = false;
+
+static DHT *dhtDev[4] = {nullptr, nullptr, nullptr, nullptr};
+static int dhtPins[4];
+static int dhtTypes[4];
+static int dhtCount = 0;
+static float dhtT[4];
+static float dhtH[4];
+static bool dhtValid[4];
+static int dhtFails[4];
+
+static bool shtOk = false;
+static uint8_t shtAddr = 0;
+static float shtT = 0;
+static float shtH = 0;
+static bool shtValid = false;
+static int shtFails = 0;
+
+static bool bhOk = false;
+static uint8_t bhAddr = 0x23;
+static bool vemlOk = false;
+static Adafruit_VEML7700 veml;
+static bool l0Ok = false;
+static bool l1Ok = false;
+static VL53L0X vl53l0x;
+static SFEVL53L1X vl53l1x(Wire);
+static bool parOk = false;
+static Adafruit_AS7341 as7341;
+static int parGain = 7;
+static float parFilt = NAN;
+
+static bool oledOk = false;
+static uint8_t oledAddr = 0x3C;
+static uint8_t fb[1024];
+
+static int phPin = -1;
+static float phEma = NAN;
+static float ntcC = 0;
+static bool ntcValid = false;
+
+static uint32_t lastPoll = 0;
+static uint32_t lastInit = 0;
+static bool announced = false;
+
+struct Reading {
+  float value;
+  float extra;
+  bool valid;
+  bool hasExtra;
+};
+
+static Reading readings[32];
+
+static void i2cRestore() {
+  if (sdaPin < 0 || sclPin < 0) return;
+  Wire.begin(sdaPin, sclPin);
+  Wire.setClock(100000);
+  wireOk = true;
+}
+
+static bool i2cPresent(uint8_t addr) {
+  if (!wireOk) return false;
+  Wire.beginTransmission(addr);
+  return Wire.endTransmission() == 0;
+}
+
+static void clearDht() {
+  for (int i = 0; i < dhtCount; i++) delete dhtDev[i];
+  dhtCount = 0;
+}
+
+static int dhtIndex(int pin) {
+  for (int i = 0; i < dhtCount; i++) if (dhtPins[i] == pin) return i;
+  return -1;
+}
+
+static void scanWants() {
+  wantDht = wantSht = wantPh = wantTds = wantNtc = false;
+  wantBh = wantVeml = wantL0 = wantL1 = wantPar = wantOled = false;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind == Kind::Display) wantOled = true;
+    if (b.kind != Kind::Sensor) continue;
+    if (b.source == "dht11" || b.source == "dht22") wantDht = true;
+    else if (b.source == "sht31") wantSht = true;
+    else if (b.source == "ph") wantPh = true;
+    else if (b.source == "tds") wantTds = true;
+    else if (b.source == "ntc") wantNtc = true;
+    else if (b.source == "bh1750") wantBh = true;
+    else if (b.source == "veml7700") wantVeml = true;
+    else if (b.source == "vl53l0x") wantL0 = true;
+    else if (b.source == "vl53l1x") wantL1 = true;
+    else if (b.source == "as7341") wantPar = true;
+  }
+}
+
+static void bindDht() {
+  clearDht();
+  if (!wantDht) return;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Sensor) continue;
+    if (b.source != "dht11" && b.source != "dht22") continue;
+    if (dhtIndex(b.pin) >= 0 || dhtCount >= 4) continue;
+    int type = b.source == "dht11" ? DHT11 : DHT22;
+    DHT *dev = new DHT(b.pin, type);
+    dev->begin();
+    dhtDev[dhtCount] = dev;
+    dhtPins[dhtCount] = b.pin;
+    dhtTypes[dhtCount] = type;
+    dhtT[dhtCount] = 0;
+    dhtH[dhtCount] = 0;
+    dhtValid[dhtCount] = false;
+    dhtFails[dhtCount] = 0;
+    dhtCount++;
+  }
+}
+
+static void bindBh() {
+  bhOk = false;
+  if (!wireOk || !wantBh) return;
+  const uint8_t addrs[] = {0x23, 0x5C};
+  for (uint8_t addr : addrs) {
+    Wire.beginTransmission(addr);
+    Wire.write(0x10);
+    if (Wire.endTransmission() == 0) {
+      bhOk = true;
+      bhAddr = addr;
+      Serial.printf("BH1750 0x%02X\n", addr);
+      return;
+    }
+  }
+}
+
+static void bindSht() {
+  shtOk = false;
+  shtAddr = 0;
+  shtValid = false;
+  if (!wireOk || !wantSht) return;
+  for (uint8_t addr = 0x44; addr <= 0x45; addr++) {
+    if (!i2cPresent(addr)) continue;
+    Wire.beginTransmission(addr);
+    Wire.write(0x30);
+    Wire.write(0xA2);
+    if (Wire.endTransmission() != 0) continue;
+    delay(2);
+    shtOk = true;
+    shtAddr = addr;
+    shtFails = 0;
+    Serial.printf("SHT31 0x%02X\n", addr);
+    return;
+  }
+}
+
+static void bindVeml() {
+  vemlOk = false;
+  if (!wireOk || !wantVeml) return;
+  if (veml.begin()) {
+    vemlOk = true;
+    Serial.println("VEML7700");
+  }
+  i2cRestore();
+}
+
+static uint8_t tofModel() {
+  if (!i2cPresent(0x29)) return 0;
+  Wire.beginTransmission(0x29);
+  Wire.write(0x01);
+  Wire.write(0x0F);
+  if (Wire.endTransmission(false) == 0 && Wire.requestFrom((uint8_t)0x29, (uint8_t)1) == 1) return Wire.read();
+  return 0;
+}
+
+static void bindTof() {
+  l0Ok = false;
+  l1Ok = false;
+  if (!wireOk || (!wantL0 && !wantL1)) return;
+  uint8_t model = tofModel();
+  if (model == 0xEA && wantL1) {
+    vl53l1x.stopRanging();
+    // begin() je bool, ale uvnitř vrací kód 0 = úspěch, takže true znamená chybu.
+    if (!vl53l1x.begin()) {
+      vl53l1x.setDistanceModeShort();
+      vl53l1x.setTimingBudgetInMs(50);
+      vl53l1x.startRanging();
+      l1Ok = true;
+      Serial.println("VL53L1X");
+    }
+    i2cRestore();
+    return;
+  }
+  if (wantL0 && model != 0xEA) {
+    vl53l0x.setTimeout(200);
+    if (vl53l0x.init()) {
+      vl53l0x.startContinuous(100);
+      l0Ok = true;
+      Serial.println("VL53L0X");
+    }
+  } else if (wantL1) {
+    vl53l1x.stopRanging();
+    if (!vl53l1x.begin()) {
+      vl53l1x.setDistanceModeShort();
+      vl53l1x.setTimingBudgetInMs(50);
+      vl53l1x.startRanging();
+      l1Ok = true;
+      Serial.println("VL53L1X");
+    }
+  }
+  i2cRestore();
+}
+
+static const as7341_gain_t kGains[] = {
+    AS7341_GAIN_0_5X, AS7341_GAIN_1X, AS7341_GAIN_2X, AS7341_GAIN_4X, AS7341_GAIN_8X, AS7341_GAIN_16X,
+    AS7341_GAIN_32X, AS7341_GAIN_64X, AS7341_GAIN_128X, AS7341_GAIN_256X, AS7341_GAIN_512X};
+
+static void bindPar() {
+  parOk = false;
+  if (!wireOk || !wantPar) return;
+  if (as7341.begin()) {
+    as7341.setATIME(29);
+    as7341.setASTEP(599);
+    parGain = 7;
+    as7341.setGain(kGains[parGain]);
+    as7341.enableLED(false);
+    parOk = true;
+    parFilt = NAN;
+    Serial.println("AS7341");
+  }
+  i2cRestore();
+}
+
+static void oledCmd(uint8_t cmd) {
+  Wire.beginTransmission(oledAddr);
+  Wire.write(0x00);
+  Wire.write(cmd);
+  Wire.endTransmission();
+}
+
+static void bindOled() {
+  oledOk = false;
+  if (!wireOk || !wantOled) return;
+  uint8_t addr = i2cPresent(0x3C) ? 0x3C : (i2cPresent(0x3D) ? 0x3D : 0);
+  if (!addr) return;
+  oledAddr = addr;
+  const uint8_t seq[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14,
+                         0x20, 0x00, 0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1,
+                         0xDB, 0x40, 0xA4, 0xA6, 0xAF};
+  for (uint8_t cmd : seq) oledCmd(cmd);
+  oledOk = true;
+  Serial.printf("OLED 0x%02X\n", addr);
+}
+
+static void tryInits(bool force) {
+  uint32_t now = millis();
+  if (!force && lastInit != 0 && now - lastInit < 10000) return;
+  bool missing = (wantBh && !bhOk) || (wantSht && !shtOk) || (wantVeml && !vemlOk) || (wantPar && !parOk) ||
+                 (wantOled && !oledOk) || ((wantL0 || wantL1) && !l0Ok && !l1Ok);
+  if (!force && !missing) return;
+  lastInit = now;
+  if (wantBh && !bhOk) bindBh();
+  if (wantSht && !shtOk) bindSht();
+  if (wantVeml && !vemlOk) bindVeml();
+  if ((wantL0 || wantL1) && !l0Ok && !l1Ok) bindTof();
+  if (wantPar && !parOk) bindPar();
+  if (wantOled && !oledOk) bindOled();
+  if (!announced && missing && ((wantBh && !bhOk) || (wantSht && !shtOk) || (wantVeml && !vemlOk) || (wantPar && !parOk) || (wantOled && !oledOk) || ((wantL0 || wantL1) && !l0Ok && !l1Ok))) {
+    announced = true;
+    Serial.println("Nektere I2C cidlo neodpovida");
+  }
+}
+
+void sensorsRebind() {
+  scanWants();
+  for (int i = 0; i < 32; i++) readings[i] = Reading{0, 0, false, false};
+  phEma = NAN;
+  phPin = -1;
+  ntcValid = false;
+  announced = false;
+  lastInit = 0;
+  lastPoll = 0;
+  sdaPin = -1;
+  sclPin = -1;
+  wireOk = false;
+  bhOk = shtOk = vemlOk = l0Ok = l1Ok = parOk = oledOk = false;
+  bindDht();
+  for (auto &b : gCfg.blocks) {
+    if ((b.kind == Kind::Sensor && (b.source == "sht31" || b.source == "bh1750" || b.source == "veml7700" || b.source == "vl53l0x" || b.source == "vl53l1x" || b.source == "as7341")) || b.kind == Kind::Display) {
+      sdaPin = b.pin;
+      sclPin = b.pin2;
+      break;
+    }
+  }
+  if (sdaPin >= 0 && sclPin >= 0) i2cRestore();
+  tryInits(true);
+}
+
+void sensorsSetWater(float celsius, bool valid) {
+  waterOk = valid;
+  if (valid) waterC = celsius;
+}
+
+static float readVolts(int pin) {
+  analogSetPinAttenuation(pin, ADC_11db);
+  uint32_t sum = 0;
+  const int n = 8;
+  for (int i = 0; i < n; i++) {
+    sum += analogReadMilliVolts(pin);
+    delayMicroseconds(200);
+  }
+  return (sum / (float)n) / 1000.0f;
+}
+
+static float phFromVoltage(float volts, float v4, float v7) {
+  if (volts < 0.0f) return -1.0f;
+  float dv = v7 - v4;
+  float slope = fabsf(dv) < 0.15f ? -5.5f : 3.0f / dv;
+  float ph = 7.0f + slope * (volts - v7);
+  if (ph < 0.0f) ph = 0.0f;
+  if (ph > 14.0f) ph = 14.0f;
+  return ph;
+}
+
+static float ntc10k(float volts) {
+  auto at = [&](float vcc) -> float {
+    if (volts < 0.05f || volts > vcc - 0.05f) return NAN;
+    float r = 10000.0f * volts / (vcc - volts);
+    if (r < 100.0f || r > 500000.0f) return NAN;
+    float tK = 1.0f / (1.0f / 298.15f + logf(r / 10000.0f) / 3950.0f);
+    return tK - 273.15f;
+  };
+  float t = at(5.0f);
+  if (isnan(t)) t = at(3.3f);
+  if (isnan(t) || t < -20.0f || t > 80.0f) return NAN;
+  return t;
+}
+
+static uint8_t crc8(const uint8_t *data, int len) {
+  uint8_t crc = 0xFF;
+  for (int i = 0; i < len; i++) {
+    crc ^= data[i];
+    for (int bit = 0; bit < 8; bit++) crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x31) : (uint8_t)(crc << 1);
+  }
+  return crc;
+}
+
+static bool readSht(float &tc, float &rh) {
+  if (!shtOk) return false;
+  Wire.beginTransmission(shtAddr);
+  Wire.write(0x24);
+  Wire.write(0x00);
+  if (Wire.endTransmission() != 0) return false;
+  delay(20);
+  if (Wire.requestFrom((int)shtAddr, 6) != 6) return false;
+  uint8_t b[6];
+  for (int i = 0; i < 6; i++) b[i] = Wire.read();
+  if (crc8(b, 2) != b[2] || crc8(b + 3, 2) != b[5]) return false;
+  uint16_t rawT = ((uint16_t)b[0] << 8) | b[1];
+  uint16_t rawH = ((uint16_t)b[3] << 8) | b[4];
+  tc = -45.0f + 175.0f * (rawT / 65535.0f);
+  rh = 100.0f * (rawH / 65535.0f);
+  if (rh < 0.0f) rh = 0.0f;
+  if (rh > 100.0f) rh = 100.0f;
+  return tc > -40.0f && tc < 125.0f;
+}
+
+static float readBh() {
+  if (!bhOk) return NAN;
+  if (Wire.requestFrom(bhAddr, (uint8_t)2) != 2) return NAN;
+  int raw = (Wire.read() << 8) | Wire.read();
+  return raw / 1.2f;
+}
+
+static float ambient() {
+  if (waterOk) return waterC;
+  for (int i = 0; i < dhtCount; i++) if (dhtValid[i]) return dhtT[i];
+  if (shtValid) return shtT;
+  if (ntcValid) return ntcC;
+  return 25.0f;
+}
+
+static void readDhtAll() {
+  for (int i = 0; i < dhtCount; i++) {
+    float t = dhtDev[i]->readTemperature();
+    float h = dhtDev[i]->readHumidity();
+    if (isnan(t) || isnan(h)) {
+      dhtFails[i]++;
+      if (dhtFails[i] >= 3) dhtValid[i] = false;
+      continue;
+    }
+    dhtFails[i] = 0;
+    dhtT[i] = t;
+    dhtH[i] = h;
+    dhtValid[i] = true;
+  }
+}
+
+static float readDistance(bool l1) {
+  int mm = -1;
+  if (!l1 && l0Ok) {
+    uint16_t raw = vl53l0x.readRangeContinuousMillimeters();
+    if (!vl53l0x.timeoutOccurred()) mm = (int)raw;
+  } else if (l1 && l1Ok) {
+    if (vl53l1x.checkForDataReady()) {
+      mm = vl53l1x.getDistance();
+      vl53l1x.clearInterrupt();
+    }
+  }
+  if (mm < 20 || mm > 4000) return NAN;
+  return mm / 10.0f;
+}
+
+static float readPar(float scale) {
+  if (!parOk || !i2cPresent(0x39) || !as7341.readAllChannels()) {
+    parOk = false;
+    return NAN;
+  }
+  static const as7341_color_channel_t ids[] = {
+      AS7341_CHANNEL_415nm_F1, AS7341_CHANNEL_445nm_F2, AS7341_CHANNEL_480nm_F3, AS7341_CHANNEL_515nm_F4,
+      AS7341_CHANNEL_555nm_F5, AS7341_CHANNEL_590nm_F6, AS7341_CHANNEL_630nm_F7, AS7341_CHANNEL_680nm_F8};
+  static const float wave[] = {415, 445, 480, 515, 555, 590, 630, 680};
+  uint16_t peak = 0;
+  float photons = 0;
+  for (int i = 0; i < 8; i++) {
+    uint16_t raw = as7341.getChannel(ids[i]);
+    if (raw > peak) peak = raw;
+    float basic = as7341.toBasicCounts(raw);
+    if (basic < 0) basic = 0;
+    photons += basic * (wave[i] / 555.0f);
+  }
+  float ppfd = photons * 12.0f * scale;
+  if (ppfd < 0) ppfd = 0;
+  if (ppfd > 4000) ppfd = 4000;
+  parFilt = isnan(parFilt) ? ppfd : 0.35f * ppfd + 0.65f * parFilt;
+  bool saturated = peak >= 64000;
+  if (saturated && parGain > 0) as7341.setGain(kGains[--parGain]);
+  else if (peak < 3500 && parGain < 9) as7341.setGain(kGains[++parGain]);
+  return parFilt;
+}
+
+static int blockIndex(const Block &block) {
+  for (int i = 0; i < (int)gCfg.blocks.size() && i < 32; i++) if (&gCfg.blocks[i] == &block) return i;
+  for (int i = 0; i < (int)gCfg.blocks.size() && i < 32; i++) if (gCfg.blocks[i].id == block.id) return i;
+  return -1;
+}
+
+void sensorsPoll(uint32_t now) {
+  if (lastPoll != 0 && now - lastPoll < 2500) return;
+  lastPoll = now;
+  tryInits(false);
+  if (wantDht) readDhtAll();
+  if (wantSht) {
+    float t = 0, h = 0;
+    if (readSht(t, h)) {
+      shtT = t;
+      shtH = h;
+      shtValid = true;
+      shtFails = 0;
+    } else if (++shtFails >= 3) {
+      shtValid = false;
+      shtOk = false;
+    }
+  }
+  ntcValid = false;
+  for (int i = 0; i < (int)gCfg.blocks.size() && i < 32; i++) {
+    Block &b = gCfg.blocks[i];
+    Reading &r = readings[i];
+    r = Reading{0, 0, false, false};
+    if (b.kind != Kind::Sensor) continue;
+    if (b.source == "dht11" || b.source == "dht22") {
+      int ix = dhtIndex(b.pin);
+      if (ix >= 0 && dhtValid[ix]) {
+        r.value = (b.metric == "hum" ? dhtH[ix] : dhtT[ix]) + b.offset;
+        if (b.metric == "hum") {
+          if (r.value < 0) r.value = 0;
+          if (r.value > 100) r.value = 100;
+        }
+        r.valid = true;
+      }
+    } else if (b.source == "sht31" && shtValid) {
+      r.value = (b.metric == "hum" ? shtH : shtT) + b.offset;
+      if (b.metric == "hum") {
+        if (r.value < 0) r.value = 0;
+        if (r.value > 100) r.value = 100;
+      }
+      r.valid = true;
+    } else if (b.source == "ntc") {
+      float t = ntc10k(readVolts(b.pin));
+      if (!isnan(t)) {
+        ntcC = t;
+        ntcValid = true;
+        r.value = t + b.offset;
+        r.valid = true;
+      }
+    } else if (b.source == "ph") {
+      float volts = readVolts(b.pin);
+      if (phPin != b.pin) {
+        phPin = b.pin;
+        phEma = NAN;
+      }
+      phEma = isnan(phEma) ? volts : 0.2f * volts + 0.8f * phEma;
+      r.value = phFromVoltage(phEma, b.v4, b.v7);
+      r.valid = r.value >= 0.0f;
+      if (r.valid && b.kh > 0.1f) {
+        float co2 = 3.0f * b.kh * powf(10.0f, 7.0f - r.value);
+        if (co2 < 0) co2 = 0;
+        if (co2 > 200) co2 = 200;
+        r.extra = co2;
+        r.hasExtra = true;
+      }
+    } else if (b.source == "tds") {
+      float volts = readVolts(b.pin);
+      float temp = ambient();
+      float coef = 1.0f + 0.02f * (temp - 25.0f);
+      if (coef < 0.1f) coef = 0.1f;
+      float v = volts / coef;
+      float tds = (133.42f * v * v * v - 255.86f * v * v + 857.39f * v) * 0.5f * b.scale;
+      if (tds < 0) tds = 0;
+      if (tds > 5000) tds = 5000;
+      r.value = tds;
+      r.valid = true;
+    } else if (b.source == "bh1750") {
+      float lux = readBh();
+      if (!isnan(lux) && lux >= 0) {
+        r.value = lux * b.scale;
+        if (r.value > 200000) r.value = 200000;
+        r.valid = true;
+      } else bhOk = false;
+    } else if (b.source == "veml7700" && vemlOk) {
+      float lux = veml.readLux();
+      if (!isnan(lux) && lux >= 0) {
+        r.value = lux * b.scale;
+        if (r.value > 200000) r.value = 200000;
+        r.valid = true;
+      } else vemlOk = false;
+    } else if (b.source == "vl53l0x" || b.source == "vl53l1x") {
+      float cm = readDistance(b.source == "vl53l1x");
+      if (!isnan(cm)) {
+        r.value = cm;
+        r.valid = true;
+      }
+    } else if (b.source == "as7341") {
+      float par = readPar(b.scale);
+      if (!isnan(par)) {
+        r.value = par;
+        r.valid = true;
+      }
+    }
+  }
+}
+
+bool sensorsRead(const Block &block, float &value, bool &valid, float &extra, bool &hasExtra) {
+  int ix = blockIndex(block);
+  if (ix < 0) {
+    valid = false;
+    hasExtra = false;
+    return false;
+  }
+  value = readings[ix].value;
+  valid = readings[ix].valid;
+  extra = readings[ix].extra;
+  hasExtra = readings[ix].hasExtra;
+  return true;
+}
+
+const char *sensorUnit(const Block &block) {
+  if (block.metric == "hum") return "%";
+  if (block.source == "ph") return "pH";
+  if (block.source == "tds") return "ppm";
+  if (block.source == "bh1750" || block.source == "veml7700") return "lx";
+  if (block.source == "vl53l0x" || block.source == "vl53l1x") return "cm";
+  if (block.source == "as7341") return "umol";
+  if (block.kind == Kind::Display) return "";
+  return "C";
+}
+
+static const uint8_t kGlyphs[][5] = {
+    {0x00, 0x00, 0x00, 0x00, 0x00}, {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00},
+    {0x42, 0x61, 0x51, 0x49, 0x46}, {0x21, 0x41, 0x45, 0x4B, 0x31}, {0x18, 0x14, 0x12, 0x7F, 0x10},
+    {0x27, 0x45, 0x45, 0x45, 0x39}, {0x3C, 0x4A, 0x49, 0x49, 0x30}, {0x01, 0x71, 0x09, 0x05, 0x03},
+    {0x36, 0x49, 0x49, 0x49, 0x36}, {0x06, 0x49, 0x49, 0x29, 0x1E}, {0x7E, 0x11, 0x11, 0x11, 0x7E},
+    {0x7F, 0x49, 0x49, 0x49, 0x36}, {0x3E, 0x41, 0x41, 0x41, 0x22}, {0x7F, 0x41, 0x41, 0x22, 0x1C},
+    {0x7F, 0x49, 0x49, 0x49, 0x41}, {0x7F, 0x09, 0x09, 0x09, 0x01}, {0x3E, 0x41, 0x49, 0x49, 0x7A},
+    {0x7F, 0x08, 0x08, 0x08, 0x7F}, {0x00, 0x41, 0x7F, 0x41, 0x00}, {0x20, 0x40, 0x41, 0x3F, 0x01},
+    {0x7F, 0x08, 0x14, 0x22, 0x41}, {0x7F, 0x40, 0x40, 0x40, 0x40}, {0x7F, 0x02, 0x0C, 0x02, 0x7F},
+    {0x7F, 0x04, 0x08, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E}, {0x7F, 0x09, 0x09, 0x09, 0x06},
+    {0x3E, 0x41, 0x51, 0x21, 0x5E}, {0x7F, 0x09, 0x19, 0x29, 0x46}, {0x46, 0x49, 0x49, 0x49, 0x31},
+    {0x01, 0x01, 0x7F, 0x01, 0x01}, {0x3F, 0x40, 0x40, 0x40, 0x3F}, {0x1F, 0x20, 0x40, 0x20, 0x1F},
+    {0x3F, 0x40, 0x38, 0x40, 0x3F}, {0x63, 0x14, 0x08, 0x14, 0x63}, {0x07, 0x08, 0x70, 0x08, 0x07},
+    {0x61, 0x51, 0x49, 0x45, 0x43}, {0x00, 0x60, 0x60, 0x00, 0x00}, {0x00, 0x36, 0x36, 0x00, 0x00},
+    {0x08, 0x08, 0x08, 0x08, 0x08}, {0x20, 0x10, 0x08, 0x04, 0x02}, {0x23, 0x13, 0x08, 0x64, 0x62}};
+
+static int glyphIndex(char c) {
+  const char *map = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.:-/%";
+  for (int i = 0; map[i]; i++) if (map[i] == c) return i;
+  return -1;
+}
+
+static char foldChar(uint8_t a, uint8_t b) {
+  if (a == 0xC3) {
+    if (b == 0xA1 || b == 0x81) return 'A';
+    if (b == 0xA9 || b == 0x89) return 'E';
+    if (b == 0xAD || b == 0x8D) return 'I';
+    if (b == 0xB3 || b == 0x93) return 'O';
+    if (b == 0xBA || b == 0x9A || b == 0xBC || b == 0x9C) return 'U';
+    if (b == 0xBD || b == 0x9D) return 'Y';
+  }
+  if (a == 0xC4) {
+    if (b == 0x8D || b == 0x8C) return 'C';
+    if (b == 0x8F || b == 0x8E) return 'D';
+    if (b == 0x9B || b == 0x9A) return 'E';
+    if (b == 0x9E || b == 0x9D) return 'N';
+  }
+  if (a == 0xC5) {
+    if (b == 0x99 || b == 0x98) return 'R';
+    if (b == 0xA1 || b == 0xA0) return 'S';
+    if (b == 0xA5 || b == 0xA4) return 'T';
+    if (b == 0xAF || b == 0xAE) return 'U';
+    if (b == 0xBE || b == 0xBD) return 'Z';
+  }
+  return 0;
+}
+
+static void drawChar(int x, int page, char c) {
+  int ix = glyphIndex(c);
+  if (ix < 0 || page < 0 || page > 7) return;
+  for (int col = 0; col < 5; col++) {
+    int xx = x + col;
+    if (xx < 0 || xx >= 128) continue;
+    fb[page * 128 + xx] = kGlyphs[ix][col];
+  }
+}
+
+static void paintLine(int page, const String &line) {
+  char text[22];
+  int n = 0;
+  for (unsigned i = 0; i < line.length() && n < 21;) {
+    uint8_t c = (uint8_t)line[i];
+    if (c < 128) {
+      if (c >= 'a' && c <= 'z') c = (uint8_t)(c - 32);
+      text[n++] = glyphIndex((char)c) >= 0 ? (char)c : ' ';
+      i++;
+    } else if (i + 1 < line.length()) {
+      char folded = foldChar(c, (uint8_t)line[i + 1]);
+      if (folded) text[n++] = folded;
+      i += 2;
+    } else i++;
+  }
+  text[n] = 0;
+  for (int i = 0; text[i] && i < 21; i++) drawChar(i * 6, page, text[i]);
+}
+
+void sensorsPaint(const String *lines, int count) {
+  if (!oledOk || !lines || count <= 0) return;
+  memset(fb, 0, sizeof(fb));
+  int n = count > 8 ? 8 : count;
+  for (int i = 0; i < n; i++) paintLine(i, lines[i]);
+  for (int page = 0; page < 8; page++) {
+    oledCmd(0xB0 + page);
+    oledCmd(0x00);
+    oledCmd(0x10);
+    for (int col = 0; col < 128; col += 16) {
+      Wire.beginTransmission(oledAddr);
+      Wire.write(0x40);
+      for (int i = 0; i < 16; i++) Wire.write(fb[page * 128 + col + i]);
+      if (Wire.endTransmission() != 0) {
+        oledOk = false;
+        return;
+      }
+    }
+  }
+}

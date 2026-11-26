@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>ESP OS — sestavení</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #e8eef6;
+  background:
+    radial-gradient(1000px 420px at 0% -10%, rgba(230, 162, 60, .18), transparent 50%),
+    #0e1218;
+}
+main { max-width: 920px; margin: 0 auto; padding: 28px 16px 64px; }
+h1 { margin: 0 0 8px; font-size: 36px; letter-spacing: -.04em; }
+p { line-height: 1.5; }
+a { color: #e6a23c; }
+.muted { color: #93a0b4; }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 22px 0; }
+.step, .panel {
+  background: #171d27;
+  border: 1px solid #2c3648;
+  border-radius: 18px;
+  padding: 16px;
+}
+.step strong { display: block; margin-bottom: 6px; }
+button, input {
+  font: inherit;
+  color: inherit;
+  background: #222a38;
+  border: 1px solid #2c3648;
+  border-radius: 12px;
+  min-height: 44px;
+  padding: 10px 14px;
+}
+button.primary { background: #e6a23c; color: #1c1408; border-color: #e6a23c; font-weight: 700; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+pre {
+  margin: 12px 0 0;
+  max-height: 280px;
+  overflow: auto;
+  background: #10151d;
+  border-radius: 12px;
+  padding: 12px;
+  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.45;
+}
+label { display: flex; flex-direction: column; gap: 6px; color: #93a0b4; font-size: 13px; }
+#install { margin-top: 12px; }
+</style>
+<script type="module" src="/vendor/install-button.js"></script>
+</head>
+<body>
+<main>
+  <h1>ESP OS</h1>
+  <p class="muted">Návrh plochy, sestavení firmware a nahrání do ESP32-S3. Na desce pak běží stejná plocha a automatizace, i když je tento počítač vypnutý.</p>
+  <div class="steps">
+    <div class="step"><strong>1. Návrh</strong>Vyber předvolby, piny a podobu karet. Křivka dne i termostat se nastavují bez kódu.<div class="row" style="margin-top:12px"><a href="/ui/">Otevřít návrh</a></div></div>
+    <div class="step"><strong>2. Sestavení</strong>Hosting přeloží firmware a vloží do něj tento návrh.<div class="row" style="margin-top:12px"><button id="build" class="primary" type="button">Sestavit</button></div></div>
+    <div class="step"><strong>3. Nahrání</strong>Z Chrome nebo Edge, na adrese localhost, kabelem jako u Tasmoty. Deska se pak hlásí jako Wi-Fi ESP-OS-xxxx.</div>
+  </div>
+  <section class="panel">
+    <div class="row">
+      <span id="state" class="muted">Kontroluji sestavení…</span>
+    </div>
+    <div id="install" hidden>
+      <esp-web-install-button manifest="/firmware/manifest.json">
+        <button slot="activate" class="primary" type="button">Nahrát kabelem</button>
+      </esp-web-install-button>
+      <p class="muted">Otevři tuhle stránku jako http://localhost:8787. Prohlížeč umí sériový port jen tady, nebo na zabezpečeném webu. Když port neuvidí, podrž BOOT, stiskni RESET a BOOT pusť.</p>
+    </div>
+    <pre id="log"></pre>
+  </section>
+  <section class="panel" style="margin-top:12px">
+    <strong>Nahrát vzduchem</strong>
+    <p class="muted">Až deska běží na stejné síti jako tento počítač. Na její vlastní Wi-Fi ESP-OS je adresa 192.168.4.1.</p>
+    <div class="row">
+      <label>IP desky<input id="ip" value="192.168.4.1"></label>
+      <button id="ota" type="button">Nahrát vzduchem</button>
+    </div>
+    <p id="ota-note" class="muted"></p>
+  </section>
+</main>
+<script>
+const logEl = document.getElementById("log");
+const stateEl = document.getElementById("state");
+const buildBtn = document.getElementById("build");
+const installEl = document.getElementById("install");
+let lastLog = "";
+
+async function refresh() {
+  const status = await fetch("/api/status").then((r) => r.json());
+  if (status.log !== lastLog) {
+    lastLog = status.log || "";
+    logEl.textContent = lastLog || "Zatím nic nesestaveno.";
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  buildBtn.disabled = !!status.building;
+  buildBtn.textContent = status.building ? "Sestavuji…" : "Sestavit";
+  installEl.hidden = !status.ready;
+  stateEl.textContent = !status.pio
+    ? "Na tomhle počítači chybí PlatformIO."
+    : status.building
+      ? "Překládám firmware pro ESP32-S3."
+      : status.ready
+        ? "Firmware je připravené k nahrání."
+        : "Nejdřív firmware sestav.";
+}
+
+buildBtn.addEventListener("click", async () => {
+  buildBtn.disabled = true;
+  const res = await fetch("/api/build", { method: "POST" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) logEl.textContent = body.error || "Sestavení nešlo spustit.";
+  refresh();
+});
+
+document.getElementById("ota").addEventListener("click", async () => {
+  const note = document.getElementById("ota-note");
+  note.textContent = "Nahrávám…";
+  const res = await fetch("/api/ota-push", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ip: document.getElementById("ip").value.trim() })
+  });
+  const body = await res.json().catch(() => ({}));
+  note.textContent = body.ok ? "Deska se restartuje s novým firmware." : (body.error || "Nahrání selhalo.");
+});
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

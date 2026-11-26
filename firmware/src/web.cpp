@@ -1,0 +1,331 @@
+#include "web.h"
+
+#include <DNSServer.h>
+#include <LittleFS.h>
+#include <Update.h>
+#include <WebServer.h>
+#include <WiFi.h>
+
+#include "app.h"
+#include "config.h"
+#include "engine.h"
+#include "net.h"
+#include "web_page.h"
+
+static WebServer server(80);
+static DNSServer dnsServer;
+static bool scanning = false;
+
+static void sendJson(int code, const String &body) {
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(code, "application/json; charset=utf-8", body);
+}
+
+static void sendOptions() {
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+  server.send(204);
+}
+
+static void redirectHome() {
+  server.sendHeader("Location", "/");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(302, "text/plain", "");
+}
+
+static const char PORTAL_HTML[] PROGMEM = R"PORTAL(<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>ESP OS — přihlášení</title>
+<style>
+body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #0e1218; color: #e8eef6; }
+main { max-width: 420px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 8px; }
+p { color: #93a0b4; line-height: 1.4; }
+label { display: block; margin: 12px 0; color: #93a0b4; font-size: 13px; }
+input, button { width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: #222a38; border: 1px solid #2c3648; border-radius: 12px; padding: 12px 14px; min-height: 44px; }
+button { cursor: pointer; margin-top: 8px; }
+button.primary { background: #e6a23c; color: #1c1408; border-color: #e6a23c; font-weight: 700; }
+.nets { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 16px; }
+.nets button { text-align: left; }
+#msg { min-height: 1.2em; }
+a { color: #e6a23c; }
+</style>
+</head>
+<body>
+<main>
+<h1>ESP OS</h1>
+<p>Přihlas desku do domácí Wi-Fi. Hodiny se pak vezmou samy ze sítě a čidla půjdou testovat na opravdové ploše.</p>
+<div class="nets" id="nets"></div>
+<label>Název sítě<input id="ssid" maxlength="32" autocomplete="off"></label>
+<label>Heslo<input id="pass" type="password" maxlength="64" autocomplete="off"></label>
+<button class="primary" type="button" id="go">Připojit</button>
+<button type="button" id="scan">Vyhledat sítě</button>
+<p id="msg"></p>
+<p><a href="/">Otevřít plochu</a></p>
+</main>
+<script>
+const msg = document.getElementById("msg");
+const ssid = document.getElementById("ssid");
+function say(text) { msg.textContent = text; }
+async function loadNets() {
+  say("Hledám sítě…");
+  let data = { scanning: true, networks: [] };
+  for (let i = 0; i < 12; i++) {
+    const res = await fetch("/api/scan");
+    data = await res.json();
+    if (!data.scanning) break;
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  const box = document.getElementById("nets");
+  box.innerHTML = "";
+  (data.networks || []).forEach((n) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = n.ssid + "  " + n.rssi + " dBm";
+    b.onclick = () => { ssid.value = n.ssid; };
+    box.appendChild(b);
+  });
+  say((data.networks || []).length ? "Vyber síť a zadej heslo." : "Žádná síť se nenašla. Zkus to znovu.");
+}
+document.getElementById("scan").onclick = loadNets;
+document.getElementById("go").onclick = async () => {
+  const name = ssid.value.trim();
+  if (!name) { say("Chybí název sítě."); return; }
+  say("Připojuji…");
+  await fetch("/api/wifi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ssid: name, password: document.getElementById("pass").value }) });
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const state = await fetch("/api/state").then((r) => r.json()).catch(() => null);
+    if (state && state.sta) {
+      const time = state.timeSource === "ntp" ? "Hodiny už jdou ze sítě." : "Hodiny se ze sítě teprve stahují.";
+      say("Připojeno, adresa " + state.staIp + ". " + time);
+      return;
+    }
+  }
+  say("Síť se nepřipojila. Zkontroluj heslo.");
+};
+loadNets();
+</script>
+</body>
+</html>)PORTAL";
+
+static void handlePortal() {
+  server.sendHeader("Cache-Control", "no-store");
+  server.send_P(200, "text/html; charset=utf-8", PORTAL_HTML);
+}
+
+static void redirectPortal() {
+  String url = "http://" + WiFi.softAPIP().toString() + "/portal";
+  server.sendHeader("Location", url);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(302, "text/plain", "portal");
+}
+
+static bool readBody(JsonDocument &doc, String &err) {
+  String body = server.arg("plain");
+  if (body.length() == 0) {
+    err = "Prázdný požadavek.";
+    return false;
+  }
+  if (body.length() > 65536) {
+    err = "Požadavek je příliš velký.";
+    return false;
+  }
+  if (deserializeJson(doc, body)) {
+    err = "JSON nejde přečíst.";
+    return false;
+  }
+  return true;
+}
+
+static void handleIndex() {
+  server.sendHeader("Cache-Control", "no-store");
+  server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
+}
+
+static void handleConfigGet() {
+  sendJson(200, configToJson(gCfg));
+}
+
+static void handleConfigPost() {
+  String body = server.arg("plain");
+  Serial.printf("config %u B\n", (unsigned)body.length());
+  if (body.length() == 0 || body.length() > 65536) {
+    sendJson(400, "{\"ok\":false,\"error\":\"Prázdné nebo velké nastavení.\"}");
+    return;
+  }
+  AppConfig next;
+  String err;
+  if (!parseConfig(body, next, err)) {
+    JsonDocument e;
+    e["ok"] = false;
+    e["error"] = err;
+    String out;
+    serializeJson(e, out);
+    sendJson(400, out);
+    return;
+  }
+  if (next.bakeId.length() == 0) next.bakeId = gCfg.bakeId;
+  gCfg = next;
+  engineNoteConfig();
+  requestSave();
+  sendJson(200, "{\"ok\":true}");
+}
+
+static void handleState() {
+  JsonDocument doc;
+  doc["secondOfDay"] = engineSecondOfDay();
+  doc["timeSource"] = engineTimeSource();
+  doc["ip"] = WiFi.softAPIP().toString();
+  doc["staIp"] = netStaIp();
+  doc["ap"] = netApName();
+  doc["sta"] = netConnected();
+  doc["version"] = ESP_OS_VERSION;
+  doc["heap"] = ESP.getFreeHeap();
+  engineWriteState(doc["blocks"].to<JsonObject>());
+  String out;
+  serializeJson(doc, out);
+  sendJson(200, out);
+}
+
+static void handleTime() {
+  JsonDocument doc;
+  String err;
+  if (!readBody(doc, err)) {
+    sendJson(400, "{\"ok\":false,\"error\":\"Cas nejde precist.\"}");
+    return;
+  }
+  const char *source = doc["source"] | "";
+  if (!strcmp(source, "ntp")) {
+    if (!engineUseNetworkTime()) {
+      sendJson(400, "{\"ok\":false,\"error\":\"Čas ze sítě ještě není.\"}");
+      return;
+    }
+  } else {
+    engineSetManualTime(doc["secondOfDay"] | 0);
+  }
+  sendJson(200, "{\"ok\":true}");
+}
+
+static void handleWifi() {
+  JsonDocument doc;
+  String err;
+  if (readBody(doc, err)) {
+    if (!doc["ssid"].isNull()) gCfg.ssid = doc["ssid"].as<String>().substring(0, 32);
+    if (!doc["password"].isNull()) gCfg.pass = doc["password"].as<String>().substring(0, 64);
+    saveNow();
+  }
+  netConnectSta();
+  sendJson(200, "{\"ok\":true}");
+}
+
+static void handleScan() {
+  if (!scanning) {
+    WiFi.scanNetworks(true);
+    scanning = true;
+    sendJson(200, "{\"scanning\":true,\"networks\":[]}");
+    return;
+  }
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) {
+    sendJson(200, "{\"scanning\":true,\"networks\":[]}");
+    return;
+  }
+  scanning = false;
+  JsonDocument doc;
+  doc["scanning"] = false;
+  JsonArray arr = doc["networks"].to<JsonArray>();
+  if (n > 0) {
+    for (int i = 0; i < n && i < 20; i++) {
+      JsonObject o = arr.add<JsonObject>();
+      o["ssid"] = WiFi.SSID(i);
+      o["rssi"] = WiFi.RSSI(i);
+      o["open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+    }
+  }
+  WiFi.scanDelete();
+  String out;
+  serializeJson(doc, out);
+  sendJson(200, out);
+}
+
+static void handleReboot() {
+  sendJson(200, "{\"ok\":true}");
+  delay(200);
+  saveNow();
+  ESP.restart();
+}
+
+static void handleReset() {
+  cancelSave();
+  LittleFS.remove("/config.json");
+  sendJson(200, "{\"ok\":true}");
+  delay(200);
+  ESP.restart();
+}
+
+static void handleOtaDone() {
+  bool ok = !Update.hasError();
+  sendJson(ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+  if (ok) {
+    delay(250);
+    ESP.restart();
+  }
+}
+
+static void handleOtaUpload() {
+  HTTPUpload &up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    Serial.println("OTA zacatek");
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (Update.write(up.buf, up.currentSize) != up.currentSize) Update.printError(Serial);
+    delay(0);
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (!Update.end(true)) Update.printError(Serial);
+    else Serial.println("OTA hotovo");
+  }
+}
+
+void webBegin() {
+  dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
+  dnsServer.setTTL(0);
+  dnsServer.start(53, "*", WiFi.softAPIP());
+  server.on("/", HTTP_GET, handleIndex);
+  server.on("/portal", HTTP_GET, handlePortal);
+  server.on("/favicon.ico", HTTP_GET, []() { server.send(204); });
+  server.on("/api/config", HTTP_GET, handleConfigGet);
+  server.on("/api/config", HTTP_POST, handleConfigPost);
+  server.on("/api/state", HTTP_GET, handleState);
+  server.on("/api/time", HTTP_POST, handleTime);
+  server.on("/api/wifi", HTTP_POST, handleWifi);
+  server.on("/api/scan", HTTP_GET, handleScan);
+  server.on("/api/reboot", HTTP_POST, handleReboot);
+  server.on("/api/reset", HTTP_POST, handleReset);
+  server.on("/api/ota", HTTP_POST, handleOtaDone, handleOtaUpload);
+  const char *captive[] = {"/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt", "/fwlink"};
+  for (const char *path : captive) server.on(path, HTTP_ANY, redirectPortal);
+  server.onNotFound([]() {
+    if (server.method() == HTTP_OPTIONS) {
+      sendOptions();
+      return;
+    }
+    if (server.uri().startsWith("/api")) {
+      sendJson(404, "{\"ok\":false,\"error\":\"Nenalezeno.\"}");
+      return;
+    }
+    redirectHome();
+  });
+  server.begin();
+}
+
+void webLoop() {
+  server.handleClient();
+  dnsServer.processNextRequest();
+}

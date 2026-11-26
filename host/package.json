@@ -1,0 +1,11 @@
+{
+  "name": "esp-os-host",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "esp-web-tools": "^10.1.1"
+  }
+}

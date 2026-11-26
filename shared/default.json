@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "bakeId": "default",
+  "wifi": {
+    "ssid": "",
+    "password": ""
+  },
+  "blocks": [
+    {
+      "id": "pwm1",
+      "kind": "pwm_curve",
+      "name": "Denní křivka",
+      "appearance": "graf",
+      "pinned": true,
+      "order": 0,
+      "pin": 4,
+      "freq": 5000,
+      "invert": false,
+      "manual": false,
+      "manualValue": 0,
+      "points": [
+        { "t": 360, "v": 0 },
+        { "t": 720, "v": 100 },
+        { "t": 1080, "v": 100 },
+        { "t": 1260, "v": 0 }
+      ]
+    },
+    {
+      "id": "temp1",
+      "kind": "temperature",
+      "name": "Teplota",
+      "appearance": "cislo",
+      "pinned": true,
+      "order": 1,
+      "pin": -1,
+      "source": "sim",
+      "offset": 0
+    },
+    {
+      "id": "therm1",
+      "kind": "thermostat",
+      "name": "Termostat",
+      "appearance": "termostat",
+      "pinned": true,
+      "order": 2,
+      "pin": 5,
+      "input": "temp1",
+      "mode": "heat",
+      "target": 24,
+      "hysteresis": 0.5,
+      "tmin": 5,
+      "tmax": 40,
+      "activeLow": false
+    }
+  ]
+}

@@ -1,0 +1,1590 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e1218">
+<title>ESP OS</title>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #e8eef6;
+  background:
+    radial-gradient(1200px 500px at 10% -10%, rgba(230, 162, 60, .16), transparent 50%),
+    radial-gradient(900px 400px at 100% 0%, rgba(76, 195, 255, .12), transparent 45%),
+    #0e1218;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: #e6a23c; }
+#app { max-width: 1080px; margin: 0 auto; padding: 16px 16px 72px; }
+.banner {
+  background: rgba(230, 162, 60, .12);
+  border: 1px solid rgba(230, 162, 60, .35);
+  border-radius: 14px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 0 14px;
+  background: linear-gradient(#0e1218, rgba(14, 18, 24, .92) 70%, transparent);
+}
+.brand { background: none; border: 0; padding: 0; font-size: 20px; font-weight: 720; letter-spacing: -.03em; }
+#clock { font-variant-numeric: tabular-nums; font-size: 28px; font-weight: 680; letter-spacing: -.04em; }
+#clock-note, .net, .muted { color: #93a0b4; font-size: 13px; }
+.actions, .row, .choices, .head-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button, select, input[type="text"], input[type="password"], input[type="number"], input[type="time"] {
+  background: #222a38;
+  border: 1px solid #2c3648;
+  border-radius: 12px;
+  padding: 10px 14px;
+  min-height: 44px;
+}
+button.primary { background: #e6a23c; color: #1c1408; border-color: #e6a23c; font-weight: 680; }
+button.danger { color: #ff8d98; }
+button.on, .choice.on { outline: 2px solid #e6a23c; }
+button:disabled { opacity: .4; cursor: default; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.board { position: relative; width: 100%; min-height: 220px; }
+.card, .panel, .choice {
+  background: #171d27;
+  border: 1px solid #2c3648;
+  border-radius: 18px;
+}
+.card { padding: 16px; display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.board .card {
+  --fit: 1;
+  position: absolute;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  container-type: size;
+  padding: calc(14px * var(--fit));
+  gap: calc(7px * var(--fit));
+}
+.board .card.off { border-style: dashed; }
+.board .card.moving { cursor: grabbing; z-index: 4; box-shadow: 0 16px 40px rgba(0, 0, 0, .45); }
+.board .card .card-head { display: flex; align-items: center; justify-content: space-between; gap: calc(8px * var(--fit)); min-width: 0; }
+.board .card .card-head h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(16px * var(--fit)); }
+.board .card .card-body { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: inherit; overflow: hidden; }
+.board .card .card-body:has(.curve) { justify-content: stretch; }
+.board .card button, .board .card .switch {
+  min-height: calc(36px * var(--fit));
+  padding: calc(4px * var(--fit)) calc(10px * var(--fit));
+  font-size: calc(14px * var(--fit));
+  border-radius: calc(12px * var(--fit));
+}
+.board .card .card-set { flex: 0 0 auto; }
+.board .card .num { font-size: calc(40px * var(--fit)); line-height: .95; }
+.board .card .muted, .board .card .meta, .board .card .axis { font-size: calc(13px * var(--fit)); line-height: 1.2; }
+.board .card .pinline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board .card .curve { flex: 1 1 0; width: 100%; min-height: 0; height: auto; }
+.board .card .bar { height: calc(8px * var(--fit)); }
+.board .card .switch { width: 100%; flex: 1 1 auto; font-size: calc(22px * var(--fit)); font-weight: 700; }
+.board .card .tube { width: calc(22px * var(--fit)); height: 100%; max-height: 100%; align-self: stretch; }
+.board .card .lamp { width: calc(14px * var(--fit)); height: calc(14px * var(--fit)); }
+.board .card .inline { min-width: 0; }
+.board .card input[type="range"] { min-height: 0; height: calc(22px * var(--fit)); }
+.grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: max(20px, calc(26px * var(--fit)));
+  height: max(20px, calc(26px * var(--fit)));
+  cursor: nwse-resize;
+  touch-action: none;
+  z-index: 2;
+  background: linear-gradient(135deg, transparent 0 50%, #e6a23c 50% 62%, transparent 62% 70%, #e6a23c 70% 82%, transparent 82%);
+}
+@container (max-height: 190px) {
+  .pinline, .axis, .seg { display: none; }
+}
+.card h3, .panel h2, h2 { margin: 0; font-size: 16px; }
+.num { font-size: 42px; font-weight: 680; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.curve { width: 100%; height: 92px; display: block; background: #10151d; border-radius: 12px; }
+.curve.big { height: 240px; touch-action: none; }
+.gline { stroke: rgba(255,255,255,.12); stroke-width: 1; }
+.axis { display: flex; justify-content: space-between; color: #93a0b4; font-size: 12px; }
+.bar { height: 8px; background: #10151d; border-radius: 99px; overflow: hidden; }
+.bar span { display: block; height: 100%; width: 0; background: #e6a23c; }
+.switch { width: 100%; min-height: 72px; font-size: 22px; font-weight: 700; }
+.switch.on { background: #3dcca0; color: #06241c; border-color: #3dcca0; }
+.lamp { width: 14px; height: 14px; border-radius: 50%; background: #3a4456; display: inline-block; }
+.lamp.on { background: #ff6a3d; box-shadow: 0 0 12px #ff6a3d; }
+.tube { width: 22px; height: 92px; background: #10151d; border-radius: 99px; position: relative; overflow: hidden; }
+.tube i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: linear-gradient(#ffb020, #ff6a3d); }
+.panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+label { display: flex; flex-direction: column; gap: 6px; color: #93a0b4; font-size: 13px; }
+label.inline { flex-direction: row; align-items: center; }
+label input, label select { width: 100%; }
+label input[type="checkbox"] { width: auto; min-height: 0; }
+.row input { width: auto; }
+.catalog, .pins, .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice { padding: 12px; text-align: left; max-width: 280px; display: flex; flex-direction: column; gap: 4px; }
+.choice span, .choice small, .pins small { color: #93a0b4; font-size: 13px; }
+.pins button { display: flex; flex-direction: column; align-items: flex-start; min-width: 92px; }
+#toast {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%) translateY(12px);
+  background: #111821; border: 1px solid #2c3648; border-radius: 999px;
+  padding: 10px 16px; opacity: 0; pointer-events: none; transition: .2s ease;
+}
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+main { overflow-x: auto; }
+.section-title { margin: 18px 0 8px; color: #93a0b4; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; }
+.guide h2 { margin-top: 22px; }
+.guide ol, .guide ul { margin: 8px 0; padding-left: 1.2em; }
+.guide li { margin: 6px 0; }
+.guide .step { background: #171d27; border: 1px solid #2c3648; border-radius: 18px; padding: 14px 16px; margin: 12px 0; display: flex; flex-direction: column; gap: 6px; }
+.guide code, .guide .q { font-family: ui-monospace, Consolas, monospace; color: #e6a23c; }
+.link-map { display: flex; flex-direction: column; gap: 10px; }
+.link-map b { display: block; margin-bottom: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: #243044; border: 1px solid #3d6b4f; border-radius: 999px; padding: 4px 10px; font-size: 13px; }
+.chip.no { background: #222a38; border-color: #2c3648; color: #93a0b4; }
+.formula { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.f-story { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.f-when, .f-col { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.f-box { background: #10151d; border: 1px solid #2c3648; border-radius: 12px; padding: 4px 8px; min-width: 0; }
+.f-box b, .f-box span { display: inline; }
+.f-box b::after { content: " "; }
+.board .card .card-body:has(.formula) { justify-content: flex-start; overflow: auto; }
+.f-box span, .f-glue, .f-math, .f-state { color: #93a0b4; }
+.f-arrow { color: #e6a23c; font-weight: 700; font-size: 22px; flex: 0 0 auto; }
+.f-glue { font-size: 12px; text-align: center; color: #e6a23c; }
+.f-math { line-height: 1.35; word-break: break-word; }
+.formula.yes .f-then .f-box, .formula.yes .f-math-then { border-color: #e6a23c; background: rgba(230, 162, 60, .16); color: #f3d7a6; }
+.formula.no .f-else .f-box, .formula.no .f-math-else { border-color: #7dcea0; background: rgba(125, 206, 160, .12); color: #d5f5e3; }
+.f-math { border-radius: 12px; padding: 6px 8px; background: #10151d; border: 1px solid #2c3648; }
+.board .card .f-box b, .board .card .f-math, .board .card .f-state { font-size: calc(13px * var(--fit)); }
+.board .card .f-box span, .board .card .f-glue { font-size: calc(12px * var(--fit)); }
+.board .card .f-arrow { font-size: calc(20px * var(--fit)); }
+input[type="range"] { width: 100%; accent-color: #e6a23c; }
+.inline { display: flex; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const ESP_OS_MODE = "__ESP_OS_MODE__";
+/*__LOGIC__*/
+const HOST = ESP_OS_MODE === "host";
+let config = null;
+let state = { secondOfDay: 8 * 3600, timeSource: "demo", blocks: {}, version: "0.1.0" };
+let thermoMem = {};
+let ui = { view: "dash", editId: null, wizard: null, ruleTab: "when", toast: "", networks: [], scanning: false };
+let drag = null;
+let layoutDrag = null;
+const BOARD = 1200;
+const BOARD_GAP = 18;
+const CELL_W = 388;
+const CELL_H = 430;
+let suppressClick = false;
+let saveTimer = null;
+let toastTimer = null;
+const hostBoot = Date.now();
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function nid() { return "b" + Math.random().toString(36).slice(2, 8); }
+function blockById(id) { return config.blocks.find((b) => b.id === id); }
+function current() { return blockById(ui.editId); }
+function ordered() { return [...config.blocks].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)); }
+function nextOrder() { return config.blocks.reduce((m, b) => Math.max(m, Number(b.order) || 0), 0) + 1; }
+function pinBusy(block, pin) {
+  const mine = pinRole(block);
+  return config.blocks.some((b) => {
+    if (!b || b.id === block.id) return false;
+    const role = pinRole(b);
+    if (role === "none") return false;
+    const hit = Number(b.pin) === Number(pin) || (role === "i2c" && Number(b.pin2) === Number(pin));
+    if (!hit) return false;
+    if (mine === "i2c" && role === "i2c") return false;
+    if (mine === "dht" && role === "dht" && b.source === block.source) return false;
+    return true;
+  });
+}
+function firstFree(prefer, block) {
+  const probe = block || { kind: "digital_out" };
+  if (pinRole(probe) === "i2c") {
+    const bus = config.blocks.find((b) => pinRole(b) === "i2c");
+    if (bus) return Number(bus.pin);
+  }
+  if (prefer != null && USABLE.includes(Number(prefer)) && !pinBusy(probe, Number(prefer))) return Number(prefer);
+  const found = USABLE.find((p) => !pinBusy(probe, p));
+  return found == null ? null : found;
+}
+function formatSod(sod) {
+  sod = ((Number(sod) % 86400) + 86400) % 86400;
+  const h = Math.floor(sod / 3600);
+  const m = Math.floor(sod / 60) % 60;
+  const s = Math.floor(sod) % 60;
+  return [h, m, s].map((n) => String(n).padStart(2, "0")).join(":");
+}
+function pctText(live) {
+  if (!live || live.out == null || Number.isNaN(Number(live.out))) return "—";
+  return Math.round(live.out) + " %";
+}
+function tempText(live, block) {
+  if (HOST && block && block.source && block.source !== "sim") return "čidlo na desce";
+  if (!live || !live.valid || live.temp == null) return "—";
+  const unit = unitOf(block);
+  const n = (Math.round(live.temp * 10) / 10).toFixed(1);
+  return unit ? n + " " + unit : n;
+}
+function pinLine(block) {
+  if (block.kind === "rule") return "";
+  const role = pinRole(block);
+  let text = "";
+  if (role === "i2c") text = "SDA " + Number(block.pin) + " · SCL " + Number(block.pin2);
+  else if (role === "none") text = (!HOST && block.source === "sim") ? "Na desce bez simulace" : sourceLabel(block);
+  else if (block.kind === "pwm_curve" || block.kind === "pwm_map") text = "GPIO " + Number(block.pin) + " · " + (Number(block.freq) || 5000) + " Hz";
+  else text = "GPIO " + Number(block.pin);
+  return '<div class="muted pinline">' + esc(text) + "</div>";
+}
+function lookOf(block) {
+  const looks = LOOKS[block.kind] || [];
+  if (looks.some((l) => l.id === block.appearance)) return block.appearance;
+  return looks.length ? looks[0].id : "kompakt";
+}
+function toast(msg) {
+  ui.toast = msg;
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    ui.toast = "";
+    el.classList.remove("show");
+  }, 2600);
+}
+async function save(quiet) {
+  const err = validate(config);
+  if (err) { toast(err); return false; }
+  try {
+    const res = await fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(config)
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || body.ok === false) { toast(body.error || "Uložení selhalo."); return false; }
+    if (!quiet) toast("Uloženo");
+    return true;
+  } catch (e) {
+    toast("Spojení selhalo.");
+    return false;
+  }
+}
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => save(true), 300);
+}
+function ensureTemp() {
+  const existing = config.blocks.find((b) => b.kind === "temperature");
+  if (existing) return { id: existing.id, created: null };
+  const created = {
+    id: nid(), kind: "temperature", name: "Teplota", appearance: "cislo",
+    pinned: true, order: nextOrder(), pin: -1, source: "sim", offset: 0
+  };
+  config.blocks.push(created);
+  return { id: created.id, created };
+}
+function addPoint(block) {
+  let t = clamp(Math.round((state.secondOfDay || 0) / 60), 0, 1439);
+  const v = Math.round(clamp(curveValue(block.points, t), 0, 100));
+  block.points = block.points || [];
+  block.points.push({ t, v });
+  block.points.sort((a, b) => a.t - b.t);
+  for (let i = 1; i < block.points.length; i++) {
+    if (block.points[i].t <= block.points[i - 1].t) block.points[i].t = Math.min(1439, block.points[i - 1].t + 1);
+  }
+}
+function gridSvg() {
+  let s = "";
+  for (const h of [0, 6, 12, 18, 24]) {
+    const x = xOf(h * 60);
+    s += '<line class="gline" x1="' + x + '" y1="0" x2="' + x + '" y2="' + CURVE_H + '"/>';
+  }
+  for (const v of [0, 50, 100]) {
+    const y = yOf(v);
+    s += '<line class="gline" x1="0" y1="' + y + '" x2="' + CURVE_W + '" y2="' + y + '"/>';
+  }
+  return s;
+}
+function curveSvg(block, interactive) {
+  const id = esc(block.id);
+  let circles = "";
+  if (interactive) {
+    (block.points || []).forEach((p, i) => {
+      const x = xOf(p.t);
+      const y = yOf(p.v);
+      circles += '<circle data-pt="' + id + ":" + i + '" cx="' + x + '" cy="' + y + '" r="22" fill="transparent"/>';
+      circles += '<circle data-pt="' + id + ":" + i + '" cx="' + x + '" cy="' + y + '" r="7" fill="#e6a23c" pointer-events="none"/>';
+    });
+  }
+  return '<svg class="curve' + (interactive ? " big" : "") + '" data-curve="' + id + '" viewBox="0 0 ' + CURVE_W + " " + CURVE_H + '" preserveAspectRatio="none">' +
+    gridSvg() +
+    '<path data-path="' + id + '" d="' + curvePath(block.points) + '" fill="none" stroke="#e6a23c" stroke-width="4" vector-effect="non-scaling-stroke"/>' +
+    '<line data-marker="' + id + '" y1="0" y2="' + CURVE_H + '" stroke="#f2f6fb" stroke-width="2" vector-effect="non-scaling-stroke"/>' +
+    circles + "</svg>";
+}
+function autoButton(block) {
+  if (!block.manual || block.kind === "digital_out") return "";
+  const label = block.kind === "digital_schedule" ? "Zpět na plán" : "Zpět na automatiku";
+  return '<button type="button" data-act="auto" data-id="' + esc(block.id) + '">' + label + "</button>";
+}
+function placed(block) {
+  return !!block && Number(block.w) >= 160 && Number(block.h) >= 140 && Number.isFinite(Number(block.x)) && Number.isFinite(Number(block.y)) && Number(block.x) >= 0 && Number(block.y) >= 0;
+}
+function rectsHit(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+function ensureLayout() {
+  const all = ordered();
+  const known = all.filter(placed);
+  let changed = false;
+  for (const block of all) {
+    if (placed(block)) continue;
+    let spot = null;
+    const sizes = [{ w: CELL_W, h: CELL_H }, { w: 320, h: 280 }, { w: 240, h: 220 }];
+    for (const size of sizes) {
+      if (spot) break;
+      for (let y = 0; y < 1400 && !spot; y += 16) {
+        for (let x = 0; x <= BOARD - size.w; x += 16) {
+          const trial = { x, y, w: size.w, h: size.h };
+          if (!known.some((other) => rectsHit(trial, other))) { spot = trial; break; }
+        }
+      }
+    }
+    if (!spot) {
+      const y = known.reduce((max, other) => Math.max(max, Number(other.y) + Number(other.h) + BOARD_GAP), 0);
+      spot = { x: 0, y, w: CELL_W, h: CELL_H };
+    }
+    block.x = spot.x;
+    block.y = spot.y;
+    block.w = spot.w;
+    block.h = spot.h;
+    known.push(block);
+    changed = true;
+  }
+  if (changed) scheduleSave();
+}
+function applyBoard() {
+  const board = document.querySelector(".board");
+  if (!board || !config) return;
+  const parent = board.parentElement ? board.parentElement.clientWidth : board.clientWidth;
+  const scale = Math.max(parent / BOARD, 260 / CELL_W);
+  board.style.width = Math.max(parent, Math.round(BOARD * scale)) + "px";
+  let bottom = 80;
+  for (const block of config.blocks) {
+    if (!placed(block)) continue;
+    const card = board.querySelector('.card[data-id="' + block.id + '"]');
+    if (!card) continue;
+    const width = Math.max(96, block.w * scale);
+    const height = Math.max(84, block.h * scale);
+    const fit = Math.max(0.42, Math.min(width / 300, height / 320, 1.15));
+    card.style.left = (block.x * scale) + "px";
+    card.style.top = (block.y * scale) + "px";
+    card.style.width = width + "px";
+    card.style.height = height + "px";
+    card.style.setProperty("--fit", fit.toFixed(3));
+    bottom = Math.max(bottom, (Number(block.y) + Number(block.h)) * scale);
+  }
+  board.style.height = (bottom + 12) + "px";
+}
+function cardHtml(block, free) {
+  const id = esc(block.id);
+  const look = lookOf(block);
+  const pin = pinLine(block);
+  let body = "";
+  if (block.kind === "rule") {
+    body = rulePicture(block);
+  } else if (block.kind === "pwm_curve" && look === "graf") {
+    body = '<div class="num" data-live="out:' + id + '">—</div><div class="muted seg" data-live="seg:' + id + '"></div>' + curveSvg(block, false) + '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>';
+  } else if ((block.kind === "pwm_curve" || block.kind === "pwm_map") && look === "posuvnik") {
+    body = '<div class="num" data-live="out:' + id + '">—</div><input type="range" data-field="manualValue" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.manualValue || 0) + '">' + autoButton(block);
+  } else if (block.kind === "pwm_curve" || block.kind === "pwm_map") {
+    body = '<div class="num" data-live="out:' + id + '">—</div><div class="bar"><span data-bar="' + id + '"></span></div>' +
+      (block.kind === "pwm_curve" ? '<div class="muted" data-live="seg:' + id + '"></div>' : '<div class="muted">' + block.inMin + "–" + block.inMax + "</div>") + autoButton(block);
+  } else if ((block.kind === "temperature" || block.kind === "sensor") && look === "budik") {
+    body = '<div class="inline"><div class="tube"><i data-fill="' + id + '"></i></div><div class="num" data-live="temp:' + id + '">—</div></div>' +
+      (block.source === "ph" && Number(block.kh) > 0 ? '<div class="muted" data-live="extra:' + id + '">CO2 —</div>' : "");
+  } else if (block.kind === "temperature" || block.kind === "sensor") {
+    body = '<div class="num" data-live="temp:' + id + '">—</div>' +
+      (block.source === "ph" && Number(block.kh) > 0 ? '<div class="muted" data-live="extra:' + id + '">CO2 —</div>' : "");
+  } else if (block.kind === "display") {
+    body = '<div class="num">OLED</div><div class="muted">128×64, připnutá čidla</div>';
+  } else if (block.kind === "thermostat" && look === "termostat") {
+    body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><div class="num" data-live="temp:' + id + '">—</div></div>' +
+      '<div class="meta">cíl ' + block.target + ' °C · ±' + block.hysteresis + ' · <span data-live="mode:' + id + '">Vypnuto</span></div>';
+  } else if (block.kind === "thermostat") {
+    body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><span data-live="temp:' + id + '">—</span><span data-live="mode:' + id + '"></span></div>';
+  } else if (look === "kompakt") {
+    body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong data-live="dig:' + id + '">Vypnuto</strong></div>' +
+      (block.kind === "digital_schedule" ? '<div class="muted">' + esc(windowsText(block.windows)) + "</div>" + autoButton(block) : "");
+  } else {
+    body = '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' +
+      (block.kind === "digital_schedule" ? '<div class="muted">' + esc(windowsText(block.windows)) + "</div>" + autoButton(block) : "");
+  }
+  return '<article class="card' + (block.pinned ? "" : " off") + '" data-id="' + id + '"><div class="card-head"><h3>' + esc(block.name) + "</h3>" +
+    '<button type="button" data-act="pin" data-id="' + id + '">' + (block.pinned ? "Na ploše" : "Připnout") + "</button></div>" +
+    pin + '<div class="card-body">' + body + '</div><button type="button" class="card-set" data-act="open" data-id="' + id + '">Nastavení</button>' +
+    (free ? '<span class="grip" data-resize="1"></span>' : "") + "</article>";
+}
+function dashHtml() {
+  ensureLayout();
+  const list = ordered();
+  let html = "";
+  if (!list.length) html += '<p class="muted">Plocha je prázdná. Tlačítkem Přidat vybereš předvolbu, pin a podobu.</p>';
+  else html += '<p class="muted">Každou kartu chytni a táhni. Pravý dolní roh mění velikost a obsah se jí přizpůsobí. Přerušovaný okraj je mimo plochu displeje.</p><div class="board">' + list.map((b) => cardHtml(b, true)).join("") + "</div>";
+  return html;
+}
+function looksHtml(block) {
+  const looks = LOOKS[block.kind] || [];
+  return '<div class="choices">' + looks.map((l) =>
+    '<button type="button" data-act="look" data-look="' + l.id + '" class="' + (lookOf(block) === l.id ? "on" : "") + '">' + esc(l.name) + "</button>"
+  ).join("") + "</div>";
+}
+function pinOptions(block, field) {
+  const current = Number(field === "pin2" ? block.pin2 : block.pin);
+  return USABLE.map((p) => {
+    const used = field === "pin2" ? sclBusy(block, p) : pinBusy(block, p);
+    const note = PIN_NOTES[p] ? " · " + PIN_NOTES[p] : "";
+    return '<option value="' + p + '"' + (current === p ? " selected" : "") + (used ? " disabled" : "") + ">GPIO " + p + note + (used ? " · obsazeno" : "") + "</option>";
+  }).join("");
+}
+function sclBusy(block, pin) {
+  if (Number(pin) === Number(block.pin)) return true;
+  return config.blocks.some((b) => {
+    if (b.id === block.id) return false;
+    const role = pinRole(b);
+    if (role === "none" || role === "i2c") return false;
+    return Number(b.pin) === Number(pin);
+  });
+}
+function pinSelect(block) {
+  if (!needsPin(block)) return "";
+  const label = pinRole(block) === "i2c" ? "SDA" : "Pin";
+  return '<label>' + label + '<select data-field="pin" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin") + "</select></label>";
+}
+function sclSelect(block) {
+  if (pinRole(block) !== "i2c") return "";
+  return '<label>SCL<select data-field="pin2" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin2") + "</select></label>";
+}
+function sensorFields(block) {
+  const source = block.source;
+  if (block.v4 == null) block.v4 = 3;
+  if (block.v7 == null) block.v7 = 2.5;
+  if (block.scale == null) block.scale = 1;
+  if (block.kh == null) block.kh = 0;
+  if (block.offset == null) block.offset = 0;
+  if (source === "ph") {
+    return numField(block, "v4", "Napětí při pH 4 (V)", "0.01", "0.05", "3.25") +
+      numField(block, "v7", "Napětí při pH 7 (V)", "0.01", "0.05", "3.25") +
+      numField(block, "kh", "KH (dKH). 0 vypne odhad CO2", "0.1", "0", "30") +
+      '<p class="muted">Analog nech na GPIO 1–10. Vyšší piny při Wi-Fi lžou.</p>';
+  }
+  if (source === "tds") {
+    return numField(block, "scale", "Koeficient k", "0.01", "0.01", "20") +
+      '<p class="muted">Analog nech na GPIO 1–10.</p>';
+  }
+  if (source === "ntc") {
+    return numField(block, "offset", "Posun čidla (°C)", "0.1", "-30", "30") +
+      '<p class="muted">Analog nech na GPIO 1–10.</p>';
+  }
+  if (source === "bh1750" || source === "veml7700") return numField(block, "scale", "Násobič luxů", "0.01", "0.01", "20");
+  if (source === "as7341") return numField(block, "scale", "Násobič PAR", "0.01", "0.01", "20");
+  if (source === "dht11" || source === "dht22" || source === "sht31") {
+    return numField(block, "offset", block.metric === "hum" ? "Posun vlhkosti" : "Posun čidla (°C)", "0.1", "-30", "30");
+  }
+  return "";
+}
+function check(block, field, label) {
+  return '<label class="inline"><input type="checkbox" data-field="' + field + '" data-id="' + esc(block.id) + '"' + (block[field] ? " checked" : "") + "> " + label + "</label>";
+}
+function numField(block, field, label, step, min, max) {
+  return '<label>' + label + '<input type="number" data-field="' + field + '" data-id="' + esc(block.id) + '" step="' + step + '" min="' + min + '" max="' + max + '" value="' + block[field] + '"></label>';
+}
+function ruleName(id) {
+  const block = blockById(id);
+  return block ? block.name : "karta";
+}
+function ruleInputText(rows, sep) {
+  const list = (rows || []).filter((c) => c.id);
+  if (!list.length) return "vyber kartu";
+  const word = { gt: "je víc než", gte: "je aspoň", lt: "je míň než", lte: "je nejvýš", eq: "je přesně", on: "je zapnuté", off: "je vypnuté" };
+  return list.map((c) => {
+    const name = (c.not ? "opačně " : "") + ruleName(c.id);
+    if (c.op === "on" || c.op === "off") return name + " " + word[c.op];
+    return name + " " + (word[c.op] || "je víc než") + " " + c.value;
+  }).join(sep || " a ");
+}
+function ruleWhenText(block) {
+  if (block.join === "rs") return "zapamatuj " + ruleInputText(block.when, " a ") + ", zapomeň " + ruleInputText(block.reset, " a ");
+  const sep = block.join === "or" || block.join === "xor" ? " nebo " : " a ";
+  return ruleInputText(block.when, sep);
+}
+function ruleActText(list) {
+  const rows = (list || []).filter((a) => a.id);
+  if (!rows.length) return "nic";
+  return rows.map((a) => {
+    if (a.act === "on") return ruleName(a.id) + " zapnout";
+    if (a.act === "off") return ruleName(a.id) + " vypnout";
+    if (a.act === "own") return ruleName(a.id) + " svoji úroveň";
+    return ruleName(a.id) + " na " + a.value + " %";
+  }).join(", ");
+}
+function ruleCanDrive(block) {
+  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule");
+}
+function ruleWatchGroup(block) {
+  if (block.kind === "pwm_curve" || block.kind === "pwm_map") return "Světla";
+  if (block.kind === "digital_out" || block.kind === "digital_schedule") return "Spínače";
+  if (block.kind === "thermostat") return "Termostat";
+  if (block.kind === "rule") return "Jiná pravidla";
+  return "Čidla";
+}
+function ruleCardOptions(selected, writable) {
+  const groups = writable
+    ? [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule")]]
+    : ["Čidla", "Světla", "Spínače", "Termostat", "Jiná pravidla"].map((name) => [name, config.blocks.filter((b) => b.kind !== "display" && ruleWatchGroup(b) === name)]);
+  const opts = groups.filter(([, list]) => list.length).map(([name, list]) =>
+    '<optgroup label="' + name + '">' + list.map((b) =>
+      '<option value="' + esc(b.id) + '"' + (b.id === selected ? " selected" : "") + ">" + esc(b.name) + "</option>"
+    ).join("") + "</optgroup>"
+  ).join("");
+  return '<option value="">' + (writable ? "vyber, co ovládat" : "vyber, co hlídat") + "</option>" + opts;
+}
+function ruleMap() {
+  const drive = config.blocks.filter(ruleCanDrive);
+  const watch = config.blocks.filter((b) => b.kind !== "display" && !ruleCanDrive(b));
+  const hidden = config.blocks.filter((b) => b.kind === "display");
+  const chip = (b, off) => '<span class="chip' + (off ? " no" : "") + '">' + esc(b.name) + "</span>";
+  return '<div class="link-map"><div><b>Můžeš zapnout nebo zeslabit</b><div class="chips">' +
+    (drive.length ? drive.map((b) => chip(b, false)).join("") : '<span class="muted">Zatím nic. Přidej světlo nebo spínač.</span>') +
+    '</div></div><div><b>Můžeš jen hlídat</b><div class="chips">' +
+    (watch.length ? watch.map((b) => chip(b, true)).join("") : '<span class="muted">Zatím žádné čidlo.</span>') +
+    '</div></div>' +
+    (hidden.length ? '<div><b>Displej se nepropojuje</b><div class="chips">' + hidden.map((b) => chip(b, true)).join("") + "</div></div>" : "") +
+    "</div>";
+}
+function ruleRows(list, prefix) {
+  const op = (row) => ["gt", "gte", "lt", "lte", "eq", "on", "off"].map((id) => {
+    const label = { gt: "je víc než", gte: "je aspoň", lt: "je míň než", lte: "je nejvýš", eq: "je přesně", on: "je zapnuté", off: "je vypnuté" }[id];
+    return '<option value="' + id + '"' + (row.op === id ? " selected" : "") + ">" + label + "</option>";
+  }).join("");
+  return (list || []).map((row, i) =>
+    '<div class="row"><label class="inline"><input type="checkbox" data-field="' + prefix + '-not" data-index="' + i + '"' + (row.not ? " checked" : "") + "> opačně</label>" +
+    '<select data-field="' + prefix + '-id" data-index="' + i + '">' + ruleCardOptions(row.id, false) + "</select>" +
+    '<select data-field="' + prefix + '-op" data-index="' + i + '">' + op(row) + "</select>" +
+    (row.op === "on" || row.op === "off" ? "" : '<input type="number" data-field="' + prefix + '-value" data-index="' + i + '" step="0.1" value="' + row.value + '">') +
+    '<button type="button" data-act="del-' + prefix + '" data-index="' + i + '">Smazat</button></div>'
+  ).join("");
+}
+function ruleOpSign(op) {
+  return { gt: ">", gte: "≥", lt: "<", lte: "≤", eq: "=", on: "= zapnuto", off: "= vypnuto" }[op] || ">";
+}
+function ruleJoinSign(join) {
+  return { or: "∨", xor: "⊕", and: "∧" }[join] || "∧";
+}
+function ruleJoinWord(join) {
+  return { and: "a zároveň", or: "nebo", xor: "jen jedno", nand: "ne všechno", nor: "ani jedno", not: "obráceně", rs: "a zároveň" }[join] || "a zároveň";
+}
+function ruleCondBox(row) {
+  if (!row || !row.id) return '<div class="f-box"><b>karta</b><span>vyber, co hlídat</span></div>';
+  const value = row.op === "on" || row.op === "off" ? "" : " " + row.value;
+  return '<div class="f-box"><b>' + esc((row.not ? "¬ " : "") + ruleName(row.id)) + "</b> <span>" + esc(ruleOpSign(row.op) + value) + "</span></div>";
+}
+function ruleActBox(row) {
+  if (!row || !row.id) return '<div class="f-box"><b>světlo nebo spínač</b><span>vyber, co ovládat</span></div>';
+  const line = row.act === "on" ? "= zapnuto" : row.act === "off" ? "= vypnuto" : row.act === "own" ? "= svoji úroveň" : "= " + row.value + " %";
+  return '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>" + esc(line) + "</span></div>";
+}
+function ruleStack(rows, box, glue) {
+  const list = rows || [];
+  if (!list.length) return box(null);
+  return list.map((row, i) => (i ? '<div class="f-glue">' + glue + "</div>" : "") + box(row)).join("");
+}
+function ruleMathBits(rows, cond, join) {
+  const list = (rows || []).filter((row) => row && row.id);
+  if (!list.length) return "…";
+  const sign = cond ? ruleJoinSign(join) : "∧";
+  return list.map((row) => {
+    if (!cond) {
+      if (row.act === "on") return ruleName(row.id) + " = zapnuto";
+      if (row.act === "off") return ruleName(row.id) + " = vypnuto";
+      if (row.act === "own") return ruleName(row.id) + " = svoji úroveň";
+      return ruleName(row.id) + " = " + row.value + " %";
+    }
+    const name = (row.not ? "¬" : "") + ruleName(row.id);
+    if (row.op === "on" || row.op === "off") return name + " " + ruleOpSign(row.op);
+    return name + " " + ruleOpSign(row.op) + " " + row.value;
+  }).join(" " + sign + " ");
+}
+function ruleElsePremise(block) {
+  const join = block.join || "and";
+  const list = (block.when || []).filter((row) => row && row.id);
+  const row = list[0];
+  const plain = list.length === 1 && row && !row.not && join !== "rs" && join !== "not" && join !== "nand" && join !== "nor" && join !== "xor";
+  if (plain && row.op === "gt") return { math: ruleName(row.id) + " ≤ " + row.value, box: '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>≤ " + esc(String(row.value)) + "</span></div>" };
+  if (plain && row.op === "gte") return { math: ruleName(row.id) + " < " + row.value, box: '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>&lt; " + esc(String(row.value)) + "</span></div>" };
+  if (plain && row.op === "lt") return { math: ruleName(row.id) + " ≥ " + row.value, box: '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>≥ " + esc(String(row.value)) + "</span></div>" };
+  if (plain && row.op === "lte") return { math: ruleName(row.id) + " > " + row.value, box: '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>&gt; " + esc(String(row.value)) + "</span></div>" };
+  if (plain && row.op === "on") return { math: ruleName(row.id) + " = vypnuto", box: '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>= vypnuto</span></div>" };
+  if (plain && row.op === "off") return { math: ruleName(row.id) + " = zapnuto", box: '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>= zapnuto</span></div>" };
+  return { math: "jinak", box: '<div class="f-box"><b>jinak</b><span>když to neplatí</span></div>' };
+}
+function rulePicture(block) {
+  const join = block.join || "and";
+  let left = ruleStack(block.when, ruleCondBox, ruleJoinWord(join));
+  let premise = ruleMathBits(block.when, true, join);
+  if (join === "rs") {
+    left = '<div class="f-box"><b>Zapamatuj</b><span>' + esc(ruleMathBits(block.when, true, "and")) + "</span></div>" +
+      '<div class="f-glue">a drž</div>' +
+      '<div class="f-box"><b>Zapomeň</b><span>' + esc(ruleMathBits(block.reset, true, "and")) + "</span></div>";
+    premise = "paměť";
+  } else if (join === "not") {
+    left = '<div class="f-glue">obráceně</div>' + left;
+    premise = "¬( " + ruleMathBits(block.when, true, "and") + " )";
+  } else if (join === "nand") {
+    left = '<div class="f-glue">ne když všechno</div>' + left;
+    premise = "¬( " + ruleMathBits(block.when, true, "and") + " )";
+  } else if (join === "nor") {
+    left = '<div class="f-glue">když nic</div>' + left;
+    premise = "¬( " + ruleMathBits(block.when, true, "or") + " )";
+  }
+  const back = ruleElsePremise(block);
+  const story = (box, rows, side) => '<div class="f-story ' + side + '">' + box + '<div class="f-arrow">⇒</div>' + ruleStack(rows, ruleActBox, "∧") + "</div>";
+  return '<div class="formula wait" data-formula="' + esc(block.id) + '">' +
+    '<div class="f-state" data-live="rule:' + esc(block.id) + '">Čekám</div>' +
+    story('<div class="f-when">' + left + "</div>", block.then, "f-then") +
+    story(back.box, block.else, "f-else") +
+    '<div class="f-math f-math-then">' + esc(premise + "  ⇒  " + ruleMathBits(block.then, false, "and")) + "</div>" +
+    '<div class="f-math f-math-else">' + esc(back.math + "  ⇒  " + ruleMathBits(block.else, false, "and")) + "</div></div>";
+}
+function ruleEditor(block) {
+  block.when = block.when || [];
+  block.reset = block.reset || [];
+  block.then = block.then || [];
+  block.else = block.else || [];
+  const fns = [
+    ["and", "Všechno najednou", "Stane se to, jen když platí všechny řádky."],
+    ["or", "Stačí jedno", "Stane se to, když platí aspoň jeden řádek."],
+    ["xor", "Jen jedno z nich", "U dvou řádků se to stane, jen když platí jeden. Oba najednou ne."],
+    ["nand", "Ne když všechno", "Stane se to, když neplatí všechny řádky najednou."],
+    ["nor", "Když nic", "Stane se to, jen když neplatí ani jeden řádek."],
+    ["not", "Obráceně", "Podívá se na první řádek a udělá opak."],
+    ["rs", "Pamatuj si to", "Zapamatuje si, že se to stalo, a drží to. Zapomeň to zruší. Když přijdou obě, vyhraje zapomeň."]
+  ];
+  const picked = fns.some(([id]) => id === block.join) ? block.join : "and";
+  const help = (fns.find(([id]) => id === picked) || fns[0])[2];
+  const act = (row) => ["pwm", "own", "on", "off"].map((id) => {
+    const label = { pwm: "nastav jas %", own: "nech na své úrovni", on: "zapni", off: "vypni" }[id];
+    return '<option value="' + id + '"' + ((row.act || "pwm") === id ? " selected" : "") + ">" + label + "</option>";
+  }).join("");
+  const acts = (list, prefix) => list.map((row, i) =>
+    '<div class="row"><select data-field="' + prefix + '-id" data-index="' + i + '">' + ruleCardOptions(row.id, true) + "</select>" +
+    '<select data-field="' + prefix + '-act" data-index="' + i + '">' + act(row) + "</select>" +
+    ((row.act || "pwm") === "pwm" ? '<input type="number" data-field="' + prefix + '-value" data-index="' + i + '" min="0" max="100" step="1" value="' + row.value + '">' : "") +
+    '<button type="button" data-act="del-' + prefix + '" data-index="' + i + '">Smazat</button></div>'
+  ).join("");
+  const tab = ui.ruleTab === "then" || ui.ruleTab === "else" ? ui.ruleTab : "when";
+  const tabBtn = (id, label) => '<button type="button" data-act="rule-tab" data-tab="' + id + '" class="' + (tab === id ? "primary" : "") + '">' + label + "</button>";
+  let body = rulePicture(block) + ruleMap() + '<div class="choices">' + tabBtn("when", "1. Když") + tabBtn("then", "2. Tak") + tabBtn("else", "3. Jinak") + "</div>";
+  if (tab === "then") {
+    body += "<p>Teď řekni, co se má stát. V seznamu jsou jen světla a spínače. Čidlo, displej ani termostat sem nedáš.</p>" +
+      (acts(block.then, "then") || "<p class=\"muted\">Zatím nic. Třeba světlo na 50 %, nebo spínač zapni.</p>") +
+      '<button type="button" data-act="add-then">Přidat, co se stane</button>';
+  } else if (tab === "else") {
+    body += "<p>A co když to neplatí. Světlo nech na své úrovni, ať se vrátí denní křivka. Spínač vypni. Stejně tu jdou jen světla a spínače.</p>" +
+      (acts(block.else, "else") || "<p class=\"muted\">Zatím nic. Pravidlo pak při neplatnosti nic nemění.</p>") +
+      '<button type="button" data-act="add-else">Přidat, co jinak</button>';
+  } else if (picked === "rs") {
+    body += '<div class="choices">' + fns.map(([id, label]) =>
+      '<button type="button" data-act="join" data-join="' + id + '" class="' + (picked === id ? "on" : "") + '">' + label + "</button>"
+    ).join("") + "</div><p>" + help + "</p>" +
+      "<h2>Zapamatuj si</h2>" + (ruleRows(block.when, "when") || "<p class=\"muted\">Třeba teplota je víc než 26.</p>") +
+      '<button type="button" data-act="add-when">Přidat zapamatuj</button>' +
+      "<h2>Zapomeň</h2>" + (ruleRows(block.reset, "reset") || "<p class=\"muted\">Třeba teplota je míň než 24.</p>") +
+      '<button type="button" data-act="add-reset">Přidat zapomeň</button>';
+  } else {
+    body += '<div class="choices">' + fns.map(([id, label]) =>
+      '<button type="button" data-act="join" data-join="' + id + '" class="' + (picked === id ? "on" : "") + '">' + label + "</button>"
+    ).join("") + "</div><p>" + help + " Opačně otočí jen ten jeden řádek. Další pravidlo, přidané později, už tohle uvidí.</p>" +
+      (ruleRows(block.when, "when") || "<p class=\"muted\">Přidej první řádek. Třeba teplota je víc než 26.</p>") +
+      '<button type="button" data-act="add-when">Přidat řádek</button>';
+  }
+  return body;
+}
+function editHtml() {
+  const block = current();
+  if (!block) return "<p>Prvek už na ploše není.</p>";
+  const id = esc(block.id);
+  let extra = "";
+  if (block.kind === "pwm_curve") {
+    extra = check(block, "manual", "Řídit ručně, křivku teď ignorovat") +
+      '<label>Ruční výkon %<input type="range" data-field="manualValue" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.manualValue || 0) + '"></label>' +
+      numField(block, "freq", "Frekvence PWM (Hz)", "1", "100", "20000") +
+      check(block, "invert", "Obrátit výkon") +
+      "<p class=\"muted\">Mezi body výkon přechází plynule. Stejné procento ve dvou časech je úsek beze změny. Mimo krajní body se hodnota drží. Body můžeš táhnout.</p>" +
+      '<div class="muted" data-live="seg:' + id + '"></div>' + curveSvg(block, true) +
+      '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>' +
+      (block.points || []).map((p, i) =>
+        '<div class="row"><input type="time" data-field="point-t" data-index="' + i + '" value="' + hhmm(p.t) + '">' +
+        '<input type="number" data-field="point-v" data-index="' + i + '" min="0" max="100" step="1" value="' + Math.round(p.v) + '"><span>%</span>' +
+        '<button type="button" data-act="del-point" data-index="' + i + '">Smazat</button></div>'
+      ).join("") +
+      '<button type="button" data-act="add-point">Přidat bod</button>';
+  } else if (block.kind === "pwm_map") {
+    extra = inputSelect(block, false) + check(block, "manual", "Řídit ručně") +
+      '<label>Ruční výkon %<input type="range" data-field="manualValue" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.manualValue || 0) + '"></label>' +
+      numField(block, "inMin", "Vstup pro spodní výkon", "0.1", "-40", "5000") +
+      numField(block, "inMax", "Vstup pro horní výkon", "0.1", "-40", "5000") +
+      numField(block, "outMin", "Spodní výkon %", "1", "0", "100") +
+      numField(block, "outMax", "Horní výkon %", "1", "0", "100") +
+      numField(block, "freq", "Frekvence PWM (Hz)", "1", "100", "20000") +
+      check(block, "invert", "Obrátit výkon");
+  } else if (block.kind === "digital_out") {
+    extra = '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' +
+      check(block, "activeLow", "Sepnuto je nízká úroveň");
+  } else if (block.kind === "digital_schedule") {
+    extra = check(block, "manual", "Ruční override") +
+      '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' +
+      "<p class=\"muted\">Když je konec dřív než začátek, interval pokračuje přes půlnoc.</p>" +
+      (block.windows || []).map((w, i) =>
+        '<div class="row"><input type="time" data-field="win-start" data-index="' + i + '" value="' + hhmm(w.start) + '">' +
+        '<input type="time" data-field="win-end" data-index="' + i + '" value="' + hhmm(w.end) + '">' +
+        '<button type="button" data-act="del-window" data-index="' + i + '">Smazat</button></div>'
+      ).join("") +
+      '<button type="button" data-act="add-window">Přidat interval</button>' +
+      check(block, "activeLow", "Sepnuto je nízká úroveň");
+  } else if (block.kind === "temperature") {
+    extra = '<label>Zdroj<select data-field="source" data-id="' + id + '">' +
+      (HOST ? '<option value="sim"' + (block.source !== "ds18b20" ? " selected" : "") + ">Simulace, vlna 2 minuty</option>" :
+        (block.source !== "ds18b20" ? '<option value="sim" selected>Simulace na desce neběží</option>' : "")) +
+      '<option value="ds18b20"' + (block.source === "ds18b20" ? " selected" : "") + ">DS18B20</option></select></label>" +
+      (!HOST && block.source !== "ds18b20" ? '<p class="muted">Na desce se nic nepředstírá. Přidej opravdové čidlo, třeba DS18B20, DHT nebo SHT31.</p>' : "") +
+      pinSelect(block) + numField(block, "offset", "Posun čidla (°C)", "0.1", "-30", "30");
+  } else if (block.kind === "sensor") {
+    extra = sclSelect(block) + sensorFields(block);
+  } else if (block.kind === "display") {
+    extra = sclSelect(block) + '<p class="muted">OLED 128×64 na adresách 0x3C nebo 0x3D. Na ploše ukazuje připnutá čidla. SDA a SCL jsou společné pro všechna I2C čidla.</p>';
+  } else if (block.kind === "thermostat") {
+    extra = inputSelect(block, true) +
+      '<div class="choices"><button type="button" data-act="heat" class="' + (block.mode !== "cool" ? "on" : "") + '">Topit</button>' +
+      '<button type="button" data-act="cool" class="' + (block.mode === "cool" ? "on" : "") + '">Chladit</button></div>' +
+      '<label>Cíl °C<input type="range" data-field="target" data-id="' + id + '" min="' + block.tmin + '" max="' + block.tmax + '" step="0.1" value="' + block.target + '"><strong data-target-label>' + block.target + "</strong></label>" +
+      numField(block, "hysteresis", "Hystereze (°C). U cíle 24 a hodnoty 0,5 se topení sepne na 23,5 a vypne na 24,5.", "0.1", "0", "20") +
+      numField(block, "tmin", "Minimum (°C), pod ním chlazení nesepne", "0.1", "-40", "125") +
+      numField(block, "tmax", "Maximum (°C), nad ním topení vypne", "0.1", "-40", "125") +
+      check(block, "activeLow", "Sepnuto je nízká úroveň") +
+      '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><span data-live="temp:' + id + '">—</span><span data-live="mode:' + id + '"></span></div>';
+  } else if (block.kind === "rule") {
+    return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2 id="edit-title">' + esc(block.name) + '</h2><button type="button" data-act="dash">Plocha</button></div>' +
+      ruleEditor(block) +
+      '<label>Název<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
+      check(block, "pinned", "Připnout na plochu") +
+      '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat prvek</button></section>';
+  }
+  return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2 id="edit-title">' + esc(block.name) + '</h2><button type="button" data-act="dash">Plocha</button></div>' +
+    '<label>Název<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
+    (block.kind === "temperature" ? "" : pinSelect(block)) +
+    "<div class=\"muted\">Podoba na ploše</div>" + looksHtml(block) +
+    check(block, "pinned", "Připnout na plochu") + extra +
+    '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat prvek</button></section>';
+}
+function inputSelect(block, tempsOnly) {
+  const list = config.blocks.filter((b) => tempsOnly ? isTempSource(b) : isValueSource(b));
+  const opts = list.map((t) => '<option value="' + esc(t.id) + '"' + (block.input === t.id ? " selected" : "") + ">" + esc(t.name) + "</option>").join("");
+  const label = tempsOnly ? "Teploměr" : "Vstup";
+  return "<label>" + label + "<select data-field=\"input\" data-id=\"" + esc(block.id) + "\">" + opts + "</select></label>";
+}
+function catalogHtml() {
+  const groups = [];
+  for (const p of PRESETS) if (!groups.includes(p.group)) groups.push(p.group);
+  return groups.map((group) => "<h2>" + esc(group) + "</h2><div class=\"catalog\">" +
+    PRESETS.filter((p) => p.group === group).map((p) =>
+      '<button type="button" class="choice" data-act="preset" data-preset="' + p.id + '"><strong>' + esc(p.name) + "</strong><span>" + esc(p.text) + "</span></button>"
+    ).join("") + "</div>").join("");
+}
+function addHtml() {
+  const w = ui.wizard || { step: 0 };
+  if (w.step === 1) {
+    const preset = PRESETS.find((p) => p.id === w.presetId);
+    const draft = preset ? preset.block : { kind: "digital_out" };
+    const bus = config.blocks.find((b) => pinRole(b) === "i2c");
+    const lock = pinRole(draft) === "i2c" && bus;
+    const buttons = USABLE.map((p) => {
+      const used = pinBusy(draft, p) || (lock && Number(bus.pin) !== p);
+      const note = PIN_NOTES[p] ? "<small>" + esc(PIN_NOTES[p]) + "</small>" : "";
+      return '<button type="button" data-act="pick-pin" data-pin="' + p + '" class="' + (w.pin === p ? "on" : "") + '"' + (used ? " disabled" : "") + ">GPIO " + p + note + "</button>";
+    }).join("");
+    const hint = pinRole(draft) === "i2c"
+      ? (bus ? "<p class=\"muted\">Sběrnice už je na SDA " + bus.pin + " a SCL " + bus.pin2 + ".</p>" : "<p class=\"muted\">Tohle je SDA. SCL se doladí v nastavení, výchozí je GPIO 9.</p>")
+      : (draft.source === "ph" || draft.source === "tds" || draft.source === "ntc" ? "<p class=\"muted\">Pro analog je jistý GPIO 1–10.</p>" : "");
+    const title = pinRole(draft) === "i2c" ? "Na který pin SDA?" : "Na který pin?";
+    return '<section class="panel"><h2>' + title + "</h2>" + hint + '<div class="pins">' + buttons + '</div><div class="actions"><button type="button" data-act="wizard-back">Zpět</button><button type="button" class="primary" data-act="wizard-next">Pokračovat</button></div></section>';
+  }
+  if (w.step === 2) {
+    const preset = PRESETS.find((p) => p.id === w.presetId);
+    const looks = LOOKS[preset.block.kind] || [];
+    const buttons = looks.map((l) => '<button type="button" data-act="pick-look" data-look="' + l.id + '" class="' + (w.look === l.id ? "on" : "") + '">' + esc(l.name) + "</button>").join("");
+    return '<section class="panel"><h2>Jak to bude vypadat na ploše?</h2><div class="choices">' + buttons + '</div><div class="actions"><button type="button" data-act="wizard-back">Zpět</button><button type="button" class="primary" data-act="wizard-finish">Přidat na plochu</button></div></section>';
+  }
+  return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Přidat prvek</h2><button type="button" data-act="dash">Plocha</button></div><p class="muted">Předvolba určí chování. Pak vybereš pin a podobu karty. Všechno jde potom změnit.</p>' + catalogHtml() + "</section>";
+}
+function systemHtml() {
+  const wifi = config.wifi || { ssid: "", password: "" };
+  const nets = (ui.networks || []).map((n) =>
+    '<button type="button" data-act="use-ssid" data-ssid="' + esc(n.ssid) + '">' + esc(n.ssid) + " <span>" + n.rssi + " dBm</span></button>"
+  ).join("");
+  return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Systém</h2><button type="button" data-act="dash">Plocha</button></div>' +
+    "<p>Plocha běží v tomto prohlížeči. Křivky, termostat i spínače běží dál v desce, i když stránku zavřeš.</p>" +
+    '<div class="muted" id="sys-meta"></div>' +
+    "<h2>Čas</h2>" +
+    (HOST ? "<p class=\"muted\">V náhledu se používá čas tohoto počítače. Na desce se čas vezme sám ze sítě, jakmile je deska přihlášená k Wi-Fi.</p>" :
+      "<p class=\"muted\">Po přihlášení k Wi-Fi se čas stáhne sám (NTP, středoevropský čas). Dokud není, křivky a časové plány stojí. Ruční čas platí, dokud nezvolíš čas ze sítě.</p>" +
+      '<div class="actions"><input id="set-time" type="time" value="' + hhmm(state.timeSource === "none" ? 0 : Math.floor((Number(state.secondOfDay) || 0) / 60)) + '"><button type="button" data-act="set-time">Nastavit čas</button><button type="button" data-act="use-ntp">Čas ze sítě</button></div>') +
+    "<h2>Wi-Fi</h2><label>Název sítě<input data-field=\"ssid\" value=\"" + esc(wifi.ssid || "") + "\" maxlength=\"32\"></label>" +
+    "<label>Heslo<input data-field=\"password\" type=\"password\" value=\"" + esc(wifi.password || "") + "\" maxlength=\"64\" autocomplete=\"off\"></label>" +
+    '<div class="actions"><button type="button" class="primary" data-act="wifi-save">' + (HOST ? "Uložit do návrhu" : "Připojit") + "</button>" +
+    (HOST ? "" : '<button type="button" data-act="scan">Vyhledat sítě</button>') + "</div>" +
+    (ui.scanning ? "<p class=\"muted\">Hledám sítě…</p>" : "") +
+    '<div class="choices">' + nets + "</div>" +
+    "<h2>Deska</h2><div class=\"actions\"><button type=\"button\" data-act=\"reboot\">Restart</button><button type=\"button\" class=\"danger\" data-act=\"reset\">" +
+    (HOST ? "Obnovit ukázkový návrh" : "Obnovit návrh z posledního nahrání") + "</button></div></section>";
+}
+function guideHtml() {
+  return '<section class="panel guide"><div class="inline" style="justify-content:space-between"><h2>Návod</h2><button type="button" data-act="dash">Plocha</button></div>' +
+    "<p>Každé pravidlo je jedna věta. <b>Když</b> se něco stane, <b>tak</b> se něco udělá. <b>Jinak</b> se udělá něco jiného. Na kartě je to vidět jako obrázek a pod ním jako vzorec. Oranžově svítí strana, která právě platí. Zeleně ta, která čeká na opak.</p>" +
+    '<div class="f-math">Teplota &gt; 26  ⇒  Denní křivka = 50 %  ∧  Spínač = zapnuto</div>' +
+    '<div class="f-math">Teplota ≤ 26  ⇒  Spínač = vypnuto  ∧  Denní křivka = svoji úroveň</div>' +
+    "<p>Nad 26 se světlo sníží a zároveň se zapne spínač. Když teplota klesne na 26 nebo níž, spínač se vypne a světlo se vrátí na svou denní křivku. Spínač si můžeš přejmenovat na Čerpadlo, vzorec se přepíše sám.</p>" +
+    "<h2>Co s čím</h2><ul>" +
+    "<li><b>Zapnout nebo zeslabit</b> umíš světlo a spínač. To patří do Tak a Jinak.</li>" +
+    "<li><b>Jen hlídat</b> umíš čidlo, termostat a jiné pravidlo. To patří do Když. Zapnout je nejde.</li>" +
+    "<li><b>Displej</b> se nepropojuje. Jen ukazuje.</li>" +
+    "</ul>" +
+    "<h2>Jak na to</h2><ol>" +
+    "<li>Přidat karty a pojmenovat je, ať je v seznamu poznáš.</li>" +
+    "<li>Přidat → Když se stane. Oranžové Když otevře poslední pravidlo, nové je v Přidat.</li>" +
+    "<li>1. Když: vyber kartu a co se má stát. Třeba teplota je víc než 26.</li>" +
+    "<li>2. Tak: vyber světlo nebo spínač. Třeba světlo nastav jas 50, spínač zapni.</li>" +
+    "<li>3. Jinak: co když to neplatí. Třeba jas 100 a spínač vypni.</li>" +
+    "</ol>" +
+    "<p>Všechno najednou znamená, že musí platit každý řádek. Stačí jedno znamená aspoň jeden. Jen jedno z nich u dvou řádků pustí jen jeden, ne oba. Pamatuj si to podrží, že už se to stalo, dokud nepřijde zapomeň. Opačně otočí jeden řádek. Další pravidlo přidej až potom, ono už to předchozí uvidí.</p>" +
+    "<h2>Jeden velký příklad</h2>" +
+    "<p>Světlo v místnosti hřeje. Když je horko, ztlumí se a zůstane ztlumené, dokud se neochladí. Voda teče jen když horko už bylo a pořád je. Větrák stačí při vlhku nebo větším horku.</p>" +
+    "<p>Nejdřív karty: Světlo, spínače Studená voda, Větrák, Topení, Dávkování a Alarm. Čidla Teplota, Vlhkost, Lux, pH, TDS, NTC, PAR a Hladina. DHT, SHT31 a VEML7700 jsou další čidla stejného druhu. Displej nech jen na ukazování. Topení v pravidle je spínač, ne termostat.</p>" +
+    '<div class="step"><b>1. Pamatuj si to — Už bylo horko</b><span>Zapamatuj: Teplota je víc než 26</span><span>Zapomeň: Teplota je míň než 24</span><span>Tak: Světlo nastav jas 50</span><span>Jinak: Světlo nastav jas 100</span></div>' +
+    '<div class="step"><b>2. Všechno najednou — Studená voda</b><span>Když: Už bylo horko je zapnuté, a Teplota je víc než 26</span><span>Tak: Studená voda zapni</span><span>Jinak: Studená voda vypni</span></div>' +
+    '<div class="step"><b>3. Stačí jedno — Větrák</b><span>Když: Vlhkost je víc než 70, nebo Teplota je víc než 28</span><span>Tak: Větrák zapni. Jinak: Větrák vypni</span></div>' +
+    '<div class="step"><b>4. Všechno najednou — Topení</b><span>Když: Už bylo horko je vypnuté, Teplota je míň než 20 a Lux je míň než 50</span><span>Tak: Topení zapni. Jinak: Topení vypni</span></div>' +
+    '<div class="step"><b>5. Jen jedno z nich — Dávkování</b><span>Když: pH je míň než 6,5, nebo TDS je víc než 500</span><span>Tak: Dávkování zapni. Jinak: Dávkování vypni</span><span>Dávkuje se, jen když je špatně jedno z toho. Obě najednou ne.</span></div>' +
+    '<div class="step"><b>6. Všechno najednou — Alarm</b><span>Když: pH je míň než 6,5 a TDS je víc než 500</span><span>Tak: Alarm zapni. Jinak: Alarm vypni</span></div>' +
+    '<div class="step"><b>7. Všechno najednou — Zhasni, když je málo vody</b><span>Když: Hladina je víc než 30 a PAR je míň než 40</span><span>Tak: Světlo nastav jas 0</span><span>Tohle pravidlo je poslední, takže jas z prvního pravidla přepíše. NTC přidáš stejně: další řádek, karta a je víc než nebo je míň než.</span></div>' +
+    "<p>Na kartě pravidla je Platí, nebo Neplatí. Čekám znamená, že čidlo ještě nic neřeklo a pravidlo tentokrát nic nezměnilo. Pamatuj si to si poslední stav drží.</p>" +
+    "</section>";
+}
+function shell() {
+  const banner = HOST
+    ? '<div class="banner">Náhled návrhu. Po nahrání bude stejná plocha v prohlížeči na ESP32. <a href="/">Sestavit a nahrát</a></div>'
+    : (state.sta === false ? '<div class="banner">Deska není v domácí síti, hodiny ze sítě ještě nejdou. <a href="/portal">Přihlásit Wi-Fi</a></div>' : "");
+  let main = dashHtml();
+  if (ui.view === "add") main = addHtml();
+  else if (ui.view === "edit") main = editHtml();
+  else if (ui.view === "system") main = systemHtml();
+  else if (ui.view === "guide") main = guideHtml();
+  return banner + '<header><div><button type="button" class="brand" data-act="dash">ESP OS</button><div id="clock">--:--:--</div><div id="clock-note"></div></div><div class="net" id="net"></div><div class="head-actions"><button type="button" class="primary" data-act="kdyz">Když</button><button type="button" data-act="add">Přidat</button><button type="button" data-act="guide">Návod</button><button type="button" data-act="system">Systém</button></div></header><main>' +
+    main + '</main><div id="toast"' + (ui.toast ? ' class="show"' : "") + ">" + esc(ui.toast) + "</div>";
+}
+function render() {
+  document.getElementById("app").innerHTML = shell();
+  applyBoard();
+  paintLive();
+}
+function paintLive() {
+  const clock = document.getElementById("clock");
+  const note = document.getElementById("clock-note");
+  const waitingTime = !HOST && state.timeSource === "none";
+  if (clock) clock.textContent = waitingTime ? "—:—:—" : formatSod(state.secondOfDay || 0);
+  if (note) {
+    note.textContent = HOST ? "Čas počítače" : waitingTime ? "Čekám na čas ze sítě" : state.timeSource === "manual" ? "Ruční čas" : "Čas ze sítě";
+  }
+  const net = document.getElementById("net");
+  if (net) {
+    net.textContent = HOST ? "Návrh na tomto počítači" : (state.sta && state.staIp) ? state.staIp : ((state.ap || "ESP-OS") + " · 192.168.4.1");
+  }
+  const meta = document.getElementById("sys-meta");
+  if (meta) meta.textContent = "Verze " + (state.version || "0.1.0") + (state.heap ? " · volná paměť " + state.heap + " B" : "") + (state.ap ? " · " + state.ap : "");
+  if (!config) return;
+  for (const block of config.blocks) {
+    const live = (state.blocks && state.blocks[block.id]) || {};
+    const id = block.id;
+    document.querySelectorAll('[data-live="out:' + id + '"]').forEach((el) => { el.textContent = pctText(live); });
+    document.querySelectorAll('[data-live="temp:' + id + '"]').forEach((el) => { el.textContent = tempText(live, block); });
+    document.querySelectorAll('[data-live="seg:' + id + '"]').forEach((el) => {
+      el.textContent = (!HOST && state.timeSource === "none") ? "Čekám na čas ze sítě" : segmentText(block.points, (state.secondOfDay || 0) / 60);
+    });
+    document.querySelectorAll('[data-live="dig:' + id + '"]').forEach((el) => { el.textContent = live.output ? "Zapnuto" : "Vypnuto"; });
+    document.querySelectorAll('[data-live="mode:' + id + '"]').forEach((el) => {
+      el.textContent = !live.output ? "Vypnuto" : block.mode === "cool" ? "Chladí" : "Topí";
+    });
+    document.querySelectorAll('[data-lamp="' + id + '"]').forEach((el) => el.classList.toggle("on", !!live.output));
+    document.querySelectorAll('[data-switch="' + id + '"]').forEach((el) => el.classList.toggle("on", !!live.output));
+    document.querySelectorAll('[data-marker="' + id + '"]').forEach((el) => {
+      const x = xOf((state.secondOfDay || 0) / 60);
+      el.setAttribute("x1", x);
+      el.setAttribute("x2", x);
+    });
+    document.querySelectorAll('[data-bar="' + id + '"]').forEach((el) => { el.style.width = clamp(live.out || 0, 0, 100) + "%"; });
+    document.querySelectorAll('[data-live="rule:' + id + '"]').forEach((el) => {
+      el.textContent = !live.valid ? "Čekám" : live.output ? "Platí" : "Neplatí";
+    });
+    document.querySelectorAll('[data-formula="' + id + '"]').forEach((el) => {
+      el.classList.toggle("yes", !!live.valid && !!live.output);
+      el.classList.toggle("no", !!live.valid && !live.output);
+      el.classList.toggle("wait", !live.valid);
+    });
+    document.querySelectorAll('[data-live="extra:' + id + '"]').forEach((el) => {
+      el.textContent = live.extra == null ? "CO2 —" : "CO2 " + (Math.round(live.extra * 10) / 10).toFixed(1) + " ppm";
+    });
+    document.querySelectorAll('[data-fill="' + id + '"]').forEach((el) => {
+      const unit = unitOf(block);
+      let p = 0;
+      if (live && live.valid) {
+        if (unit === "pH") p = clamp((live.temp || 0) / 14, 0, 1);
+        else if (unit === "%") p = clamp((live.temp || 0) / 100, 0, 1);
+        else if (unit === "°C") p = clamp(((live.temp || 0) - 10) / 30, 0, 1);
+        else p = clamp((live.temp || 0) / 100, 0, 1);
+      }
+      el.style.height = (p * 100) + "%";
+    });
+  }
+}
+function paintCurve(block) {
+  document.querySelectorAll('[data-path="' + block.id + '"]').forEach((path) => path.setAttribute("d", curvePath(block.points)));
+  (block.points || []).forEach((p, i) => {
+    document.querySelectorAll('[data-pt="' + block.id + ":" + i + '"]').forEach((c) => {
+      c.setAttribute("cx", xOf(p.t));
+      c.setAttribute("cy", yOf(p.v));
+    });
+  });
+  document.querySelectorAll('[data-live="seg:' + block.id + '"]').forEach((el) => {
+    el.textContent = segmentText(block.points, (state.secondOfDay || 0) / 60);
+  });
+}
+function svgPoint(ev, svg) {
+  const pt = svg.createSVGPoint();
+  pt.x = ev.clientX;
+  pt.y = ev.clientY;
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return { minute: 0, value: 0 };
+  const p = pt.matrixTransform(ctm.inverse());
+  return {
+    minute: clamp((p.x / CURVE_W) * 1440, 0, 1439),
+    value: clamp(((CURVE_H - 8 - p.y) / (CURVE_H - 16)) * 100, 0, 100)
+  };
+}
+function fieldBlock(el) {
+  if (el.dataset.id) return blockById(el.dataset.id);
+  return current();
+}
+function onField(ev) {
+  const el = ev.target;
+  if (!el || !el.dataset || !el.dataset.field) return;
+  const field = el.dataset.field;
+  if (field === "ssid") { config.wifi.ssid = el.value.slice(0, 32); scheduleSave(); return; }
+  if (field === "password") { config.wifi.password = el.value.slice(0, 64); scheduleSave(); return; }
+  const block = fieldBlock(el);
+  if (!block) return;
+  if (field === "name") {
+    block.name = el.value.slice(0, 40);
+    const title = document.getElementById("edit-title");
+    if (title) title.textContent = block.name || "Prvek";
+    scheduleSave();
+    return;
+  }
+  if (field === "pin" || field === "pin2") {
+    const pin = Number(el.value);
+    const busy = field === "pin2" ? sclBusy(block, pin) : pinBusy(block, pin);
+    if (busy || !USABLE.includes(pin) || (pinRole(block) === "i2c" && field === "pin" && pin === Number(block.pin2)) || (field === "pin2" && pin === Number(block.pin))) {
+      toast("Tento pin nelze použít.");
+      render();
+      return;
+    }
+    if (pinRole(block) === "i2c") {
+      for (const other of config.blocks) if (pinRole(other) === "i2c") other[field] = pin;
+    } else block[field] = pin;
+    scheduleSave();
+    render();
+    return;
+  }
+  if (field === "manual") { block.manual = el.checked; scheduleSave(); render(); return; }
+  if (field === "invert" || field === "activeLow" || field === "pinned") {
+    block[field] = el.checked;
+    scheduleSave();
+    return;
+  }
+  if (field === "manualValue") {
+    block.manual = true;
+    block.manualValue = clamp(el.value, 0, 100);
+    const box = document.querySelector('[data-field="manual"][data-id="' + block.id + '"]');
+    if (box) box.checked = true;
+    state.blocks[block.id] = Object.assign({}, state.blocks[block.id], { out: block.manualValue, manual: true });
+    paintLive();
+    scheduleSave();
+    return;
+  }
+  if (field === "source") {
+    block.source = el.value === "ds18b20" ? "ds18b20" : "sim";
+    if (block.source === "sim") block.pin = -1;
+    if (block.source === "ds18b20") {
+      const free = firstFree(6, block);
+      if (free == null) {
+        block.source = "sim";
+        block.pin = -1;
+        toast("Nezbývá pin pro čidlo.");
+      } else block.pin = free;
+    }
+    scheduleSave();
+    render();
+    return;
+  }
+  if (field === "input") { block.input = el.value; scheduleSave(); return; }
+  if (field === "when-not" || field === "when-id" || field === "when-op" || field === "when-value" || field === "reset-not" || field === "reset-id" || field === "reset-op" || field === "reset-value" || field === "then-id" || field === "then-act" || field === "then-value" || field === "else-id" || field === "else-act" || field === "else-value") {
+    const idx = Number(el.dataset.index);
+    const list = field.startsWith("when") ? block.when : field.startsWith("reset") ? block.reset : field.startsWith("then") ? block.then : block.else;
+    const row = list && list[idx];
+    if (!row) return;
+    if (field.endsWith("not")) row.not = !!el.checked;
+    else if (field.endsWith("value")) row.value = clamp(el.value, field.startsWith("then") || field.startsWith("else") ? 0 : -1000, field.startsWith("then") || field.startsWith("else") ? 100 : 10000);
+    else if (field.endsWith("id")) row.id = el.value;
+    else if (field.endsWith("op")) row.op = el.value;
+    else row.act = el.value;
+    scheduleSave();
+    if (ev.type === "change") render();
+    return;
+  }
+  if (field === "point-t" || field === "win-start" || field === "win-end") {
+    if (!/^\d{2}:\d{2}/.test(el.value)) return;
+    const idx = Number(el.dataset.index);
+    if (field === "point-t") {
+      let t = minutesFromTime(el.value);
+      const prev = block.points[idx - 1];
+      const next = block.points[idx + 1];
+      if (prev && t <= prev.t) t = prev.t + 1;
+      if (next && t >= next.t) t = next.t - 1;
+      block.points[idx].t = clamp(t, 0, 1439);
+      el.value = hhmm(block.points[idx].t);
+      paintCurve(block);
+    } else {
+      block.windows[idx][field === "win-start" ? "start" : "end"] = minutesFromTime(el.value);
+    }
+    scheduleSave();
+    return;
+  }
+  if (field === "point-v") {
+    block.points[Number(el.dataset.index)].v = clamp(el.value, 0, 100);
+    paintCurve(block);
+    scheduleSave();
+    return;
+  }
+  const numeric = ["freq", "offset", "target", "hysteresis", "tmin", "tmax", "inMin", "inMax", "outMin", "outMax", "v4", "v7", "scale", "kh"];
+  if (numeric.includes(field)) {
+    block[field] = field === "freq" ? clamp(parseInt(el.value, 10) || 5000, 100, 20000) : Number(el.value);
+    if (field === "v4" || field === "v7") {
+      block[field] = clamp(block[field], 0.05, 3.25);
+      if (Number(block.v4) < Number(block.v7)) {
+        const swap = block.v4;
+        block.v4 = block.v7;
+        block.v7 = swap;
+      }
+    }
+    if (field === "scale") block.scale = clamp(block.scale, 0.01, 20);
+    if (field === "kh") block.kh = clamp(block.kh, 0, 30);
+    if (field === "target") {
+      block.target = clamp(block.target, block.tmin, block.tmax);
+      const lab = el.parentElement && el.parentElement.querySelector("[data-target-label]");
+      if (lab) lab.textContent = String(Math.round(block.target * 10) / 10);
+    }
+    scheduleSave();
+    if ((field === "tmin" || field === "tmax" || field === "v4" || field === "v7" || field === "kh") && ev.type === "change") render();
+  }
+}
+function openPreset(id) {
+  const preset = PRESETS.find((p) => p.id === id);
+  if (!preset) return;
+  const draft = JSON.parse(JSON.stringify(preset.block));
+  const looks = LOOKS[draft.kind] || [];
+  const pinNeeded = needsPin(draft);
+  const free = pinNeeded ? firstFree(draft.pin, draft) : null;
+  if (pinNeeded && free == null) { toast("Nezbývá volný pin."); return; }
+  ui.wizard = { step: pinNeeded ? 1 : (looks.length > 1 ? 2 : 3), presetId: id, pin: free, look: draft.appearance };
+  if (ui.wizard.step === 3) { finishWizard(); return; }
+  ui.view = "add";
+  render();
+}
+function finishWizard() {
+  const preset = PRESETS.find((p) => p.id === ui.wizard.presetId);
+  const block = JSON.parse(JSON.stringify(preset.block));
+  block.id = nid();
+  block.pinned = true;
+  block.order = nextOrder();
+  if (pinRole(block) === "i2c") {
+    const bus = config.blocks.find((b) => pinRole(b) === "i2c");
+    if (bus) {
+      block.pin = Number(bus.pin);
+      block.pin2 = Number(bus.pin2);
+    } else {
+      block.pin = Number(ui.wizard.pin);
+      if (!USABLE.includes(Number(block.pin2)) || Number(block.pin2) === block.pin || pinBusy({ kind: "digital_out" }, block.pin2)) {
+        const scl = USABLE.find((p) => p !== block.pin && !pinBusy({ kind: "digital_out" }, p));
+        if (scl == null) { toast("Nezbývá pin pro SCL."); return; }
+        block.pin2 = scl;
+      }
+    }
+  } else if (needsPin(block)) block.pin = Number(ui.wizard.pin);
+  if (ui.wizard.look) block.appearance = ui.wizard.look;
+  let created = null;
+  if ((block.kind === "thermostat" || block.kind === "pwm_map") && !block.input) {
+    const temp = ensureTemp();
+    created = temp.created;
+    block.input = temp.id;
+  }
+  config.blocks.push(block);
+  const err = validate(config);
+  if (err) {
+    config.blocks = config.blocks.filter((b) => b.id !== block.id && (!created || b.id !== created.id));
+    toast(err);
+    return;
+  }
+  ui.view = "edit";
+  ui.editId = block.id;
+  ui.wizard = null;
+  save(false);
+  render();
+}
+async function onClick(ev) {
+  if (suppressClick) { suppressClick = false; return; }
+  if (ev.target.closest && ev.target.closest("[data-resize]")) return;
+  const el = ev.target.closest("[data-act]");
+  if (!el) {
+    const svg = ev.target.closest("svg[data-curve]");
+    if (svg && ui.view === "edit" && !ev.target.closest("[data-pt]")) {
+      const block = current();
+      if (!block || block.kind !== "pwm_curve") return;
+      if ((block.points || []).length >= 48) { toast("Nejvýše 48 bodů."); return; }
+      const loc = svgPoint(ev, svg);
+      block.points.push({ t: Math.round(loc.minute), v: Math.round(loc.value) });
+      block.points.sort((a, b) => a.t - b.t);
+      scheduleSave();
+      render();
+    }
+    return;
+  }
+  const act = el.dataset.act;
+  if (act === "edit" || act === "open") {
+    if (act === "edit" && ev.target.closest("input, button, select, textarea, a, label")) return;
+    ui.view = "edit";
+    ui.editId = el.dataset.id;
+    render();
+    return;
+  }
+  if (act === "dash") { ui.view = "dash"; ui.wizard = null; render(); return; }
+  if (act === "add") { ui.view = "add"; ui.wizard = { step: 0 }; render(); return; }
+  if (act === "guide") { ui.view = "guide"; render(); return; }
+  if (act === "kdyz") {
+    ui.ruleTab = "when";
+    const rules = ordered().filter((b) => b.kind === "rule");
+    if (rules.length) {
+      ui.view = "edit";
+      ui.editId = rules[rules.length - 1].id;
+      render();
+      return;
+    }
+    openPreset("link");
+    return;
+  }
+  if (act === "rule-tab") {
+    ui.ruleTab = el.dataset.tab === "then" || el.dataset.tab === "else" ? el.dataset.tab : "when";
+    render();
+    return;
+  }
+  if (act === "system") {
+    ui.view = "system";
+    render();
+    if (!HOST && !ui.scanning && !(ui.networks || []).length) scan();
+    return;
+  }
+  if (act === "preset") { openPreset(el.dataset.preset); return; }
+  if (act === "pick-pin") {
+    if (el.disabled) return;
+    ui.wizard.pin = Number(el.dataset.pin);
+    render();
+    return;
+  }
+  if (act === "pick-look") { ui.wizard.look = el.dataset.look; render(); return; }
+  if (act === "look") {
+    const block = current();
+    if (!block) return;
+    block.appearance = el.dataset.look;
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "wizard-back") {
+    const preset = PRESETS.find((p) => p.id === ui.wizard.presetId);
+    if (ui.wizard.step === 2 && preset && needsPin(preset.block)) ui.wizard.step = 1;
+    else ui.wizard = { step: 0 };
+    render();
+    return;
+  }
+  if (act === "wizard-next") {
+    const preset = PRESETS.find((p) => p.id === ui.wizard.presetId);
+    const looks = LOOKS[preset.block.kind] || [];
+    if (ui.wizard.step === 1 && looks.length > 1) { ui.wizard.step = 2; render(); }
+    else finishWizard();
+    return;
+  }
+  if (act === "wizard-finish") { finishWizard(); return; }
+  if (act === "pin") {
+    const block = blockById(el.dataset.id);
+    block.pinned = !block.pinned;
+    save(true);
+    render();
+    return;
+  }
+  if (act === "del") {
+    const block = blockById(el.dataset.id);
+    const dep = config.blocks.find((x) => x.input === block.id);
+    if (dep) { toast("Nejdřív odeber „" + dep.name + "“, ten ho používá."); return; }
+    if (!confirm("Odebrat „" + block.name + "“?")) return;
+    config.blocks = config.blocks.filter((x) => x.id !== block.id);
+    ui.view = "dash";
+    save(false);
+    render();
+    return;
+  }
+  if (act === "del-point") {
+    current().points.splice(Number(el.dataset.index), 1);
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "add-point") {
+    const block = current();
+    if ((block.points || []).length >= 48) { toast("Nejvýše 48 bodů."); return; }
+    addPoint(block);
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "del-window") {
+    current().windows.splice(Number(el.dataset.index), 1);
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "add-window") {
+    const block = current();
+    block.windows = block.windows || [];
+    if (block.windows.length >= 24) { toast("Nejvýše 24 intervalů."); return; }
+    block.windows.push({ start: 8 * 60, end: 17 * 60 });
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "join") {
+    const fn = el.dataset.join;
+    current().join = fn === "or" || fn === "xor" || fn === "nand" || fn === "nor" || fn === "not" || fn === "rs" ? fn : "and";
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "add-when" || act === "add-reset" || act === "add-then" || act === "add-else") {
+    const block = current();
+    const key = act === "add-when" ? "when" : act === "add-reset" ? "reset" : act === "add-then" ? "then" : "else";
+    block[key] = block[key] || [];
+    if (block[key].length >= 8) { toast("Nejvýše 8 řádků."); return; }
+    block[key].push(key === "when" || key === "reset" ? { id: "", op: "gt", value: 26, not: false } : { id: "", act: "pwm", value: key === "else" ? 100 : 50 });
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "del-when" || act === "del-reset" || act === "del-then" || act === "del-else") {
+    const key = act === "del-when" ? "when" : act === "del-reset" ? "reset" : act === "del-then" ? "then" : "else";
+    current()[key].splice(Number(el.dataset.index), 1);
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "heat" || act === "cool") {
+    current().mode = act === "cool" ? "cool" : "heat";
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "auto") {
+    const block = blockById(el.dataset.id) || current();
+    block.manual = false;
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "toggle") {
+    const block = blockById(el.dataset.id);
+    const live = state.blocks[block.id] || {};
+    if (block.kind === "digital_schedule") {
+      block.manual = true;
+      block.on = !live.output;
+      state.blocks[block.id] = Object.assign({}, live, { output: block.on, manual: true });
+      scheduleSave();
+      render();
+    } else {
+      block.on = !block.on;
+      state.blocks[block.id] = Object.assign({}, live, { output: block.on });
+      scheduleSave();
+      paintLive();
+    }
+    return;
+  }
+  if (act === "use-ssid") {
+    config.wifi.ssid = el.dataset.ssid || "";
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "scan") { scan(); return; }
+  if (act === "wifi-save") {
+    if (HOST) { await save(false); toast("Síť se do desky dostane při sestavení a nahrání."); return; }
+    await save(true);
+    await fetch("/api/wifi", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ssid: config.wifi.ssid || "", password: config.wifi.password || "" })
+    });
+    toast("Připojuji…");
+    return;
+  }
+  if (act === "set-time") {
+    if (HOST) { toast("V náhledu platí čas počítače."); return; }
+    const input = document.getElementById("set-time");
+    const sod = minutesFromTime(input.value) * 60;
+    await fetch("/api/time", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ secondOfDay: sod }) });
+    toast("Čas nastaven");
+    return;
+  }
+  if (act === "use-ntp") {
+    const res = await fetch("/api/time", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: "ntp" }) });
+    const body = await res.json().catch(() => ({}));
+    toast(res.ok ? "Beru čas ze sítě" : (body.error || "Čas ze sítě ještě není."));
+    return;
+  }
+  if (act === "reboot") {
+    if (HOST) { toast("Restart je až na desce."); return; }
+    await fetch("/api/reboot", { method: "POST" });
+    toast("Restart…");
+    setTimeout(() => location.reload(), 4000);
+    return;
+  }
+  if (act === "reset") {
+    const question = HOST ? "Nahradit návrh ukázkou?" : "Smazat nastavení v desce a vrátit poslední nahraný návrh?";
+    if (!confirm(question)) return;
+    await fetch("/api/reset", { method: "POST" });
+    if (HOST) {
+      config = await getJson("/api/config");
+      if (!config.wifi) config.wifi = { ssid: "", password: "" };
+      ui.view = "dash";
+      render();
+    } else {
+      toast("Deska se restartuje…");
+      setTimeout(() => location.reload(), 4000);
+    }
+  }
+}
+function snapBoard(value) { return Math.round(value / 8) * 8; }
+function onPointerDown(ev) {
+  const pt = ev.target.closest("[data-pt]");
+  if (pt) {
+    const raw = pt.dataset.pt;
+    const sep = raw.lastIndexOf(":");
+    drag = { id: raw.slice(0, sep), index: Number(raw.slice(sep + 1)), moved: false };
+    pt.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+    return;
+  }
+  if (ui.view !== "dash" || (ev.button != null && ev.button !== 0)) return;
+  const resize = ev.target.closest("[data-resize]");
+  const card = ev.target.closest(".board .card");
+  if (!card) return;
+  if (!resize && ev.target.closest("button, input, select, textarea, a, label")) return;
+  const block = blockById(card.dataset.id);
+  if (!block || !placed(block)) return;
+  const board = card.parentElement;
+  layoutDrag = {
+    mode: resize ? "resize" : "move",
+    id: block.id,
+    pointer: ev.pointerId,
+    startX: ev.clientX,
+    startY: ev.clientY,
+    origX: Number(block.x),
+    origY: Number(block.y),
+    origW: Number(block.w),
+    origH: Number(block.h),
+    scale: Math.max((board.parentElement ? board.parentElement.clientWidth : board.clientWidth) / BOARD, 260 / CELL_W),
+    moved: false
+  };
+  card.classList.add("moving");
+  card.setPointerCapture(ev.pointerId);
+}
+function moveLayout(ev) {
+  if (!layoutDrag || ev.pointerId !== layoutDrag.pointer) return;
+  const dx = (ev.clientX - layoutDrag.startX) / (layoutDrag.scale || 1);
+  const dy = (ev.clientY - layoutDrag.startY) / (layoutDrag.scale || 1);
+  if (Math.abs(ev.clientX - layoutDrag.startX) + Math.abs(ev.clientY - layoutDrag.startY) > 5) layoutDrag.moved = true;
+  const block = blockById(layoutDrag.id);
+  if (!block) return;
+  if (layoutDrag.mode === "resize") {
+    block.w = clamp(snapBoard(layoutDrag.origW + dx), 160, Math.max(160, BOARD - Number(block.x)));
+    block.h = clamp(snapBoard(layoutDrag.origH + dy), 140, 900);
+  } else {
+    block.w = layoutDrag.origW;
+    block.h = layoutDrag.origH;
+    block.x = clamp(snapBoard(layoutDrag.origX + dx), 0, Math.max(0, BOARD - block.w));
+    block.y = clamp(snapBoard(layoutDrag.origY + dy), 0, 3200);
+  }
+  applyBoard();
+  const card = document.querySelector('.board .card[data-id="' + block.id + '"]');
+  if (card) card.classList.add("moving");
+}
+function onPointerMove(ev) {
+  if (layoutDrag) { moveLayout(ev); return; }
+  if (!drag) return;
+  const svg = document.querySelector('svg[data-curve="' + drag.id + '"]');
+  const block = blockById(drag.id);
+  if (!svg || !block || !block.points[drag.index]) return;
+  const loc = svgPoint(ev, svg);
+  const pts = block.points;
+  const i = drag.index;
+  let t = Math.round(loc.minute);
+  if (pts[i - 1] && t <= pts[i - 1].t) t = pts[i - 1].t + 1;
+  if (pts[i + 1] && t >= pts[i + 1].t) t = pts[i + 1].t - 1;
+  pts[i].t = clamp(t, 0, 1439);
+  pts[i].v = Math.round(loc.value);
+  drag.moved = true;
+  paintCurve(block);
+  const timeInput = document.querySelector('[data-field="point-t"][data-index="' + i + '"]');
+  if (timeInput) timeInput.value = hhmm(pts[i].t);
+  const valueInput = document.querySelector('[data-field="point-v"][data-index="' + i + '"]');
+  if (valueInput && document.activeElement !== valueInput) valueInput.value = String(pts[i].v);
+}
+function onPointerUp(ev) {
+  if (layoutDrag && (!ev || ev.pointerId === layoutDrag.pointer)) {
+    if (layoutDrag.moved) {
+      scheduleSave();
+      suppressClick = true;
+    }
+    document.querySelectorAll(".card.moving").forEach((el) => el.classList.remove("moving"));
+    layoutDrag = null;
+    return;
+  }
+  if (drag && drag.moved) {
+    scheduleSave();
+    suppressClick = true;
+  }
+  drag = null;
+}
+async function scan() {
+  if (HOST) { toast("Vyhledání sítí je až na desce."); return; }
+  ui.scanning = true;
+  ui.networks = [];
+  render();
+  for (let i = 0; i < 12; i++) {
+    const res = await getJson("/api/scan");
+    if (!res.scanning) {
+      ui.networks = res.networks || [];
+      ui.scanning = false;
+      render();
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  ui.scanning = false;
+  toast("Sítě se nepodařilo vyhledat.");
+  render();
+}
+async function getJson(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(String(res.status));
+  return res.json();
+}
+function recomputeHost() {
+  const d = new Date();
+  state.secondOfDay = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
+  state.timeSource = "ntp";
+  state.blocks = evaluate(config, state.secondOfDay, (Date.now() - hostBoot) / 1000, thermoMem);
+}
+function frame() {
+  if (HOST) recomputeHost();
+  paintLive();
+}
+let askedWifi = false;
+async function poll() {
+  try {
+    const next = await getJson("/api/state");
+    const was = state.timeSource;
+    state = next;
+    if (!askedWifi && state.sta === false && ui.view === "dash") {
+      askedWifi = true;
+      ui.view = "system";
+      render();
+      scan();
+      setTimeout(poll, 1000);
+      return;
+    }
+    if (was !== state.timeSource && ui.view === "dash") render();
+    else paintLive();
+  } catch (e) {}
+  setTimeout(poll, 1000);
+}
+async function boot() {
+  const app = document.getElementById("app");
+  try {
+    config = await getJson("/api/config");
+  } catch (e) {
+    app.textContent = "Nastavení nejde načíst.";
+    return;
+  }
+  if (!config.wifi) config.wifi = { ssid: "", password: "" };
+  if (!Array.isArray(config.blocks)) config.blocks = [];
+  app.addEventListener("click", onClick);
+  app.addEventListener("input", onField);
+  app.addEventListener("change", onField);
+  app.addEventListener("pointerdown", onPointerDown);
+  app.addEventListener("pointermove", onPointerMove);
+  app.addEventListener("pointerup", onPointerUp);
+  app.addEventListener("pointercancel", onPointerUp);
+  window.addEventListener("resize", applyBoard);
+  if (HOST) recomputeHost();
+  render();
+  setInterval(frame, 1000);
+  if (!HOST) poll();
+}
+boot();
+</script>
+</body>
+</html>
