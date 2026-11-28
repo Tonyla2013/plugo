@@ -1427,6 +1427,8 @@ function displaySourceSelect(block) {
     ["tm1637", "TM1637"],
     ["lcd1602", "LCD 1602 I2C"],
     ["lcd2004", "LCD 2004 I2C"],
+    ["lcd1602_pin", "LCD 1602 pin (RS/E — plné D4–D7 zatím I2C)"],
+    ["lcd2004_pin", "LCD 2004 pin (RS/E — plné D4–D7 zatím I2C)"],
     ["st7735", "ST7735 TFT"]
   ];
   return '<label>Typ displeje<select data-field="source" data-id="' + id + '">' +
@@ -2459,7 +2461,9 @@ function editHtml() {
     const candidates = config.blocks.filter((b) => b.id !== block.id && showKinds[b.kind]);
     const picked = block.members.map((mid) => blockById(mid)).filter(Boolean);
     extra = displaySourceSelect(block) +
-      (src === "tm1637" || src === "st7735" ? pinSelect(block) + sclSelect(block) : sclSelect(block)) +
+      (src === "tm1637" || src === "st7735" || src === "lcd1602_pin" || src === "lcd2004_pin"
+        ? pinSelect(block) + sclSelect(block)
+        : sclSelect(block)) +
       "<p class=\"muted\">Pořadí řádků = pořadí na displeji. Náhled ukáže první řádky.</p>" +
       '<div class="disp-preview muted">' + (picked.length ? picked.slice(0, 4).map((m) => esc(m.name)).join(" · ") : "— žádný řádek —") + "</div>" +
       (candidates.length

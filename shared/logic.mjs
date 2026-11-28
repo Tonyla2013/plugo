@@ -938,7 +938,12 @@ export function pinRole(block) {
   if (block.kind === "rule" || block.kind === "pwm_group") return "none";
   if (block.kind === "board_rgb") return "exclusive";
   if (block.kind === "i2c_expander") return "i2c";
-  if (block.kind === "display") return block.source === "tm1637" || block.source === "st7735" ? "exclusive" : "i2c";
+  if (block.kind === "display") {
+    if (block.source === "tm1637" || block.source === "st7735" || block.source === "lcd1602_pin" || block.source === "lcd2004_pin") {
+      return "exclusive";
+    }
+    return "i2c";
+  }
   if ((block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" || block.kind === "doser") && block.expanderId) return "none";
   if (block.kind === "temperature") return block.source === "ds18b20" ? "exclusive" : "none";
   if (block.kind === "sensor") {
@@ -1165,7 +1170,7 @@ export function validate(config) {
   const kinds = new Set(["pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "temperature", "thermostat", "sensor", "display", "rule", "i2c_expander", "doser"]);
   let boardRgbCount = 0;
   const sensorSources = new Set(["dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"]);
-  const displaySources = new Set(["ssd1306", "tm1637", "lcd1602", "lcd2004", "st7735"]);
+  const displaySources = new Set(["ssd1306", "tm1637", "lcd1602", "lcd2004", "lcd1602_pin", "lcd2004_pin", "st7735"]);
   const expanderIds = new Set(config.blocks.filter((b) => b.kind === "i2c_expander").map((b) => b.id));
   const ids = new Set();
   const exclusive = new Map();

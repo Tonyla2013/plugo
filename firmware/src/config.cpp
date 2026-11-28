@@ -440,7 +440,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       int addr = (int)clampRange(item["i2cAddr"] | item["offset"] | 32.0f, 1, 127);
       b.offset = (float)addr;
     } else if (b.kind == Kind::Display) {
-      static const char *disp[] = {"ssd1306", "tm1637", "lcd1602", "lcd2004", "st7735"};
+      static const char *disp[] = {"ssd1306", "tm1637", "lcd1602", "lcd2004", "lcd1602_pin", "lcd2004_pin", "st7735"};
       b.source = "ssd1306";
       for (const char *d : disp) if (source && !strcmp(source, d)) { b.source = d; break; }
     } else if (b.kind == Kind::Sensor) {

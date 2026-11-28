@@ -1,5 +1,7 @@
 #include "sensors.h"
 
+#include "display_drv.h"
+
 #include <Adafruit_AS7341.h>
 #include <Adafruit_VEML7700.h>
 #include <DHT.h>
@@ -774,36 +776,11 @@ static bool readHtu() {
   return htuT > -40 && htuT < 125;
 }
 
-static void paintTm1637(int clk, int dio, const String *lines, int count) {
-  if (clk < 0 || dio < 0 || !lines || !count) return;
-  pinMode(clk, OUTPUT);
-  pinMode(dio, OUTPUT);
-  String text = lines[0];
-  text.toUpperCase();
-  (void)text;
-  // Stub: TM1637 bez knihovny — řádek se použije v dalším kroku (UART log).
-  Serial.printf("TM1637[%s]\n", text.c_str());
-}
-
-static void paintLcd(const String *lines, int count) {
-  if (!wireOk) return;
-  for (int i = 0; i < count && i < 4; i++) {
-    Serial.printf("LCD %d: %s\n", i, lines[i].c_str());
-  }
-}
-
 void sensorsPaint(const Block &disp, const String *lines, int count) {
   if (!lines || count <= 0) return;
-  if (disp.source == "tm1637") {
-    paintTm1637(disp.pin, disp.pin2, lines, count);
-    return;
-  }
-  if (disp.source == "lcd1602" || disp.source == "lcd2004") {
-    paintLcd(lines, count);
-    return;
-  }
-  if (disp.source == "st7735") {
-    Serial.printf("ST7735: %s\n", lines[0].c_str());
+  if (disp.source == "tm1637" || disp.source == "lcd1602" || disp.source == "lcd2004" ||
+      disp.source == "lcd1602_pin" || disp.source == "lcd2004_pin" || disp.source == "st7735") {
+    displayDrvPaint(disp, lines, count);
     return;
   }
   if (!oledOk) return;
