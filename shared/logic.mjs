@@ -552,7 +552,7 @@ export const PRESETS = [
     block: {
       kind: "pwm_group",
       name: "Osvětlení",
-      appearance: "kanaly",
+      appearance: "graf",
       mode: "scheduled",
       pin: -1,
       members: []

@@ -1121,29 +1121,30 @@ function cardHtml(block, free) {
     const gMode = pwmGroupMode(block);
     const modeLabel = gMode === "off" ? "Vypnuto" : gMode === "manual" ? "Ručně" : "Podle křivky";
     const modeBadge = '<span class="rgb-mode-badge" data-live="gmode:' + id + '">' + modeLabel + "</span>";
-    if (look === "graf") {
-      if (!curves.length) {
-        body = modeBadge + '<p class="muted">Přidej do skupiny denní křivky — uvidíš je v jednom grafu s ukazatelem času.</p>';
-      } else {
-        body = modeBadge + composerSvg(block, false) + '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>' +
-          composerLegendHtml(block, false);
-      }
-    } else if (!members.length) {
-      body = modeBadge + '<p class="muted">Přidej kanály v nastavení — uvidíš tu jméno, GPIO a %.</p>';
+    // Náhled vždy se společným grafem všech křivek (ne jen progress bary).
+    const chart = curves.length
+      ? composerSvg(block, false) + '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>' +
+        composerLegendHtml(block, false)
+      : '<p class="muted">Přidej do skupiny denní křivky — uvidíš je v jednom grafu s ukazatelem času.</p>';
+    const channels = members.length && look === "kanaly"
+      ? '<div class="channels">' + members.map((m) => {
+          const mid = esc(m.id);
+          const src = m.kind === "pwm_map" ? blockById(m.input) : null;
+          const note = m.kind === "pwm_map"
+            ? ("GPIO " + Number(m.pin) + " · dle " + (src ? src.name : "čidla") + " · " + m.inMin + "–" + m.inMax)
+            : ("GPIO " + Number(m.pin) + " · křivka");
+          return '<div class="channel" data-id="' + mid + '">' +
+            '<div class="channel-head"><b>' + esc(m.name) + "</b><span class=\"channel-pct\" data-live=\"out:" + mid + '">—</span></div>' +
+            '<div class="muted">' + esc(note) + "</div>" +
+            '<div class="bar"><span data-bar="' + mid + '"></span></div>' +
+            '<button type="button" class="channel-set" data-act="open" data-id="' + mid + '">Nastavit kanál</button>' +
+            "</div>";
+        }).join("") + "</div>"
+      : "";
+    if (!members.length) {
+      body = modeBadge + '<p class="muted">Přidej kanály v nastavení — uvidíš tu křivky dne a %.</p>';
     } else {
-      body = modeBadge + '<div class="channels">' + members.map((m) => {
-        const mid = esc(m.id);
-        const src = m.kind === "pwm_map" ? blockById(m.input) : null;
-        const note = m.kind === "pwm_map"
-          ? ("GPIO " + Number(m.pin) + " · dle " + (src ? src.name : "čidla") + " · " + m.inMin + "–" + m.inMax)
-          : ("GPIO " + Number(m.pin) + " · křivka");
-        return '<div class="channel" data-id="' + mid + '">' +
-          '<div class="channel-head"><b>' + esc(m.name) + "</b><span class=\"channel-pct\" data-live=\"out:" + mid + '">—</span></div>' +
-          '<div class="muted">' + esc(note) + "</div>" +
-          '<div class="bar"><span data-bar="' + mid + '"></span></div>' +
-          '<button type="button" class="channel-set" data-act="open" data-id="' + mid + '">Nastavit kanál</button>' +
-          "</div>";
-      }).join("") + "</div>";
+      body = modeBadge + chart + channels;
     }
   } else if (block.kind === "board_rgb") {
     const hex = boardRgbHex(block);
@@ -3003,16 +3004,19 @@ function paintLive() {
       const label = gm === "off" ? "Vypnuto" : gm === "manual" ? "Ručně" : "Podle křivky";
       document.querySelectorAll('[data-live="gmode:' + id + '"]').forEach((el) => { el.textContent = label; });
     }
-    if (block.kind === "pwm_group" && lookOf(block) === "graf") {
-      document.querySelectorAll('[data-composer="' + id + '"] [data-marker]').forEach((el) => {
-        const x = xOf(minuteNow);
-        el.setAttribute("x1", x);
-        el.setAttribute("x2", x);
-      });
-      (block.members || []).forEach((mid) => {
-        const m = blockById(mid);
-        if (m && m.kind === "pwm_curve") paintCurve(m, false);
-      });
+    if (block.kind === "pwm_group") {
+      const hasComposer = document.querySelector('[data-composer="' + id + '"]');
+      if (hasComposer) {
+        document.querySelectorAll('[data-composer="' + id + '"] [data-marker]').forEach((el) => {
+          const x = xOf(minuteNow);
+          el.setAttribute("x1", x);
+          el.setAttribute("x2", x);
+        });
+        (block.members || []).forEach((mid) => {
+          const m = blockById(mid);
+          if (m && m.kind === "pwm_curve") paintCurve(m, false);
+        });
+      }
     } else {
       document.querySelectorAll('[data-marker="' + id + '"]').forEach((el) => {
         const x = xOf(minuteNow);
