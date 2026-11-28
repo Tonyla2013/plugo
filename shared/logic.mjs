@@ -124,7 +124,7 @@ export const PRESETS = [
     id: "board-rgb",
     group: "Signál",
     name: "Signalní LED desky",
-    text: "Samostatný signalizační NeoPixel na desce — barvy R/G/B, blikání. Není PWM osvětlení.",
+    text: "Adresovatelná WS2812 na desce — ovládáš ji indexem (adresou) pixelu a barvou, jako NeoPixel.",
     block: {
       kind: "board_rgb",
       name: "Signalní LED",
@@ -136,6 +136,9 @@ export const PRESETS = [
       brightness: 100,
       rgbEffect: "solid",
       rgbBlinkMs: 500,
+      pixelCount: 1,
+      pixelIndex: 0,
+      rgbAll: false,
       manual: true,
       pinned: true
     }
@@ -534,6 +537,9 @@ function pwmOn48ToBoardRgb(block) {
     brightness: 100,
     rgbEffect: "solid",
     rgbBlinkMs: 500,
+    pixelCount: 1,
+    pixelIndex: 0,
+    rgbAll: false,
     manual: true,
     appearance: appearance || "swatch"
   };
@@ -817,13 +823,16 @@ export function validate(config) {
     if (b.kind === "board_rgb") {
       boardRgbCount += 1;
       if (boardRgbCount > 1) return "Vestavěnou RGB LED lze mít jen jednou.";
-      b.pin = BOARD_RGB_PIN;
+      b.pin = Number(b.pin) === 38 ? 38 : BOARD_RGB_PIN;
       b.r = Math.round(clamp(Number(b.r) || 0, 0, 255));
       b.g = Math.round(clamp(Number(b.g) || 0, 0, 255));
       b.b = Math.round(clamp(Number(b.b) || 0, 0, 255));
       b.brightness = Math.round(clamp(Number(b.brightness != null ? b.brightness : 100), 0, 100));
       b.rgbEffect = BOARD_RGB_FX.has(b.rgbEffect) ? b.rgbEffect : "solid";
       b.rgbBlinkMs = Math.round(clamp(Number(b.rgbBlinkMs) || 500, 100, 10000));
+      b.pixelCount = Math.round(clamp(Number(b.pixelCount) || 1, 1, 64));
+      b.pixelIndex = Math.round(clamp(Number(b.pixelIndex) || 0, 0, b.pixelCount - 1));
+      b.rgbAll = !!b.rgbAll;
       b.manual = true;
     }
     if ((b.kind === "pwm_curve" || b.kind === "pwm_map") && Number(b.pin) === BOARD_RGB_PIN) {
@@ -975,6 +984,7 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
       out[b.id] = { ready: true };
     } else if (b.kind === "board_rgb") {
       const c = boardRgbEffective(b, simSeconds);
+      const count = Math.round(clamp(Number(b.pixelCount) || 1, 1, 64));
       out[b.id] = {
         r: c.r,
         g: c.g,
@@ -982,7 +992,10 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
         brightness: c.brightness,
         hex: rgbToHex(c.r, c.g, c.b),
         manual: true,
-        rgbEffect: b.rgbEffect || "solid"
+        rgbEffect: b.rgbEffect || "solid",
+        address: Math.round(clamp(Number(b.pixelIndex) || 0, 0, count - 1)),
+        pixelCount: count,
+        pixelAll: !!b.rgbAll
       };
     } else if (b.kind === "pwm_curve") {
       const inSim = !!(simIds && simIds.has(b.id));

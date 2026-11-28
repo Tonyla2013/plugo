@@ -3,28 +3,71 @@
 #include "sensors.h"
 
 #include <Arduino.h>
-#include <esp32-hal-rgb-led.h>
+#include <Adafruit_NeoPixel.h>
 #include <DallasTemperature.h>
 #include <OneWire.h>
 #include <math.h>
 
-// ESP32-S3 DevKitC: GPIO 48 = jedna WS2812 (adresovatelná RGB), ne klasické PWM.
-static const int kBoardRgbPin = 48;
+// Vestavěná WS2812 je ADRESOVATELNÁ LED (NeoPixel), ne tři PWM diody.
+// Ovládáme ji jako na fórech/Adafruit NeoPixel: strip.setPixelColor(adresa, barva)
+// + strip.show(). Výchozí pin je fyzické GPIO 48 (DevKitC-1 v1.0 / klony),
+// volitelně GPIO 38 (v1.1). Záměrně NE makro RGB_BUILTIN — to je zakódované jako
+// (actual_pin + SOC_GPIO_PIN_COUNT) a při špatné hodnotě LED tiše mlčí.
+static const int kBoardRgbDefaultPin = 48;
+static int gBoardRgbPin = kBoardRgbDefaultPin;  // z configu (48 nebo 38)
+
+static Adafruit_NeoPixel *gStrip = nullptr;  // vlastní strip objekt pro adresaci
+static int gStripPin = -1;
+static int gStripCount = 0;
 static bool boardRgbReady = false;
-static int lastRgbR = -1;
-static int lastRgbG = -1;
-static int lastRgbB = -1;
 
-static bool isBoardRgbPin(int pin) { return pin == kBoardRgbPin; }
+// Cache posledního ukázaného stavu, ať nevoláme show() zbytečně každý tick.
+static int lastShownIdx = -2;
+static bool lastShownAll = false;
+static int lastShownR = -1;
+static int lastShownG = -1;
+static int lastShownB = -1;
+static int lastShownBri = -1;
 
-static void boardRgbPixel(uint8_t r, uint8_t g, uint8_t b) {
-  // ESP32-S3-DevKitC-1: vestavěná WS2812 je na GPIO 48 (v1.0 / klony; v1.1 = 38).
-  // neopixelWrite(pin, r, g, b) z esp32-hal-rgb-led.c jede přes RMT driver a sám
-  // si pin inicializuje (v téhle verzi Arduino-ESP32 je to dostupné API;
-  // rgbLedWrite tu ještě není deklarované).
-  // Záměrně předáváme fyzické GPIO 48, NE makro RGB_BUILTIN — to je zakódované
-  // jako (actual_pin + SOC_GPIO_PIN_COUNT) a při špatné hodnotě LED tiše mlčí.
-  neopixelWrite((uint8_t)kBoardRgbPin, r, g, b);
+static bool isBoardRgbPin(int pin) { return pin == gBoardRgbPin; }
+
+static void boardRgbResetCache() {
+  lastShownIdx = -2;
+  lastShownAll = false;
+  lastShownR = lastShownG = lastShownB = -1;
+  lastShownBri = -1;
+}
+
+// Vytvoř / přenastav strip podle pinu a počtu pixelů (jen při změně HW).
+static void ensureStrip(int pin, int count) {
+  if (count < 1) count = 1;
+  if (count > 64) count = 64;
+  if (gStrip && gStripPin == pin && gStripCount == count) return;
+  if (gStrip) {
+    delete gStrip;
+    gStrip = nullptr;
+  }
+  gStripPin = pin;
+  gStripCount = count;
+  gStrip = new Adafruit_NeoPixel(count, pin, NEO_GRB + NEO_KHZ800);
+  gStrip->begin();
+  gStrip->clear();
+  gStrip->show();
+  boardRgbReady = true;
+  boardRgbResetCache();
+}
+
+static void destroyStrip() {
+  if (gStrip) {
+    gStrip->clear();
+    gStrip->show();
+    delete gStrip;
+    gStrip = nullptr;
+  }
+  gStripPin = -1;
+  gStripCount = 0;
+  boardRgbReady = false;
+  boardRgbResetCache();
 }
 
 enum LiveFlag : uint8_t {
@@ -197,22 +240,36 @@ static float clampRange(float v, float lo, float hi) {
   return v;
 }
 
-static void prepareBoardRgbPin() {
-  ledcDetachPin(kBoardRgbPin);
-  if (!boardRgbReady) boardRgbReady = true;
-}
-
 static bool boardRgbEffectAnimated(const String &fx) {
   return fx == "blink" || fx == "breathe";
 }
 
-static void writeBoardRgbChannels(uint8_t r, uint8_t g, uint8_t b, bool allowCache) {
-  prepareBoardRgbPin();
-  if (allowCache && lastRgbR == (int)r && lastRgbG == (int)g && lastRgbB == (int)b) return;
-  lastRgbR = r;
-  lastRgbG = g;
-  lastRgbB = b;
-  boardRgbPixel(r, g, b);
+// Zapiš barvu na konkrétní ADRESU (pixelIndex) stejně jako NeoPixel knihovna:
+// setBrightness() + setPixelColor(adresa, Color(r,g,b)) + show().
+static void writeBoardRgbStrip(const Block &cfg, uint8_t r, uint8_t g, uint8_t b, int brightness, bool allowCache) {
+  if (!gStrip) return;
+  int bri = (int)(clampRange((float)brightness, 0, 100) * 255.0f / 100.0f + 0.5f);
+  int idx = (int)clampRange((float)cfg.pixelIndex, 0, (float)(gStripCount - 1));
+  bool all = cfg.rgbAll;
+  if (allowCache && lastShownR == (int)r && lastShownG == (int)g && lastShownB == (int)b &&
+      lastShownBri == bri && lastShownIdx == idx && lastShownAll == all) {
+    return;
+  }
+  lastShownR = r;
+  lastShownG = g;
+  lastShownB = b;
+  lastShownBri = bri;
+  lastShownIdx = idx;
+  lastShownAll = all;
+  gStrip->setBrightness((uint8_t)bri);
+  for (int i = 0; i < gStripCount; i++) gStrip->setPixelColor(i, 0, 0, 0);
+  uint32_t color = gStrip->Color(r, g, b);
+  if (all) {
+    for (int i = 0; i < gStripCount; i++) gStrip->setPixelColor(i, color);
+  } else {
+    gStrip->setPixelColor(idx, color);
+  }
+  gStrip->show();
 }
 
 static void boardRgbIdleUnlessConfigured() {
@@ -223,10 +280,10 @@ static void boardRgbIdleUnlessConfigured() {
       break;
     }
   }
-  prepareBoardRgbPin();
-  if (!have) {
-    lastRgbR = lastRgbG = lastRgbB = -1;
-    writeBoardRgbChannels(0, 0, 0, false);
+  if (!have && gStrip) {
+    boardRgbResetCache();
+    gStrip->clear();
+    gStrip->show();
   }
 }
 
@@ -346,16 +403,11 @@ static void clearBuses() {
 }
 
 static void releaseAll() {
-  ledcDetachPin(kBoardRgbPin);
   for (int i = 0; i < boundCount; i++) {
     if (isBoardRgbPin(bound[i].pin)) continue;
     ledcDetachPin(bound[i].pin);
   }
   boundCount = 0;
-  lastRgbR = lastRgbG = lastRgbB = -1;
-  if (boardRgbReady) {
-    boardRgbPixel(0, 0, 0);
-  }
   for (int i = 0; i < 64; i++) {
     if (levelKnown[i]) pinMode(i, INPUT);
     levelKnown[i] = false;
@@ -379,6 +431,8 @@ static String signature() {
     s += b.source;
     s += ':';
     s += b.pin2;
+    s += ':';
+    s += b.pixelCount;
     s += ';';
   }
   return s;
@@ -404,14 +458,24 @@ static void setupBuses() {
 
 static void rebind() {
   releaseAll();
-  lastRgbR = lastRgbG = lastRgbB = -1;
-  int channel = 0;
+  boardRgbResetCache();
+  // Najdi (jediný povolený) board_rgb prvek a připrav NeoPixel strip na jeho
+  // pinu a počtu pixelů. Adresaci (pixelIndex) řeší až zápis v ticku.
+  const Block *rgb = nullptr;
   for (auto &b : gCfg.blocks) {
-    if (b.kind == Kind::BoardRgb && b.pin == kBoardRgbPin && boundCount < 16) {
-      prepareBoardRgbPin();
-      bound[boundCount++] = {b.pin, 0, -1};
+    if (b.kind == Kind::BoardRgb) {
+      rgb = &b;
+      break;
     }
   }
+  if (rgb) {
+    gBoardRgbPin = (rgb->pin == 38) ? 38 : kBoardRgbDefaultPin;
+    ensureStrip(gBoardRgbPin, rgb->pixelCount < 1 ? 1 : rgb->pixelCount);
+  } else {
+    gBoardRgbPin = kBoardRgbDefaultPin;
+    destroyStrip();
+  }
+  int channel = 0;
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::PwmCurve && b.kind != Kind::PwmMap) continue;
     if (boundCount >= 16 || b.pin < 0) continue;
@@ -436,7 +500,9 @@ void engineNoteConfig() {
     hwSig = sig;
     rebind();
   } else {
-    lastRgbR = lastRgbG = lastRgbB = -1;
+    // HW (pin/počet pixelů) se nezměnil — jen barva/adresa/efekt. Smaž cache,
+    // ať se nová barva na adrese hned ukáže, a případně zhasni odebraný prvek.
+    boardRgbResetCache();
     boardRgbIdleUnlessConfigured();
   }
   kick = true;
@@ -1176,10 +1242,11 @@ void engineTick() {
       lv.valid = false;
       lv.flags = HasOut;
     } else if (b.kind == Kind::BoardRgb) {
-      float br = clampRange((float)b.rgbBrightness, 0, 100) / 100.0f;
-      uint8_t inR = (uint8_t)(clampRange((float)b.rgbR, 0, 255) * br + 0.5f);
-      uint8_t inG = (uint8_t)(clampRange((float)b.rgbG, 0, 255) * br + 0.5f);
-      uint8_t inB = (uint8_t)(clampRange((float)b.rgbB, 0, 255) * br + 0.5f);
+      // Barva na adrese pixelu. Jas řeší NeoPixel přes setBrightness(), takže
+      // sem posíláme plné kanály a efekt (blink/breathe) jen moduluje barvu.
+      uint8_t inR = (uint8_t)clampRange((float)b.rgbR, 0, 255);
+      uint8_t inG = (uint8_t)clampRange((float)b.rgbG, 0, 255);
+      uint8_t inB = (uint8_t)clampRange((float)b.rgbB, 0, 255);
       uint8_t outR, outG, outB;
       boardRgbEffectOut(b, inR, inG, inB, now, outR, outG, outB);
       lv.rgbR = outR;
@@ -1189,7 +1256,7 @@ void engineTick() {
       lv.flags = HasRgb | HasManual;
       const String &fx = b.rgbEffect.length() ? b.rgbEffect : "solid";
       bool cacheOk = !boardRgbEffectAnimated(fx);
-      writeBoardRgbChannels(lv.rgbR, lv.rgbG, lv.rgbB, cacheOk);
+      writeBoardRgbStrip(b, lv.rgbR, lv.rgbG, lv.rgbB, b.rgbBrightness, cacheOk);
     } else if (b.kind == Kind::DigitalOut) {
       lv.output = b.on;
       lv.flags = HasOutput;
@@ -1350,7 +1417,13 @@ void engineWriteState(JsonObject blocks) {
       char hex[16];
       snprintf(hex, sizeof(hex), "#%02x%02x%02x", lv.rgbR, lv.rgbG, lv.rgbB);
       o["hex"] = hex;
-      if (src && src->kind == Kind::BoardRgb) o["rgbEffect"] = src->rgbEffect;
+      if (src && src->kind == Kind::BoardRgb) {
+        o["rgbEffect"] = src->rgbEffect;
+        o["address"] = src->pixelIndex;
+        o["pixelCount"] = src->pixelCount;
+        o["pixelAll"] = src->rgbAll;
+        o["brightness"] = src->rgbBrightness;
+      }
     }
   }
 }

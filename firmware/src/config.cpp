@@ -47,6 +47,9 @@ Block::Block()
       rgbBrightness(100),
       rgbEffect("solid"),
       rgbBlinkMs(500),
+      pixelCount(1),
+      pixelIndex(0),
+      rgbAll(false),
       join("and") {}
 
 const char *kindName(Kind kind) {
@@ -417,6 +420,9 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.rgbEffect = cleanText(item["rgbEffect"] | "solid", 12);
       if (b.rgbEffect != "blink" && b.rgbEffect != "breathe" && b.rgbEffect != "off") b.rgbEffect = "solid";
       b.rgbBlinkMs = (int)clampRange(item["rgbBlinkMs"] | 500.0f, 100, 10000);
+      b.pixelCount = (int)clampRange(item["pixelCount"] | 1.0f, 1, 64);
+      b.pixelIndex = (int)clampRange(item["pixelIndex"] | 0.0f, 0, (float)(b.pixelCount - 1));
+      b.rgbAll = item["rgbAll"] | false;
       b.manual = true;
     }
 
@@ -560,7 +566,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pin = item["pin"] | -1;
       b.pin2 = use == PinUse::I2c ? (item["pin2"] | -1) : -1;
     }
-    if (b.kind == Kind::BoardRgb) b.pin = 48;
+    if (b.kind == Kind::BoardRgb) b.pin = (b.pin == 38) ? 38 : 48;
 
     if (b.kind == Kind::PwmMap && !(b.inMax > b.inMin)) {
       err = "„" + b.name + "“ má horní teplotu nižší než spodní.";
@@ -830,6 +836,9 @@ String configToJson(const AppConfig &cfg) {
       o["brightness"] = b.rgbBrightness;
       o["rgbEffect"] = b.rgbEffect;
       o["rgbBlinkMs"] = b.rgbBlinkMs;
+      o["pixelCount"] = b.pixelCount;
+      o["pixelIndex"] = b.pixelIndex;
+      o["rgbAll"] = b.rgbAll;
       o["manual"] = true;
     }
     if (b.kind == Kind::PwmGroup || b.kind == Kind::Display) {

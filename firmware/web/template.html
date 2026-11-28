@@ -1183,22 +1183,25 @@ function boardRgbEditor(block, id) {
   if (block.b == null) block.b = 255;
   if (block.rgbBlinkMs == null) block.rgbBlinkMs = 500;
   if (!block.rgbEffect) block.rgbEffect = "solid";
+  if (block.pixelCount == null) block.pixelCount = 1;
+  if (block.pixelIndex == null) block.pixelIndex = 0;
+  if (block.rgbAll == null) block.rgbAll = false;
+  const count = Math.max(1, Math.min(64, Math.round(block.pixelCount)));
+  if (block.pixelIndex > count - 1) block.pixelIndex = count - 1;
+  if (block.pixelIndex < 0) block.pixelIndex = 0;
   const hex = boardRgbHex(block);
   const fx = block.rgbEffect;
   const r = Math.round(block.r);
   const g = Math.round(block.g);
   const b = Math.round(block.b);
-  return '<p class="muted">Samostatný <b>signalizační</b> prvek — vestavěná WS2812 (jeden NeoPixel, kanály R/G/B). Není součást PWM osvětlení, křivek ani map podle teploty.</p>' +
-    '<p class="muted">Jedna adresovatelná LED (WS2812): uvnitř 3 diody R/G/B na jednom pinu — mícháš barvy, ne tři GPIO.</p>' +
+  const pin = Number(block.pin) === 38 ? 38 : BOARD_RGB_PIN;
+  return '<p class="muted">WS2812 se ovládá <b>indexem (adresou) pixelu</b> a barvou — jako NeoPixel (<code>setPixelColor(n, barva)</code> + <code>show()</code>), ne jako tři PWM diody.</p>' +
     '<div class="rgb-editor-preview" data-swatch="' + id + '" style="background:' + hex + '"></div>' +
-    '<label>Vybraná barva<input type="color" data-field="rgb-color" data-id="' + id + '" value="' + hex + '"></label>' +
-    '<label class="rgb-row">Červená <span class="rgb-num" data-live="r-val:' + id + '">' + r + '</span>' +
-    '<input type="range" data-field="r" data-id="' + id + '" min="0" max="255" step="1" value="' + r + '"></label>' +
-    '<label class="rgb-row">Zelená <span class="rgb-num" data-live="g-val:' + id + '">' + g + '</span>' +
-    '<input type="range" data-field="g" data-id="' + id + '" min="0" max="255" step="1" value="' + g + '"></label>' +
-    '<label class="rgb-row">Modrá <span class="rgb-num" data-live="b-val:' + id + '">' + b + '</span>' +
-    '<input type="range" data-field="b" data-id="' + id + '" min="0" max="255" step="1" value="' + b + '"></label>' +
-    '<label>Celkový jas (%) <span class="muted">volitelné</span><input type="range" data-field="brightness" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.brightness) + '"></label>' +
+    '<label>Počet LED ve stripu <span class="muted">(deska má 1)</span><input type="number" data-field="pixelCount" data-id="' + id + '" min="1" max="64" step="1" value="' + count + '"></label>' +
+    '<label>Adresa pixelu <span class="muted">(0 = první LED na desce)</span><input type="number" data-field="pixelIndex" data-id="' + id + '" min="0" max="' + (count - 1) + '" step="1" value="' + Math.round(block.pixelIndex) + '"></label>' +
+    (count > 1 ? '<label class="rgb-row"><input type="checkbox" data-field="rgbAll" data-id="' + id + '"' + (block.rgbAll ? " checked" : "") + '> Všechny pixely stejná barva</label>' : "") +
+    '<label>Barva na adrese<input type="color" data-field="rgb-color" data-id="' + id + '" value="' + hex + '"></label>' +
+    '<div class="muted" data-live="hex:' + id + '">' + hex.toUpperCase() + "</div>" +
     '<label>Režim<select data-field="rgbEffect" data-id="' + id + '">' +
     '<option value="solid"' + (fx === "solid" ? " selected" : "") + ">Plná barva</option>" +
     '<option value="blink"' + (fx === "blink" ? " selected" : "") + ">Blikání</option>" +
@@ -1207,12 +1210,25 @@ function boardRgbEditor(block, id) {
     (fx === "blink" || fx === "breathe"
       ? '<label>Perioda blikání / dýchání (ms)<input type="number" data-field="rgbBlinkMs" data-id="' + id + '" min="100" max="10000" step="50" value="' + Math.round(block.rgbBlinkMs) + '"></label>'
       : "") +
-    '<p class="muted">Tento prvek najdeš v katalogu pod <b>Signál</b>. GPIO 48 nepoužívej u jiných typů karet.</p>';
+    '<details class="rgb-advanced"><summary class="muted">Pokročilé — RGB čísla, jas, pin desky</summary>' +
+    '<label class="rgb-row">Červená <span class="rgb-num" data-live="r-val:' + id + '">' + r + '</span>' +
+    '<input type="range" data-field="r" data-id="' + id + '" min="0" max="255" step="1" value="' + r + '"></label>' +
+    '<label class="rgb-row">Zelená <span class="rgb-num" data-live="g-val:' + id + '">' + g + '</span>' +
+    '<input type="range" data-field="g" data-id="' + id + '" min="0" max="255" step="1" value="' + g + '"></label>' +
+    '<label class="rgb-row">Modrá <span class="rgb-num" data-live="b-val:' + id + '">' + b + '</span>' +
+    '<input type="range" data-field="b" data-id="' + id + '" min="0" max="255" step="1" value="' + b + '"></label>' +
+    '<label>Jas (%) <span class="muted">NeoPixel setBrightness</span><input type="range" data-field="brightness" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.brightness) + '"></label>' +
+    '<label>GPIO WS2812<select data-field="rgbPin" data-id="' + id + '">' +
+    '<option value="48"' + (pin === 48 ? " selected" : "") + ">GPIO 48 — DevKitC-1 v1.0 / klony</option>" +
+    '<option value="38"' + (pin === 38 ? " selected" : "") + ">GPIO 38 — DevKitC-1 v1.1</option></select></label>" +
+    "</details>" +
+    '<p class="muted">Jedna adresovatelná LED (WS2812) má uvnitř R/G/B diody na jednom datovém pinu — adresuješ pixel a mícháš barvu, ne tři GPIO. V katalogu pod <b>Signál</b>.</p>';
 }
 function pinSelect(block) {
   if (!needsPin(block)) return "";
   if (isBoardRgbBlock(block)) {
-    return '<p class="muted">Vestavěná WS2812 je pevně na <b>GPIO ' + BOARD_RGB_PIN + "</b> — mění se jen v tomto prvku.</p>";
+    const pin = Number(block.pin) === 38 ? 38 : BOARD_RGB_PIN;
+    return '<p class="muted">Datový pin WS2812: <b>GPIO ' + pin + "</b> (výchozí 48 pro DevKitC-1 v1.0; změna v Pokročilé).</p>";
   }
   const label = pinRole(block) === "i2c" ? "SDA" : "Pin";
   return '<label>' + label + '<select data-field="pin" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin") + "</select></label>";
@@ -2745,6 +2761,38 @@ function onField(ev) {
     }
     return;
   }
+  if (field === "pixelCount") {
+    if (!isBoardRgbBlock(block)) return;
+    block.pixelCount = Math.round(clamp(el.value, 1, 64));
+    if (block.pixelIndex == null) block.pixelIndex = 0;
+    if (block.pixelIndex > block.pixelCount - 1) block.pixelIndex = block.pixelCount - 1;
+    syncBoardRgbLive(block);
+    scheduleSave();
+    render();
+    return;
+  }
+  if (field === "pixelIndex") {
+    if (!isBoardRgbBlock(block)) return;
+    const max = Math.max(0, Math.round(clamp(block.pixelCount || 1, 1, 64)) - 1);
+    block.pixelIndex = Math.round(clamp(el.value, 0, max));
+    syncBoardRgbLive(block);
+    scheduleSave();
+    if (ev.type === "change") render();
+    return;
+  }
+  if (field === "rgbAll") {
+    if (!isBoardRgbBlock(block)) return;
+    block.rgbAll = !!el.checked;
+    syncBoardRgbLive(block);
+    scheduleSave();
+    return;
+  }
+  if (field === "rgbPin") {
+    if (!isBoardRgbBlock(block)) return;
+    block.pin = Number(el.value) === 38 ? 38 : BOARD_RGB_PIN;
+    scheduleSave();
+    return;
+  }
   if (field === "rgbEffect") {
     if (!isBoardRgbBlock(block)) return;
     block.rgbEffect = el.value;
@@ -2938,6 +2986,9 @@ function finishWizard() {
     if (block.brightness == null) block.brightness = 100;
     if (block.rgbEffect == null) block.rgbEffect = "solid";
     if (block.rgbBlinkMs == null) block.rgbBlinkMs = 500;
+    if (block.pixelCount == null) block.pixelCount = 1;
+    if (block.pixelIndex == null) block.pixelIndex = 0;
+    if (block.rgbAll == null) block.rgbAll = false;
     block.manual = true;
   }
   if (ui.wizard.look) block.appearance = ui.wizard.look;

@@ -114,6 +114,9 @@ struct Block {
   int rgbBrightness;
   String rgbEffect;
   int rgbBlinkMs;
+  int pixelCount;
+  int pixelIndex;
+  bool rgbAll;
   std::vector<Point> points;
   std::vector<Window> windows;
   String join;
