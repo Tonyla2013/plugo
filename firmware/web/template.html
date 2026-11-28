@@ -2536,6 +2536,52 @@ function editHtml() {
               "</div>";
           }).join("") + "</div>"
         : '<p class="muted">Nejdřív přidej karty, které chceš na displeji vidět.</p>');
+  } else if (block.kind === "binary_sensor") {
+    extra = pinSelect(block) + check(block, "invert", "Invertovat (HIGH = vypnuto)");
+  } else if (block.kind === "ads1115") {
+    extra = sclSelect(block) + numField(block, "offset", "I2C adresa (72 = 0x48)", "1", "3", "119");
+  } else if (block.kind === "analog_mux") {
+    extra = pinSelect(block) + numField(block, "channel", "Výchozí kanál 0–15", "1", "0", "15") +
+      '<p class="muted">SIG na pinu, S0–S3 řeší firmware na následujících GPIO nebo přes bus.</p>';
+  } else if (block.kind === "analog_channel") {
+    extra = pinSelect(block) +
+      numField(block, "inMin", "Vstup min (ADC)", "1", "0", "65535") +
+      numField(block, "inMax", "Vstup max (ADC)", "1", "0", "65535") +
+      numField(block, "outMin", "Výstup min", "0.01", "-10000", "10000") +
+      numField(block, "outMax", "Výstup max", "0.01", "-10000", "10000") +
+      '<label>Zdroj hub (volitelně)<select data-field="input" data-id="' + id + '"><option value="">— přímý GPIO —</option>' +
+      config.blocks.filter((b) => b.kind === "ads1115" || b.kind === "analog_mux").map((b) =>
+        '<option value="' + esc(b.id) + '"' + (block.input === b.id ? " selected" : "") + ">" + esc(b.name) + "</option>"
+      ).join("") + "</select></label>" +
+      numField(block, "channel", "Kanál hubu", "1", "0", "15");
+  } else if (block.kind === "i2c_bus") {
+    extra = sclSelect(block) + '<p class="muted">SDA = pin, SCL = pin2. Čidla mohou mít busId = toto id.</p>';
+  } else if (block.kind === "onewire_bus") {
+    extra = pinSelect(block);
+  } else if (block.kind === "spi_bus") {
+    extra = pinSelect(block) + sclSelect(block) +
+      '<p class="muted">pin=SCK, pin2=MOSI, channel=MISO (GPIO číslo).</p>';
+  } else if (block.kind === "pixel_strip") {
+    extra = boardRgbEditor(block, id) +
+      numField(block, "pixelCount", "Počet LED", "1", "1", "64") +
+      '<label>Pořadí barev<select data-field="metric" data-id="' + id + '">' +
+      '<option value="grb"' + (block.metric !== "rgb" ? " selected" : "") + ">GRB</option>" +
+      '<option value="rgb"' + (block.metric === "rgb" ? " selected" : "") + ">RGB</option></select></label>";
+  } else if (block.kind === "schedule") {
+    if (!Array.isArray(block.windows)) block.windows = [{ start: 480, end: 1200 }];
+    if (block.weekdays == null) block.weekdays = 127;
+    const days = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"];
+    extra = '<p class="muted">Dny v týdnu</p><div class="choices">' + days.map((d, i) => {
+      const on = (Number(block.weekdays) >> i) & 1;
+      return '<button type="button" data-act="weekday" data-bit="' + i + '" class="' + (on ? "on" : "") + '">' + d + "</button>";
+    }).join("") + "</div>" +
+      (block.windows || []).map((w, i) =>
+        '<div class="row"><input type="time" data-field="win-start" data-index="' + i + '" value="' + hhmm(w.start) + '">' +
+        '<input type="time" data-field="win-end" data-index="' + i + '" value="' + hhmm(w.end) + '">' +
+        '<button type="button" data-act="del-window" data-index="' + i + '">Smazat</button></div>'
+      ).join("") +
+      '<button type="button" data-act="add-window">Přidat interval</button>' +
+      '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><span data-live="dig:' + id + '">—</span></div>';
   } else if (block.kind === "thermostat") {
     extra = inputSelect(block, true) +
       '<div class="choices"><button type="button" data-act="heat" class="' + (block.mode !== "cool" ? "on" : "") + '">Topit</button>' +
@@ -3866,6 +3912,18 @@ async function onClick(ev) {
   }
   if (act === "heat" || act === "cool") {
     current().mode = act === "cool" ? "cool" : "heat";
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "weekday") {
+    const block = current();
+    if (block.kind !== "schedule") return;
+    const bit = Number(el.dataset.bit);
+    let mask = Number(block.weekdays);
+    if (!Number.isFinite(mask)) mask = 127;
+    mask ^= (1 << bit);
+    block.weekdays = mask & 127;
     scheduleSave();
     render();
     return;
