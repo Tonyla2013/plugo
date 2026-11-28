@@ -1199,8 +1199,20 @@ function panelBlocks() {
   if (!config || !Array.isArray(config.panels) || !config.panels.length) return null;
   const id = config.activePanel || config.panels[0].id;
   const pan = config.panels.find((p) => p.id === id) || config.panels[0];
-  if (!pan || !Array.isArray(pan.blockIds) || !pan.blockIds.length) return new Set();
+  if (!pan) return null;
+  // Prázdný seznam = žádný filtr (ukáž vše). Jinak by migrace na panely vyprázdnila plochu.
+  if (!Array.isArray(pan.blockIds) || !pan.blockIds.length) return null;
   return new Set(pan.blockIds);
+}
+function addBlockToActivePanel(blockId) {
+  if (!blockId || !config) return;
+  ensurePanels();
+  const pan = config.panels.find((p) => p.id === config.activePanel) || config.panels[0];
+  if (!pan) return;
+  if (!Array.isArray(pan.blockIds)) pan.blockIds = [];
+  // Dokud je panel „bez filtru“, necháme ho prázdný (= vše). Až uživatel začne přiřazovat, plníme seznam.
+  if (!pan.blockIds.length) return;
+  if (pan.blockIds.indexOf(blockId) < 0) pan.blockIds.push(blockId);
 }
 function dashList() {
   const allow = panelBlocks();
@@ -2707,7 +2719,10 @@ function addHtml() {
 function ensurePanels() {
   if (!config) return;
   if (!Array.isArray(config.panels)) config.panels = [];
-  if (!config.panels.length) config.panels.push({ id: "main", name: "Hlavní", blockIds: [] });
+  if (!config.panels.length) {
+    // Nový panel bez filtru — plocha ukáže všechny připnuté karty.
+    config.panels.push({ id: "main", name: "Hlavní", blockIds: [] });
+  }
   if (!config.activePanel) config.activePanel = config.panels[0].id;
 }
 function panelsEditorHtml() {
@@ -2715,11 +2730,14 @@ function panelsEditorHtml() {
   const pins = dashList().length ? ordered().filter((b) => b.pinned) : ordered();
   const rows = config.panels.map((p, pi) => {
     const ids = Array.isArray(p.blockIds) ? p.blockIds : [];
+    const allMode = !ids.length;
     const chips = pins.map((b) => {
-      const on = ids.includes(b.id);
+      const on = allMode || ids.includes(b.id);
       return '<button type="button" class="chip' + (on ? " on" : "") + '" data-act="panel-toggle" data-panel="' + esc(p.id) + '" data-id="' + esc(b.id) + '">' + esc(b.name) + "</button>";
     }).join("");
-    return '<div class="panel"><label>Název panelu<input data-field="panel-name" data-panel="' + esc(p.id) + '" value="' + esc(p.name || p.id) + '"></label><div class="chips">' + chips + "</div></div>";
+    return '<div class="panel"><label>Název panelu<input data-field="panel-name" data-panel="' + esc(p.id) + '" value="' + esc(p.name || p.id) + '"></label>' +
+      (allMode ? '<p class="muted">Panel ukazuje všechny karty. Vypnutím některé začneš filtrovat.</p>' : "") +
+      '<div class="chips">' + chips + "</div></div>";
   }).join("");
   const tabs = config.panels.map((p) =>
     '<button type="button" data-act="panel-select" data-panel="' + esc(p.id) + '" class="' + (config.activePanel === p.id ? "on" : "") + '">' + esc(p.name || p.id) + "</button>"
@@ -3525,6 +3543,8 @@ function finishWizard() {
     toast(err);
     return;
   }
+  addBlockToActivePanel(block.id);
+  if (created) addBlockToActivePanel(created.id);
   ui.view = "edit";
   ui.editId = block.id;
   ui.wizard = null;
@@ -4114,6 +4134,10 @@ async function onClick(ev) {
     if (!pan) return;
     if (!Array.isArray(pan.blockIds)) pan.blockIds = [];
     const id = el.dataset.id;
+    if (!pan.blockIds.length) {
+      // Bylo „vše“ — materializuj seznam a kliknutou kartu vypni/zapni.
+      pan.blockIds = ordered().map((b) => b.id);
+    }
     const ix = pan.blockIds.indexOf(id);
     if (ix >= 0) pan.blockIds.splice(ix, 1);
     else pan.blockIds.push(id);
