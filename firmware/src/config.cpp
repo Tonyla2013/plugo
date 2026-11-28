@@ -221,8 +221,16 @@ static bool readActs(JsonVariant list, std::vector<Act> &out, const String &name
     Act a;
     a.id = cleanText(row["id"] | "", 16);
     a.act = cleanText(row["act"] | "pwm", 8);
-    if (a.act != "pwm" && a.act != "on" && a.act != "off" && a.act != "own") a.act = "pwm";
+    if (a.act != "pwm" && a.act != "on" && a.act != "off" && a.act != "own" && a.act != "rgb") a.act = "pwm";
     a.value = clampRange(row["value"] | 0.0f, 0, 100);
+    a.rgbR = (int)clampRange(row["r"] | 64.0f, 0, 255);
+    a.rgbG = (int)clampRange(row["g"] | 128.0f, 0, 255);
+    a.rgbB = (int)clampRange(row["b"] | 255.0f, 0, 255);
+    a.rgbAddr = (int)clampRange(row["address"] | 0.0f, 0, 63);
+    a.rgbEffect = cleanText(row["rgbEffect"] | "", 12);
+    if (a.rgbEffect != "solid" && a.rgbEffect != "blink" && a.rgbEffect != "breathe" && a.rgbEffect != "off") a.rgbEffect = "";
+    a.rgbBlinkMs = (int)clampRange(row["rgbBlinkMs"] | 500.0f, 100, 10000);
+    a.rgbAll = row["rgbAll"] | false;
     if (a.id.length() && !validId(a.id)) {
       err = "„" + name + "“ odkazuje na neznámou kartu.";
       return false;
@@ -532,10 +540,18 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         gn.cardId = cleanText(n["cardId"] | "", 16);
         gn.op = cleanText(n["op"] | "gt", 8);
         gn.act = cleanText(n["act"] | "on", 8);
-        if (gn.act != "pwm" && gn.act != "on" && gn.act != "off" && gn.act != "own") gn.act = "on";
+        if (gn.act != "pwm" && gn.act != "on" && gn.act != "off" && gn.act != "own" && gn.act != "rgb") gn.act = "on";
         gn.value = clampRange(n["value"] | 0.0f, -1000, 10000);
         gn.value2 = clampRange(n["value2"] | 0.0f, -1000, 10000);
         gn.neg = n["not"] | false;
+        gn.rgbR = (int)clampRange(n["r"] | 64.0f, 0, 255);
+        gn.rgbG = (int)clampRange(n["g"] | 128.0f, 0, 255);
+        gn.rgbB = (int)clampRange(n["b"] | 255.0f, 0, 255);
+        gn.rgbAddr = (int)clampRange(n["address"] | 0.0f, 0, 63);
+        gn.rgbEffect = cleanText(n["rgbEffect"] | "", 12);
+        if (gn.rgbEffect != "solid" && gn.rgbEffect != "blink" && gn.rgbEffect != "breathe" && gn.rgbEffect != "off") gn.rgbEffect = "";
+        gn.rgbBlinkMs = (int)clampRange(n["rgbBlinkMs"] | 500.0f, 100, 10000);
+        gn.rgbAll = n["rgbAll"] | false;
         gn.x = (int)clampRange(n["x"] | 0, 0, 4000);
         gn.y = (int)clampRange(n["y"] | 0, 0, 4000);
         if (!gn.id.length()) continue;
@@ -756,9 +772,9 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
           if (!a.id.length()) continue;
           const Block *target = nullptr;
           for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule);
+          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb);
           if (!writable) {
-            err = "„" + b.name + "“ může nastavit jen světlo nebo spínač.";
+            err = "„" + b.name + "“ může nastavit jen světlo, spínač nebo signalní LED.";
             return false;
           }
         }
@@ -769,9 +785,9 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (!a.id.length()) continue;
         const Block *target = nullptr;
         for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule);
+        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb);
         if (!writable) {
-          err = "„" + b.name + "“ může nastavit jen světlo nebo spínač.";
+          err = "„" + b.name + "“ může nastavit jen světlo, spínač nebo signalní LED.";
           return false;
         }
       }
@@ -893,6 +909,15 @@ String configToJson(const AppConfig &cfg) {
           row["id"] = a.id;
           row["act"] = a.act;
           row["value"] = a.value;
+          if (a.act == "rgb") {
+            row["r"] = a.rgbR;
+            row["g"] = a.rgbG;
+            row["b"] = a.rgbB;
+            row["address"] = a.rgbAddr;
+            if (a.rgbEffect.length()) row["rgbEffect"] = a.rgbEffect;
+            row["rgbBlinkMs"] = a.rgbBlinkMs;
+            row["rgbAll"] = a.rgbAll;
+          }
         }
       };
       writeActs(o["then"].to<JsonArray>(), b.thenDo);
@@ -926,6 +951,15 @@ String configToJson(const AppConfig &cfg) {
           no["not"] = n.neg;
           no["x"] = n.x;
           no["y"] = n.y;
+          if (n.kind == "act" && n.act == "rgb") {
+            no["r"] = n.rgbR;
+            no["g"] = n.rgbG;
+            no["b"] = n.rgbB;
+            no["address"] = n.rgbAddr;
+            if (n.rgbEffect.length()) no["rgbEffect"] = n.rgbEffect;
+            no["rgbBlinkMs"] = n.rgbBlinkMs;
+            no["rgbAll"] = n.rgbAll;
+          }
         }
         JsonArray edges = graph["edges"].to<JsonArray>();
         for (auto &e : b.gEdges) {

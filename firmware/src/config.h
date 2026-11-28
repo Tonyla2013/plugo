@@ -28,6 +28,14 @@ struct Act {
   String id;
   String act;
   float value;
+  int rgbR;
+  int rgbG;
+  int rgbB;
+  int rgbAddr;
+  String rgbEffect;
+  int rgbBlinkMs;
+  bool rgbAll;
+  Act() : value(0), rgbR(64), rgbG(128), rgbB(255), rgbAddr(0), rgbEffect(""), rgbBlinkMs(500), rgbAll(false) {}
 };
 
 struct Point {
@@ -61,6 +69,14 @@ struct GNode {
   bool neg;
   int x;
   int y;
+  int rgbR;
+  int rgbG;
+  int rgbB;
+  int rgbAddr;
+  String rgbEffect;
+  int rgbBlinkMs;
+  bool rgbAll;
+  GNode() : value(0), value2(0), neg(false), x(0), y(0), rgbR(64), rgbG(128), rgbB(255), rgbAddr(0), rgbEffect(""), rgbBlinkMs(500), rgbAll(false) {}
 };
 
 struct GEdge {

@@ -322,4 +322,38 @@ ir.graph = {
 assert.equal(evaluate(inter, 12 * 3600, 30, {}).motor.output, true);
 assert.equal(evaluate(inter, 12 * 3600, 5, {}).motor.output, true);
 
+// Automatizace smí nastavit signalní LED (board_rgb): adresa → barva.
+const rgb = structuredClone(def);
+rgb.blocks.push({
+  id: "led1", kind: "board_rgb", name: "Signalní LED", appearance: "swatch", pinned: true, order: 5,
+  pin: 48, r: 10, g: 20, b: 30, brightness: 100, rgbEffect: "solid", rgbBlinkMs: 500,
+  pixelCount: 4, pixelIndex: 0, rgbAll: false, manual: true
+});
+rgb.blocks.push({
+  id: "rr", kind: "rule", name: "Signál horko", appearance: "veta", pinned: true, order: 6, pin: -1, join: "and",
+  graph: {
+    nodes: [
+      { id: "c1", kind: "cond", cardId: "temp1", op: "gt", value: 26, not: false, x: 0, y: 0 },
+      { id: "g1", kind: "gate", join: "and", x: 200, y: 0 },
+      { id: "a1", kind: "act", cardId: "led1", act: "rgb", r: 255, g: 0, b: 0, address: 2, rgbEffect: "solid", rgbBlinkMs: 500, rgbAll: false, x: 400, y: 0 }
+    ],
+    edges: [
+      { id: "e1", from: "c1", fromPort: "out", to: "g1", toPort: "in" },
+      { id: "e2", from: "g1", fromPort: "yes", to: "a1", toPort: "in" }
+    ]
+  }
+});
+assert.equal(validate(rgb), "");
+const rgbHot = evaluate(rgb, 12 * 3600, 30, {});
+assert.equal(rgbHot.led1.hex, "#ff0000");
+assert.equal(rgbHot.led1.address, 2);
+assert.equal(rgbHot.led1.r, 255);
+const rgbCool = evaluate(rgb, 12 * 3600, 0, {});
+assert.equal(rgbCool.led1.hex, "#0a141e");
+
+// board_rgb jako jediný výstup není writable omyl — nesprávná akce projde jako rgb
+const rgbBad = structuredClone(rgb);
+rgbBad.blocks.find((b) => b.id === "rr").graph.nodes.find((n) => n.id === "a1").act = "rgb";
+assert.equal(validate(rgbBad), "");
+
 console.log("logic ok");

@@ -897,7 +897,7 @@ export function validate(config) {
     if (exclusive.has(pin)) return "GPIO " + pin + " je u „" + exclusive.get(pin) + "“ i u „" + info.name + "“.";
   }
   const ops = new Set(["gt", "lt", "gte", "lte", "eq", "on", "off"]);
-  const acts = new Set(["pwm", "on", "off", "own"]);
+  const acts = new Set(["pwm", "on", "off", "own", "rgb"]);
   const fns = new Set([
     "and", "or", "xor", "nand", "nor", "not", "rs", "interlock",
     "toggle", "rtrig", "ftrig",
@@ -923,8 +923,8 @@ export function validate(config) {
           if (!n.cardId) continue;
           if (!ids.has(n.cardId)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
           const target = config.blocks.find((x) => x.id === n.cardId);
-          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule");
-          if (!writable) return "„" + b.name + "“ může nastavit jen světlo nebo spínač.";
+          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb");
+          if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač nebo signalní LED.";
           if (n.act && !acts.has(n.act)) return "„" + b.name + "“ má neznámou akci.";
         }
       }
@@ -954,8 +954,8 @@ export function validate(config) {
       if (!row.id) continue;
       if (!ids.has(row.id)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
       const target = config.blocks.find((x) => x.id === row.id);
-      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule");
-      if (!writable) return "„" + b.name + "“ může nastavit jen světlo nebo spínač.";
+      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb");
+      if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač nebo signalní LED.";
       if (row.act && !acts.has(row.act)) return "„" + b.name + "“ má neznámou akci.";
     }
   }
@@ -1267,9 +1267,36 @@ function combineHits(join, bits) {
   return known.every(Boolean);
 }
 
+function applyRgbAction(act, target, out) {
+  const br = clamp(Number(target.brightness != null ? target.brightness : 100), 0, 100) / 100;
+  let r = Math.round(clamp(Number(act.r) || 0, 0, 255) * br);
+  let g = Math.round(clamp(Number(act.g) || 0, 0, 255) * br);
+  let b = Math.round(clamp(Number(act.b) || 0, 0, 255) * br);
+  const fx = BOARD_RGB_FX.has(act.rgbEffect) ? act.rgbEffect : "solid";
+  if (fx === "off") { r = 0; g = 0; b = 0; }
+  const count = Math.round(clamp(Number(target.pixelCount) || 1, 1, 64));
+  const address = Math.round(clamp(Number(act.address != null ? act.address : target.pixelIndex) || 0, 0, count - 1));
+  const live = out[target.id] || (out[target.id] = {});
+  live.r = r;
+  live.g = g;
+  live.b = b;
+  live.hex = rgbToHex(r, g, b);
+  live.brightness = Math.round(br * 100);
+  live.manual = true;
+  live.rgbEffect = fx;
+  live.address = address;
+  live.pixelCount = count;
+  live.pixelAll = !!act.rgbAll;
+}
+
 function applyAction(act, blocks, out) {
   const target = blocks.find((b) => b.id === act.id);
   if (!target) return;
+  if (target.kind === "board_rgb") {
+    if (act.act === "own") return;
+    applyRgbAction(act, target, out);
+    return;
+  }
   const writable = target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule";
   if (!writable) return;
   if (target.manual && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_schedule")) return;
@@ -1357,7 +1384,7 @@ function applyRuleGraph(rule, config, out, memory, secondOfDay, nowSec) {
       known = true;
       if (sig) fire = true;
     }
-    if (fire) applyAction({ id: n.cardId, act: n.act || "on", value: n.value }, config.blocks, out);
+    if (fire) applyAction({ id: n.cardId, act: n.act || "on", value: n.value, r: n.r, g: n.g, b: n.b, address: n.address, rgbEffect: n.rgbEffect, rgbBlinkMs: n.rgbBlinkMs, rgbAll: n.rgbAll }, config.blocks, out);
     values[n.id] = { out: known ? fire : null };
   }
   const rootGates = gates.filter((g) => !edges.some((e) => e.to === g.id && byId[e.from] && byId[e.from].kind === "gate"));

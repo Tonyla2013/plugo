@@ -21,6 +21,10 @@ static int gStripPin = -1;
 static int gStripCount = 0;
 static bool boardRgbReady = false;
 
+// Per-pixel framebuffer: když akce/rule nastaví jednu adresu, ostatní pixely
+// si drží poslední barvu (nevygumujeme je). Reset jen při změně HW (ensureStrip).
+static uint8_t gFb[64][3];
+
 // Cache posledního ukázaného stavu, ať nevoláme show() zbytečně každý tick.
 static int lastShownIdx = -2;
 static bool lastShownAll = false;
@@ -54,6 +58,7 @@ static void ensureStrip(int pin, int count) {
   gStrip->clear();
   gStrip->show();
   boardRgbReady = true;
+  for (int i = 0; i < 64; i++) gFb[i][0] = gFb[i][1] = gFb[i][2] = 0;
   boardRgbResetCache();
 }
 
@@ -261,14 +266,21 @@ static void writeBoardRgbStrip(const Block &cfg, uint8_t r, uint8_t g, uint8_t b
   lastShownBri = bri;
   lastShownIdx = idx;
   lastShownAll = all;
-  gStrip->setBrightness((uint8_t)bri);
-  for (int i = 0; i < gStripCount; i++) gStrip->setPixelColor(i, 0, 0, 0);
-  uint32_t color = gStrip->Color(r, g, b);
+  // Zapiš barvu jen na cílovou adresu (nebo na všechny u rgbAll) do framebufferu.
+  // Ostatní pixely zůstanou, jak byly — nevygumujeme je každý tick.
   if (all) {
-    for (int i = 0; i < gStripCount; i++) gStrip->setPixelColor(i, color);
+    for (int i = 0; i < gStripCount; i++) {
+      gFb[i][0] = r;
+      gFb[i][1] = g;
+      gFb[i][2] = b;
+    }
   } else {
-    gStrip->setPixelColor(idx, color);
+    gFb[idx][0] = r;
+    gFb[idx][1] = g;
+    gFb[idx][2] = b;
   }
+  gStrip->setBrightness((uint8_t)bri);
+  for (int i = 0; i < gStripCount; i++) gStrip->setPixelColor(i, gFb[i][0], gFb[i][1], gFb[i][2]);
   gStrip->show();
 }
 
@@ -585,6 +597,11 @@ static const Block *findBlock(const String &id) {
   return nullptr;
 }
 
+static Block *findBlockMut(const String &id) {
+  for (auto &b : gCfg.blocks) if (b.id == id) return &b;
+  return nullptr;
+}
+
 static Live *liveById(const String &id) {
   for (int i = 0; i < liveCount; i++) if (lives[i].id == id) return &lives[i];
   return nullptr;
@@ -632,9 +649,34 @@ static int conditionHit(const Cond &c) {
 }
 
 static void applyAction(const Act &a) {
-  const Block *target = findBlock(a.id);
+  Block *target = findBlockMut(a.id);
   Live *lv = liveById(a.id);
   if (!target || !lv) return;
+  if (target->kind == Kind::BoardRgb) {
+    if (a.act == "own") return;
+    // Živě přepiš pole board_rgb prvku — engine je čte každý tick (bez zápisu
+    // do flash). Barvu/adresu/efekt nastaví pravidlo a UI to hned ukáže.
+    target->rgbR = (int)clampRange((float)a.rgbR, 0, 255);
+    target->rgbG = (int)clampRange((float)a.rgbG, 0, 255);
+    target->rgbB = (int)clampRange((float)a.rgbB, 0, 255);
+    int count = target->pixelCount < 1 ? 1 : (target->pixelCount > 64 ? 64 : target->pixelCount);
+    target->pixelIndex = (int)clampRange((float)a.rgbAddr, 0, (float)(count - 1));
+    target->rgbAll = a.rgbAll;
+    if (a.rgbEffect.length()) {
+      target->rgbEffect = a.rgbEffect;
+      target->rgbBlinkMs = (int)clampRange((float)a.rgbBlinkMs, 100, 10000);
+    }
+    const String &fx = target->rgbEffect.length() ? target->rgbEffect : "solid";
+    uint8_t outR, outG, outB;
+    boardRgbEffectOut(*target, (uint8_t)target->rgbR, (uint8_t)target->rgbG, (uint8_t)target->rgbB, millis(), outR, outG, outB);
+    lv->rgbR = outR;
+    lv->rgbG = outG;
+    lv->rgbB = outB;
+    lv->manual = true;
+    lv->flags = (uint8_t)(lv->flags | HasRgb | HasManual);
+    writeBoardRgbStrip(*target, outR, outG, outB, target->rgbBrightness, !boardRgbEffectAnimated(fx));
+    return;
+  }
   bool pwm = target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap;
   bool dig = target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule;
   if (!pwm && !dig) return;
@@ -1023,6 +1065,13 @@ static void applyRules() {
           a.id = gn.cardId;
           a.act = gn.act;
           a.value = gn.value;
+          a.rgbR = gn.rgbR;
+          a.rgbG = gn.rgbG;
+          a.rgbB = gn.rgbB;
+          a.rgbAddr = gn.rgbAddr;
+          a.rgbEffect = gn.rgbEffect;
+          a.rgbBlinkMs = gn.rgbBlinkMs;
+          a.rgbAll = gn.rgbAll;
           applyAction(a);
         }
       }

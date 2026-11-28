@@ -1314,6 +1314,7 @@ function ruleActText(list) {
   const rows = (list || []).filter((a) => a.id);
   if (!rows.length) return "nic";
   return rows.map((a) => {
+    if (isBoardRgbBlock(blockById(a.id))) return ruleName(a.id) + " · " + rgbActLine(a);
     if (a.act === "on") return ruleName(a.id) + " zapnout";
     if (a.act === "off") return ruleName(a.id) + " vypnout";
     if (a.act === "own") return ruleName(a.id) + " svoji úroveň";
@@ -1321,7 +1322,7 @@ function ruleActText(list) {
   }).join(", ");
 }
 function ruleCanDrive(block) {
-  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule");
+  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "board_rgb");
 }
 function isSwitchBlock(block) {
   return !!block && (block.kind === "digital_out" || block.kind === "digital_schedule");
@@ -1331,6 +1332,56 @@ function normalizeSwitchAct(n) {
   const b = blockById(n.cardId || n.id);
   if (!isSwitchBlock(b)) return;
   if (n.act !== "on" && n.act !== "off") n.act = n.act === "pwm" && Number(n.value) <= 0 ? "off" : "on";
+}
+function isRgbTarget(idOrNode) {
+  const id = idOrNode && typeof idOrNode === "object" ? (idOrNode.cardId || idOrNode.id) : idOrNode;
+  return isBoardRgbBlock(blockById(id));
+}
+function normalizeRgbAct(n) {
+  if (!n) return;
+  const b = blockById(n.cardId || n.id);
+  if (!isBoardRgbBlock(b)) {
+    if (n.act === "rgb") n.act = "on";
+    return;
+  }
+  n.act = "rgb";
+  if (n.r == null) n.r = 64;
+  if (n.g == null) n.g = 128;
+  if (n.b == null) n.b = 255;
+  if (n.address == null) n.address = 0;
+  if (!n.rgbEffect) n.rgbEffect = "solid";
+  if (n.rgbBlinkMs == null) n.rgbBlinkMs = 500;
+  if (n.rgbAll == null) n.rgbAll = false;
+  const count = Math.max(1, Math.min(64, Math.round(Number(b.pixelCount) || 1)));
+  n.address = Math.round(clamp(Number(n.address) || 0, 0, count - 1));
+  n.r = Math.round(clamp(Number(n.r) || 0, 0, 255));
+  n.g = Math.round(clamp(Number(n.g) || 0, 0, 255));
+  n.b = Math.round(clamp(Number(n.b) || 0, 0, 255));
+}
+function rgbActHex(n) {
+  return rgbToHex(Math.round(Number(n.r) || 0), Math.round(Number(n.g) || 0), Math.round(Number(n.b) || 0));
+}
+function rgbActLine(n) {
+  const where = n.rgbAll ? "všechny pixely" : "adresa " + (Math.round(Number(n.address) || 0));
+  const fx = n.rgbEffect && n.rgbEffect !== "solid" ? " · " + (rgbEffectLabel(n.rgbEffect) || n.rgbEffect) : "";
+  return where + " → " + rgbActHex(n).toUpperCase() + fx;
+}
+function graphActToRow(n, fallback) {
+  if (isBoardRgbBlock(blockById(n.cardId))) {
+    return {
+      id: n.cardId,
+      act: "rgb",
+      value: n.value,
+      r: Math.round(Number(n.r) || 0),
+      g: Math.round(Number(n.g) || 0),
+      b: Math.round(Number(n.b) || 0),
+      address: Math.round(Number(n.address) || 0),
+      rgbEffect: n.rgbEffect || "solid",
+      rgbBlinkMs: Math.round(Number(n.rgbBlinkMs) || 500),
+      rgbAll: !!n.rgbAll
+    };
+  }
+  return { id: n.cardId, act: n.act || fallback, value: n.value };
 }
 function normalizeWatchCond(n, resetValue) {
   if (!n) return;
@@ -1369,7 +1420,7 @@ function ruleWatchGroup(block) {
 }
 function ruleCardOptions(selected, writable) {
   const groups = writable
-    ? [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule")]]
+    ? [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]]
     : ["Čidla", "Světla", "Spínače", "Termostat", "Jiná pravidla"].map((name) => [name, config.blocks.filter((b) => b.kind !== "display" && ruleWatchGroup(b) === name)]);
   const opts = groups.filter(([, list]) => list.length).map(([name, list]) =>
     '<optgroup label="' + name + '">' + list.map((b) =>
@@ -1493,11 +1544,11 @@ function syncLegacyFromGraph(block) {
   }).filter(Boolean);
   block.then = edges.filter((e) => e.from === gate.id && e.fromPort === "yes").map((e) => {
     const n = g.nodes.find((x) => x.id === e.to);
-    return n && n.kind === "act" ? { id: n.cardId, act: n.act || "on", value: n.value } : null;
+    return n && n.kind === "act" ? graphActToRow(n, "on") : null;
   }).filter(Boolean);
   block.else = edges.filter((e) => e.from === gate.id && e.fromPort === "no").map((e) => {
     const n = g.nodes.find((x) => x.id === e.to);
-    return n && n.kind === "act" ? { id: n.cardId, act: n.act || "off", value: n.value } : null;
+    return n && n.kind === "act" ? graphActToRow(n, "off") : null;
   }).filter(Boolean);
   block.steps = [{ when: block.when, then: block.then, else: block.else, reset: block.reset, join: block.join }];
 }
@@ -1543,6 +1594,9 @@ function condNodeText(row) {
 }
 function actNodeText(row) {
   if (!row || !row.id) return { title: "vyber výstup", line: "co ovládat" };
+  if (isBoardRgbBlock(blockById(row.id))) {
+    return { title: ruleName(row.id), line: rgbActLine(row) };
+  }
   if (isSwitchBlock(blockById(row.id))) {
     return { title: ruleName(row.id), line: row.act === "off" ? "vypni" : "zapni" };
   }
@@ -1592,6 +1646,9 @@ function ruleCondBox(row) {
 }
 function ruleActBox(row) {
   if (!row || !row.id) return '<div class="f-box"><b>světlo nebo spínač</b><span>vyber, co ovládat</span></div>';
+  if (isBoardRgbBlock(blockById(row.id))) {
+    return '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>" + esc("= " + rgbActLine(row)) + "</span></div>";
+  }
   const line = isSwitchBlock(blockById(row.id))
     ? (row.act === "off" ? "= vypnuto" : "= zapnuto")
     : row.act === "on" ? "= zapnuto" : row.act === "off" ? "= vypnuto" : row.act === "own" ? "= svoji úroveň" : "= " + row.value + " %";
@@ -1731,7 +1788,7 @@ function portCenter(node, port, g, edgeId) {
 }
 function ruleCardGroups(writable, numericOnly) {
   if (writable) {
-    return [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule")]];
+    return [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]];
   }
   if (numericOnly) {
     return [
@@ -1842,16 +1899,44 @@ function actMenuHtml(n) {
   const conflicts = n.cardId ? cardDriveConflicts(n.cardId, rule && rule.id, n.id) : [];
   const title = n.cardId ? ruleName(n.cardId) : "Vyber, co ovládat";
   let body = '<div class="sheet-section"><span class="sec-label">1 · Co ovládat</span>' + ruleCardListHtml(n.cardId, true, n.id) + "</div>";
+  if (!config.blocks.some((b) => b.kind === "board_rgb")) {
+    body += '<p class="muted">Signalní LED (WS2812) tu bude, až ji přidáš z katalogu <b>Signál</b>.</p>';
+  }
   if (conflicts.length) {
     body += '<p class="muted warn-line">Už ovládá: ' + esc(conflicts.join(", ")) + ". Pozor na kolizi.</p>";
   }
-  body += '<div class="sheet-section"><span class="sec-label">2 · Co udělat</span><div class="op-chips">' +
-    Object.keys(actLabels).map((id) =>
-      '<button type="button" data-act="graph-set" data-nid="' + esc(n.id) + '" data-key="act" data-val="' + id + '" class="' + (act === id ? "on" : "") + '">' + actLabels[id] + "</button>"
-    ).join("") + "</div></div>";
-  if (!switchCard && act === "pwm") {
-    body += '<div class="sheet-section"><span class="sec-label">3 · Jas</span><label>Procenta</label>' +
-      '<input type="number" data-field="graph-value"' + mark + ' min="0" max="100" step="1" value="' + (n.value ?? 50) + '"></div>';
+  if (isBoardRgbBlock(target)) {
+    normalizeRgbAct(n);
+    const count = Math.max(1, Math.min(64, Math.round(Number(target.pixelCount) || 1)));
+    const hex = rgbActHex(n);
+    const fx = n.rgbEffect || "solid";
+    body += '<div class="sheet-section"><span class="sec-label">2 · Adresa pixelu</span>' +
+      '<label>Adresa <span class="muted">(0 = první LED, max ' + (count - 1) + ')</span>' +
+      '<input type="number" data-field="graph-rgb-index"' + mark + ' min="0" max="' + (count - 1) + '" step="1" value="' + Math.round(Number(n.address) || 0) + '"></label>' +
+      (count > 1 ? '<label class="rgb-row"><input type="checkbox" data-field="graph-rgb-all"' + mark + (n.rgbAll ? " checked" : "") + "> Všechny pixely stejná barva</label>" : "") +
+      "</div>";
+    body += '<div class="sheet-section"><span class="sec-label">3 · Barva</span>' +
+      '<label>Barva na adrese<input type="color" data-field="graph-rgb-color"' + mark + ' value="' + hex + '"></label>' +
+      '<div class="muted">' + hex.toUpperCase() + "</div></div>";
+    body += '<div class="sheet-section"><span class="sec-label">4 · Režim <span class="muted">(volitelné)</span></span>' +
+      '<label>Režim<select data-field="graph-rgb-effect"' + mark + ">" +
+      '<option value="solid"' + (fx === "solid" ? " selected" : "") + ">Plná barva</option>" +
+      '<option value="blink"' + (fx === "blink" ? " selected" : "") + ">Blikání</option>" +
+      '<option value="breathe"' + (fx === "breathe" ? " selected" : "") + ">Dýchání (fade)</option>" +
+      '<option value="off"' + (fx === "off" ? " selected" : "") + ">Zhasnout</option></select></label>" +
+      (fx === "blink" || fx === "breathe"
+        ? '<label>Perioda (ms)<input type="number" data-field="graph-rgb-blink"' + mark + ' min="100" max="10000" step="50" value="' + Math.round(Number(n.rgbBlinkMs) || 500) + '"></label>'
+        : "") +
+      "</div>";
+  } else {
+    body += '<div class="sheet-section"><span class="sec-label">2 · Co udělat</span><div class="op-chips">' +
+      Object.keys(actLabels).map((id) =>
+        '<button type="button" data-act="graph-set" data-nid="' + esc(n.id) + '" data-key="act" data-val="' + id + '" class="' + (act === id ? "on" : "") + '">' + actLabels[id] + "</button>"
+      ).join("") + "</div></div>";
+    if (!switchCard && act === "pwm") {
+      body += '<div class="sheet-section"><span class="sec-label">3 · Jas</span><label>Procenta</label>' +
+        '<input type="number" data-field="graph-value"' + mark + ' min="0" max="100" step="1" value="' + (n.value ?? 50) + '"></div>';
+    }
   }
   body += '<button type="button" class="danger" data-act="del-graph-node" data-nid="' + esc(n.id) + '">Smazat Tak</button>';
   return sheetWrap("act", title, body, n.id);
@@ -1963,7 +2048,7 @@ function ruleGraphBoard(block) {
         '<i class="rport out-else" data-act="port" data-nid="' + esc(n.id) + '" data-port="no" title="Když neplatí"></i>' +
         "</div>";
     } else if (n.kind === "act") {
-      const text = actNodeText({ id: n.cardId, act: n.act, value: n.value });
+      const text = actNodeText({ id: n.cardId, act: n.act, value: n.value, r: n.r, g: n.g, b: n.b, address: n.address, rgbEffect: n.rgbEffect, rgbAll: n.rgbAll });
       const conflicts = n.cardId ? cardDriveConflicts(n.cardId, block.id, n.id) : [];
       nodesHtml += '<div class="rnode then' + picked + '" data-node="1" data-nid="' + esc(n.id) + '" data-kind="act" style="left:' + n.x + "px;top:" + n.y + "px;min-height:" + h + 'px">' +
         '<span class="tag">Tak</span><b>' + esc(text.title) + "</b><span>" + esc(text.line) + "</span>" +
@@ -2839,7 +2924,30 @@ function onField(ev) {
     else if (field === "graph-cardId") n.cardId = el.value;
     else if (field === "graph-op") n.op = el.value;
     else if (field === "graph-act") n.act = el.value;
-    else if (field === "graph-value" || field === "graph-value2") {
+    else if (field === "graph-rgb-color") {
+      const m = /^#?([0-9a-f]{6})$/i.exec(String(el.value || ""));
+      if (m) {
+        const num = parseInt(m[1], 16);
+        n.r = (num >> 16) & 255;
+        n.g = (num >> 8) & 255;
+        n.b = num & 255;
+      }
+      normalizeRgbAct(n);
+    } else if (field === "graph-rgb-index") {
+      const b = blockById(n.cardId);
+      const count = Math.max(1, Math.min(64, Math.round(Number(b && b.pixelCount) || 1)));
+      n.address = Math.round(clamp(el.value, 0, count - 1));
+      normalizeRgbAct(n);
+    } else if (field === "graph-rgb-all") {
+      n.rgbAll = !!el.checked;
+      normalizeRgbAct(n);
+    } else if (field === "graph-rgb-effect") {
+      n.rgbEffect = el.value;
+      normalizeRgbAct(n);
+    } else if (field === "graph-rgb-blink") {
+      n.rgbBlinkMs = Math.round(clamp(el.value, 100, 10000));
+      normalizeRgbAct(n);
+    } else if (field === "graph-value" || field === "graph-value2") {
       let lo = n.kind === "act" ? 0 : -1000;
       let hi = n.kind === "act" ? 100 : 10000;
       if (n.kind === "cond") {
@@ -3306,6 +3414,7 @@ async function onClick(ev) {
       n.cardId = val || "";
       ui.pickQ = "";
       if (n.kind === "act") {
+        normalizeRgbAct(n);
         normalizeSwitchAct(n);
         const conflicts = cardDriveConflicts(n.cardId, block.id, n.id);
         if (conflicts.length) {
