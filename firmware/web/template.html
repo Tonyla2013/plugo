@@ -108,7 +108,9 @@ button:disabled { opacity: .4; cursor: default; }
 .board .card .num { font-size: calc(40px * var(--fit)); line-height: .95; }
 .board .card .muted, .board .card .meta, .board .card .axis { font-size: calc(13px * var(--fit)); line-height: 1.2; }
 .board .card .pinline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.board .card .curve { flex: 1 1 0; width: 100%; min-height: 0; height: auto; }
+.board .card .curve { flex: 1 1 auto; width: 100%; min-height: 88px; height: auto; }
+.board .card .composer-preview { flex: 1 1 auto; min-height: 110px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.board .card .composer-preview .curve { flex: 1 1 auto; min-height: 88px; }
 .board .card .bar { height: calc(8px * var(--fit)); }
 .board .card .switch { width: 100%; flex: 1 1 auto; font-size: calc(22px * var(--fit)); font-weight: 700; }
 .board .card .tube { width: calc(22px * var(--fit)); height: 100%; max-height: 100%; align-self: stretch; }
@@ -535,7 +537,9 @@ input[type="range"] { width: 100%; accent-color: #e6a23c; }
   font-size: clamp(15px, 7cqi, 22px);
   font-weight: 700;
 }
-.board.stack .card .curve { flex: 1 1 0; min-height: 42px; height: auto; }
+.board.stack .card .curve { flex: 1 1 auto; min-height: 72px; height: auto; }
+.board.stack .card .composer-preview { min-height: 96px; }
+.board.stack .card .composer-preview .curve { min-height: 72px; }
 .board.stack .card .bar { height: clamp(6px, 2.5cqi, 8px); }
 .board.stack .card .tube { width: clamp(14px, 6cqi, 22px); }
 .board.stack .card .lamp { width: clamp(10px, 4cqi, 14px); height: clamp(10px, 4cqi, 14px); }
@@ -577,7 +581,8 @@ input[type="range"] { width: 100%; accent-color: #e6a23c; }
 }
 .oled-cell { background: #0a0e14; min-height: 0; }
 .oled-cell.on { background: #e6a23c; }
-.composer-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.composer-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; flex: 0 0 auto; }
+.board .card .composer-legend { margin: 4px 0 0; max-height: 40%; overflow: auto; }
 .composer-legend-item {
   display: inline-flex; align-items: center; gap: 6px;
   min-height: 38px; padding: 4px 10px; border-radius: 10px;
@@ -1121,30 +1126,28 @@ function cardHtml(block, free) {
     const gMode = pwmGroupMode(block);
     const modeLabel = gMode === "off" ? "Vypnuto" : gMode === "manual" ? "Ručně" : "Podle křivky";
     const modeBadge = '<span class="rgb-mode-badge" data-live="gmode:' + id + '">' + modeLabel + "</span>";
-    // Náhled vždy se společným grafem všech křivek (ne jen progress bary).
-    const chart = curves.length
-      ? composerSvg(block, false) + '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>' +
-        composerLegendHtml(block, false)
-      : '<p class="muted">Přidej do skupiny denní křivky — uvidíš je v jednom grafu s ukazatelem času.</p>';
-    const channels = members.length && look === "kanaly"
-      ? '<div class="channels">' + members.map((m) => {
-          const mid = esc(m.id);
-          const src = m.kind === "pwm_map" ? blockById(m.input) : null;
-          const note = m.kind === "pwm_map"
-            ? ("GPIO " + Number(m.pin) + " · dle " + (src ? src.name : "čidla") + " · " + m.inMin + "–" + m.inMax)
-            : ("GPIO " + Number(m.pin) + " · křivka");
-          return '<div class="channel" data-id="' + mid + '">' +
-            '<div class="channel-head"><b>' + esc(m.name) + "</b><span class=\"channel-pct\" data-live=\"out:" + mid + '">—</span></div>' +
-            '<div class="muted">' + esc(note) + "</div>" +
-            '<div class="bar"><span data-bar="' + mid + '"></span></div>' +
-            '<button type="button" class="channel-set" data-act="open" data-id="' + mid + '">Nastavit kanál</button>' +
-            "</div>";
-        }).join("") + "</div>"
-      : "";
     if (!members.length) {
-      body = modeBadge + '<p class="muted">Přidej kanály v nastavení — uvidíš tu křivky dne a %.</p>';
+      body = modeBadge + '<p class="muted">Přidej kanály v nastavení — vzhled „Graf dne“ ukáže křivky, „Kanály“ procenta.</p>';
+    } else if (look === "graf") {
+      body = modeBadge + (curves.length
+        ? '<div class="composer-preview">' + composerSvg(block, false) +
+          '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div></div>' +
+          composerLegendHtml(block, false)
+        : '<p class="muted">Přidej denní křivky — uvidíš je v jednom grafu s ukazatelem času.</p>');
     } else {
-      body = modeBadge + chart + channels;
+      body = modeBadge + '<div class="channels">' + members.map((m) => {
+        const mid = esc(m.id);
+        const src = m.kind === "pwm_map" ? blockById(m.input) : null;
+        const note = m.kind === "pwm_map"
+          ? ("GPIO " + Number(m.pin) + " · dle " + (src ? src.name : "čidla") + " · " + m.inMin + "–" + m.inMax)
+          : ("GPIO " + Number(m.pin) + " · křivka");
+        return '<div class="channel" data-id="' + mid + '">' +
+          '<div class="channel-head"><b>' + esc(m.name) + "</b><span class=\"channel-pct\" data-live=\"out:" + mid + '">—</span></div>' +
+          '<div class="muted">' + esc(note) + "</div>" +
+          '<div class="bar"><span data-bar="' + mid + '"></span></div>' +
+          '<button type="button" class="channel-set" data-act="open" data-id="' + mid + '">Nastavit kanál</button>' +
+          "</div>";
+      }).join("") + "</div>";
     }
   } else if (block.kind === "board_rgb") {
     const hex = boardRgbHex(block);
