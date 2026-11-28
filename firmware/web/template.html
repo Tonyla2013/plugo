@@ -687,7 +687,7 @@ let thermoMem = {};
 let ui = {
   view: "dash", editId: null, wizard: null, ruleTab: "when", rulePick: null, wireFrom: null, fnBrowse: null,
   toast: "", networks: [], scanning: false, pwmSim: null, journal: [],
-  catalogGroup: "all", catalogQ: "", pickQ: "", composerActive: {}, wsOk: false
+  catalogGroup: "all", catalogQ: "", pickQ: "", composerActive: {}, wsOk: false, editBack: null
 };
 let wireDrag = null;
 let drag = null;
@@ -1194,6 +1194,20 @@ function cardHtml(block, free) {
 }
 function isGroupedPwm(id) {
   return config.blocks.some((b) => b.kind === "pwm_group" && Array.isArray(b.members) && b.members.indexOf(id) >= 0);
+}
+function parentPwmGroup(memberId) {
+  return config.blocks.find((b) => b.kind === "pwm_group" && Array.isArray(b.members) && b.members.indexOf(memberId) >= 0) || null;
+}
+function editNavButtons(block) {
+  const parent = block && (block.kind === "pwm_curve" || block.kind === "pwm_map") ? parentPwmGroup(block.id) : null;
+  const backId = ui.editBack || (parent && parent.id);
+  const back = backId ? blockById(backId) : null;
+  if (back && back.id !== block.id) {
+    return '<div class="actions" style="margin:0">' +
+      '<button type="button" data-act="edit-back" data-id="' + esc(back.id) + '">← ' + esc(back.name) + "</button>" +
+      '<button type="button" data-act="dash">Plocha</button></div>';
+  }
+  return '<button type="button" data-act="dash">Plocha</button>';
 }
 function panelBlocks() {
   if (!config || !Array.isArray(config.panels) || !config.panels.length) return null;
@@ -2614,7 +2628,7 @@ function editHtml() {
       '<p class="muted">Bez zaškrtnutí karta na ploše není, ale pořád je v návrhu a jde použít v automatizaci.</p>' +
       '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat automatizaci</button></section>';
   }
-  return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2 id="edit-title">' + esc(block.name) + '</h2><button type="button" data-act="dash">Plocha</button></div>' +
+  return '<section class="panel"><div class="inline" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><h2 id="edit-title">' + esc(block.name) + '</h2>' + editNavButtons(block) + "</div>" +
     '<label>Název<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
     (block.kind === "temperature" || block.kind === "display" || block.kind === "i2c_expander" || block.kind === "doser" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" ? "" : pinSelect(block)) +
     "<div class=\"muted\">Podoba na ploše</div>" + looksHtml(block) +
@@ -3603,13 +3617,39 @@ async function onClick(ev) {
   const act = el.dataset.act;
   if (act === "edit" || act === "open") {
     if (act === "edit" && ev.target.closest("input, button, select, textarea, a, label")) return;
+    const nextId = el.dataset.id;
+    const next = blockById(nextId);
+    const from = current();
+    if (next && next.kind === "pwm_group") {
+      ui.editBack = null;
+    } else if (from && from.kind === "pwm_group" && Array.isArray(from.members) && from.members.indexOf(nextId) >= 0) {
+      ui.editBack = from.id;
+    } else {
+      const parent = parentPwmGroup(nextId);
+      ui.editBack = parent ? parent.id : null;
+    }
     ui.view = "edit";
-    ui.editId = el.dataset.id;
+    ui.editId = nextId;
     ui.rulePick = null;
     render();
     return;
   }
-  if (act === "dash") { ui.view = "dash"; ui.wizard = null; ui.rulePick = null; render(); return; }
+  if (act === "edit-back") {
+    const backId = el.dataset.id || ui.editBack;
+    if (!backId || !blockById(backId)) {
+      ui.view = "dash";
+      ui.editBack = null;
+      render();
+      return;
+    }
+    ui.editId = backId;
+    ui.editBack = null;
+    ui.view = "edit";
+    ui.rulePick = null;
+    render();
+    return;
+  }
+  if (act === "dash") { ui.view = "dash"; ui.wizard = null; ui.rulePick = null; ui.editBack = null; render(); return; }
   if (act === "add") {
     ui.view = "add";
     ui.wizard = { step: 0 };
