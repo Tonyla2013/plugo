@@ -40,14 +40,27 @@ static void applyStaAddress() {
     WiFi.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));
     return;
   }
-  if (!parseIpv4(gCfg.wifiGateway.length() ? gCfg.wifiGateway : gCfg.wifiIp, gw)) gw = ip;
+  // Bez gateway/DNS se dříve brala vlastní IP → žádný internet / NTP.
+  // Fallback: x.x.x.1 jako router a DNS (běžný domácí default).
+  IPAddress guessGw(ip[0], ip[1], ip[2], 1);
+  if (gCfg.wifiGateway.length()) {
+    if (!parseIpv4(gCfg.wifiGateway, gw)) gw = guessGw;
+  } else {
+    gw = guessGw;
+    Serial.printf("[wifi] gateway prazdna → %u.%u.%u.%u\n", gw[0], gw[1], gw[2], gw[3]);
+  }
   if (!parseIpv4(gCfg.wifiMask.length() ? gCfg.wifiMask : String("255.255.255.0"), mask)) {
     mask = IPAddress(255, 255, 255, 0);
   }
-  String dnsText = gCfg.wifiDns.length() ? gCfg.wifiDns : (gCfg.wifiGateway.length() ? gCfg.wifiGateway : gCfg.wifiIp);
-  if (!parseIpv4(dnsText, dns)) dns = gw;
+  if (gCfg.wifiDns.length()) {
+    if (!parseIpv4(gCfg.wifiDns, dns)) dns = gw;
+  } else {
+    dns = gw;
+    Serial.printf("[wifi] dns prazdne → gateway %u.%u.%u.%u\n", dns[0], dns[1], dns[2], dns[3]);
+  }
   if (!WiFi.config(ip, gw, mask, dns)) Serial.println("[wifi] WiFi.config selhalo");
-  else Serial.printf("[wifi] pevna %s\n", gCfg.wifiIp.c_str());
+  else Serial.printf("[wifi] pevna %s gw=%u.%u.%u.%u dns=%u.%u.%u.%u\n",
+                     gCfg.wifiIp.c_str(), gw[0], gw[1], gw[2], gw[3], dns[0], dns[1], dns[2], dns[3]);
 }
 
 void netConnectSta() {
