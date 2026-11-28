@@ -73,7 +73,8 @@ void netBegin() {
   apName = name;
   WiFi.setHostname("esp-os");
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  WiFi.softAP(apName.c_str());
+  bool apOk = WiFi.softAP(apName.c_str(), nullptr, 1, 0, 4);
+  Serial.printf("[wifi] AP %s %s ip=%s\n", apName.c_str(), apOk ? "OK" : "FAIL", WiFi.softAPIP().toString().c_str());
   if (MDNS.begin("esp-os")) MDNS.addService("http", "tcp", 80);
   if (gCfg.ssid.length()) netConnectSta();
 }

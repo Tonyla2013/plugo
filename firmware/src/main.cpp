@@ -18,13 +18,15 @@ void setup() {
   Serial.println();
   Serial.println("ESP OS " ESP_OS_VERSION);
   bootConfig();
-  engineBegin();
+  // AP musí naběhnout dřív než senzory/engine — při hang v I2C by jinak
+  // deska nevysílala žádnou síť a vypadala „mrtvá“.
   netBegin();
-  mqttBegin();
   webBegin();
   Serial.print("Wi-Fi ");
   Serial.println(netApName());
   Serial.println("http://192.168.4.1");
+  engineBegin();
+  mqttBegin();
 }
 
 void loop() {
