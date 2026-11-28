@@ -35,7 +35,8 @@ function devicePage() {
     .join("\n");
   return fs.readFileSync(path.join(firmwareDir, "web", "template.html"), "utf8")
     .replace("/*__LOGIC__*/", logic)
-    .replace("__ESP_OS_MODE__", "host");
+    .replace("__ESP_OS_MODE__", "host")
+    .replace("__DEMO_DEFAULT__", "null");
 }
 
 function canRun(cmd, args) {

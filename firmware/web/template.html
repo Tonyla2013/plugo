@@ -685,7 +685,10 @@ input[type="range"] { width: 100%; accent-color: #e6a23c; }
 <script>
 const ESP_OS_MODE = "__ESP_OS_MODE__";
 /*__LOGIC__*/
-const HOST = ESP_OS_MODE === "host";
+const DEMO = ESP_OS_MODE === "demo";
+const HOST = ESP_OS_MODE === "host" || DEMO;
+const DEMO_STORAGE_KEY = "esp-os-demo-config";
+const DEMO_DEFAULT = __DEMO_DEFAULT__;
 let config = null;
 let state = { secondOfDay: 8 * 3600, timeSource: "demo", blocks: {}, version: "0.1.0" };
 let thermoMem = {};
@@ -885,9 +888,32 @@ function toast(msg) {
     el.classList.remove("show");
   }, 2600);
 }
+function cloneDemoDefault() {
+  return JSON.parse(JSON.stringify(DEMO_DEFAULT || { version: 1, wifi: { ssid: "", password: "" }, blocks: [] }));
+}
+function loadDemoConfig() {
+  try {
+    const raw = localStorage.getItem(DEMO_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && Array.isArray(parsed.blocks)) return parsed;
+    }
+  } catch (e) {}
+  return cloneDemoDefault();
+}
 async function save(quiet) {
   const err = validate(config);
   if (err) { toast(err); return false; }
+  if (DEMO) {
+    try {
+      localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(config));
+      if (!quiet) toast("Uloženo v prohlížeči");
+      return true;
+    } catch (e) {
+      toast("Uložení v prohlížeči selhalo.");
+      return false;
+    }
+  }
   try {
     const res = await fetch("/api/config", {
       method: "POST",
@@ -2929,7 +2955,9 @@ function guideHtml() {
     "</section>";
 }
 function shell() {
-  const banner = HOST
+  const banner = DEMO
+    ? '<div class="banner">Ukázka ESP OS v prohlížeči — přidávej karty a automatizace. Nic se nekompiluje ani nenahrává na ESP; uložení zůstává jen u tebe v prohlížeči.</div>'
+    : HOST
     ? '<div class="banner">Náhled návrhu. Po nahrání bude stejná plocha v prohlížeči na ESP32. <a href="/">Sestavit a nahrát</a></div>'
     : (state.sta === false ? '<div class="banner">Deska není v domácí síti, hodiny ze sítě ještě nejdou. <a href="/portal">Přihlásit Wi-Fi</a></div>' : "");
   let main = dashHtml();
@@ -2974,7 +3002,7 @@ function paintLive() {
   }
   const net = document.getElementById("net");
   if (net) {
-    net.textContent = HOST ? "Návrh na tomto počítači" : (state.sta && state.staIp) ? state.staIp : ((state.ap || "ESP-OS") + " · 192.168.4.1");
+    net.textContent = DEMO ? "Ukázka · prohlížeč" : HOST ? "Návrh na tomto počítači" : (state.sta && state.staIp) ? state.staIp : ((state.ap || "ESP-OS") + " · 192.168.4.1");
   }
   const meta = document.getElementById("sys-meta");
   if (meta) meta.textContent = "Verze " + (state.version || "0.1.0") + (state.heap ? " · volná paměť " + state.heap + " B" : "") + (state.ap ? " · " + state.ap : "");
@@ -4261,8 +4289,20 @@ async function onClick(ev) {
     return;
   }
   if (act === "reset") {
-    const question = HOST ? "Nahradit návrh ukázkou?" : "Smazat nastavení v desce a vrátit poslední nahraný návrh?";
+    const question = DEMO ? "Vrátit ukázkový návrh a smazat změny v prohlížeči?"
+      : HOST ? "Nahradit návrh ukázkou?"
+      : "Smazat nastavení v desce a vrátit poslední nahraný návrh?";
     if (!confirm(question)) return;
+    if (DEMO) {
+      config = cloneDemoDefault();
+      if (!config.wifi) config.wifi = { ssid: "", password: "" };
+      try { localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(config)); } catch (e) {}
+      ui.view = "dash";
+      ui.editId = "";
+      toast("Ukázka obnovena");
+      render();
+      return;
+    }
     await fetch("/api/reset", { method: "POST" });
     if (HOST) {
       config = await getJson("/api/config");
@@ -4644,7 +4684,8 @@ async function poll() {
 async function boot() {
   const app = document.getElementById("app");
   try {
-    config = await getJson("/api/config");
+    if (DEMO) config = loadDemoConfig();
+    else config = await getJson("/api/config");
   } catch (e) {
     app.textContent = "Nastavení nejde načíst.";
     return;
