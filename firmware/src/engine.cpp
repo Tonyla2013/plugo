@@ -18,11 +18,13 @@ static int lastRgbB = -1;
 static bool isBoardRgbPin(int pin) { return pin == kBoardRgbPin; }
 
 static void boardRgbPixel(uint8_t r, uint8_t g, uint8_t b) {
-#ifdef RGB_BUILTIN
-  neopixelWrite(RGB_BUILTIN, r, g, b);
-#else
+  // ESP32-S3-DevKitC-1: vestavěná WS2812 je na GPIO 48 (v1.0 / klony; v1.1 = 38).
+  // neopixelWrite(pin, r, g, b) z esp32-hal-rgb-led.c jede přes RMT driver a sám
+  // si pin inicializuje (v téhle verzi Arduino-ESP32 je to dostupné API;
+  // rgbLedWrite tu ještě není deklarované).
+  // Záměrně předáváme fyzické GPIO 48, NE makro RGB_BUILTIN — to je zakódované
+  // jako (actual_pin + SOC_GPIO_PIN_COUNT) a při špatné hodnotě LED tiše mlčí.
   neopixelWrite((uint8_t)kBoardRgbPin, r, g, b);
-#endif
 }
 
 enum LiveFlag : uint8_t {

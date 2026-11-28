@@ -6,6 +6,11 @@ export const BOARD_RGB_PIN = 48;
 /** Volné GPIO pro běžné výstupy a čidla — vestavěná WS2812 (48) je jen u board_rgb. */
 export const USABLE = [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47];
 
+/** Poznámky k jednotlivým GPIO v nabídce pinů. Prázdné = bez poznámky.
+ *  Pozor: template.html čte PIN_NOTES[p] v pinOptions() i v průvodci, takže
+ *  tenhle symbol musí vždy existovat, jinak render edit/průvodce spadne. */
+export const PIN_NOTES = {};
+
 export const LOOKS = {
   pwm_curve: [
     { id: "graf", name: "Graf dne" },
