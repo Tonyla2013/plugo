@@ -356,4 +356,17 @@ const rgbBad = structuredClone(rgb);
 rgbBad.blocks.find((b) => b.id === "rr").graph.nodes.find((n) => n.id === "a1").act = "rgb";
 assert.equal(validate(rgbBad), "");
 
+const aqua = {
+  blocks: [
+    { id: "w", kind: "pwm_curve", name: "Bílé", pin: 4, manual: false, manualValue: 0, points: [{ t: 0, v: 0 }, { t: 720, v: 100 }, { t: 1200, v: 100 }, { t: 1260, v: 0 }] },
+    { id: "g", kind: "pwm_group", name: "Skupina", mode: "off", members: ["w"] }
+  ]
+};
+const offMid = evaluate(aqua, 10 * 3600, 0, {});
+assert.equal(offMid.w.out, 0);
+assert.equal(offMid.w.manual, true);
+aqua.blocks[1].mode = "scheduled";
+const onMid = evaluate(aqua, 10 * 3600, 0, {});
+assert.ok(onMid.w.out > 50);
+
 console.log("logic ok");

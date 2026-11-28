@@ -662,6 +662,32 @@ static bool valueOf(const Block &b, float simSeconds, float &temp, bool &valid) 
   return false;
 }
 
+static const Block *pwmGroupParent(const String &memberId) {
+  for (auto &g : gCfg.blocks) {
+    if (g.kind != Kind::PwmGroup) continue;
+    for (auto &mid : g.members) {
+      if (mid == memberId) return &g;
+    }
+  }
+  return nullptr;
+}
+
+static void applyPwmGroupMode(const Block &b, Live &lv, bool sim) {
+  const Block *grp = pwmGroupParent(b.id);
+  if (!grp) return;
+  String mode = grp->mode.length() ? grp->mode : String("scheduled");
+  if (mode == "off") {
+    lv.manual = true;
+    lv.out = 0;
+  } else if (mode == "manual") {
+    lv.manual = true;
+    lv.out = clampRange(b.manualValue, 0, 100);
+  } else {
+    lv.manual = false;
+    (void)sim;
+  }
+}
+
 static const Block *findBlock(const String &id) {
   for (auto &b : gCfg.blocks) if (b.id == id) return &b;
   return nullptr;
@@ -1349,6 +1375,7 @@ void engineTick() {
       bool haveTime = sim || timeOk;
       lv.manual = b.manual && !sim;
       lv.out = clampRange(lv.manual ? b.manualValue : (haveTime ? curveAt(b.points, useMinute) : 0), 0, 100);
+      applyPwmGroupMode(b, lv, sim);
       lv.flags = HasOut | HasManual;
       writePwm(b.pin, lv.out, b.invert, b.fadeMs);
       pwmFadeTick(b);
@@ -1367,6 +1394,8 @@ void engineTick() {
         lv.valid = valid;
         lv.out = valid ? clampRange(mapRange(temp, b.inMin, b.inMax, b.outMin, b.outMax), 0, 100) : 0;
       }
+      applyPwmGroupMode(b, lv, false);
+      lv.flags = HasOut | HasManual | HasTemp;
       writePwm(b.pin, lv.out, b.invert, b.fadeMs);
       pwmFadeTick(b);
     } else if (b.kind == Kind::PwmGroup) {

@@ -48,6 +48,7 @@ export const LOOKS = {
     { id: "veta", name: "Věta" }
   ],
   pwm_group: [
+    { id: "graf", name: "Graf dne (skladba)" },
     { id: "kanaly", name: "Kanály" }
   ],
   board_rgb: [
@@ -547,11 +548,27 @@ export const PRESETS = [
     id: "pwm-group",
     group: "Výstupy",
     name: "Skupina světel PWM",
-    text: "Jedna karta pro více kanálů — uvidíš jméno, GPIO a aktuální %. Samotné kanály nejdřív přidej jako denní křivku / ruční PWM.",
+    text: "Jedna karta pro více kanálů — graf dne se všemi křivkami, nebo seznam kanálů s GPIO a %. Kanály přidej jako denní křivku / ruční PWM.",
     block: {
       kind: "pwm_group",
       name: "Osvětlení",
       appearance: "kanaly",
+      mode: "scheduled",
+      pin: -1,
+      members: []
+    }
+  },
+  {
+    id: "aquarium-light",
+    group: "Výstupy",
+    name: "Akvarijní světlo",
+    text: "Skupina výstupů s grafem dne — několik barevných kanálů v jedné kartě. Nejdřív přidej denní křivky (bílé, modré, červené…), pak je tu zaškrtni a nastav režim skupiny.",
+    block: {
+      kind: "pwm_group",
+      name: "Akvarijní světlo",
+      appearance: "graf",
+      mode: "scheduled",
+      pinned: true,
       pin: -1,
       members: []
     }
@@ -661,6 +678,34 @@ function pwmOn48ToBoardRgb(block) {
     manual: true,
     appearance: appearance || "swatch"
   };
+}
+
+export const PWM_CHANNEL_COLORS = ["#e6a23c", "#5dade2", "#7dcea0", "#af7ac5", "#f1948a", "#76d7c4"];
+
+export function pwmGroupMode(block) {
+  const m = block && block.mode;
+  if (m === "off" || m === "manual" || m === "scheduled") return m;
+  return "scheduled";
+}
+
+function parentPwmGroup(config, memberId) {
+  for (const b of config.blocks) {
+    if (b.kind !== "pwm_group" || !Array.isArray(b.members)) continue;
+    if (b.members.indexOf(memberId) >= 0) return b;
+  }
+  return null;
+}
+
+function pwmMemberAfterGroup(config, memberId, out, manual) {
+  const grp = parentPwmGroup(config, memberId);
+  if (!grp) return { out, manual };
+  const mode = pwmGroupMode(grp);
+  if (mode === "off") return { out: 0, manual: true };
+  if (mode === "manual") {
+    const m = config.blocks.find((x) => x.id === memberId);
+    return { out: clamp(Number(m && m.manualValue) || 0, 0, 100), manual: true };
+  }
+  return { out, manual: false };
 }
 
 export function migrateConfig(config) {
@@ -1011,6 +1056,11 @@ export function validate(config) {
     if (b.kind === "pwm_group") {
       const members = Array.isArray(b.members) ? b.members : [];
       if (members.length > 12) return "„" + b.name + "“ má příliš mnoho kanálů.";
+      const gm = b.mode;
+      if (gm && gm !== "off" && gm !== "scheduled" && gm !== "manual") {
+        return "„" + b.name + "“ má neplatný režim skupiny.";
+      }
+      if (!gm) b.mode = "scheduled";
       for (const mid of members) {
         const m = config.blocks.find((x) => x.id === mid);
         if (!m || (m.kind !== "pwm_curve" && m.kind !== "pwm_map")) {
@@ -1119,7 +1169,7 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
     if (b.kind === "temperature" || b.kind === "sensor") {
       out[b.id] = values[b.id];
     } else if (b.kind === "pwm_group") {
-      out[b.id] = { ready: true };
+      out[b.id] = { ready: true, mode: pwmGroupMode(b) };
     } else if (b.kind === "board_rgb") {
       const c = boardRgbEffective(b, simSeconds);
       const count = Math.round(clamp(Number(b.pixelCount) || 1, 1, 64));
@@ -1139,15 +1189,22 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
       const inSim = !!(simIds && simIds.has(b.id));
       const useMinute = inSim ? simMinute : minute;
       const manual = !!b.manual && !inSim;
-      const value = clamp(manual ? Number(b.manualValue) || 0 : curveValue(b.points, useMinute), 0, 100);
-      out[b.id] = { out: value, manual };
+      let value = clamp(manual ? Number(b.manualValue) || 0 : curveValue(b.points, useMinute), 0, 100);
+      const eff = pwmMemberAfterGroup(config, b.id, value, manual);
+      out[b.id] = { out: eff.out, manual: eff.manual };
     } else if (b.kind === "pwm_map") {
       const src = values[b.input];
       const manual = !!b.manual;
       let value = 0;
       if (manual) value = clamp(Number(b.manualValue) || 0, 0, 100);
       else if (src && src.valid) value = clamp(mapRange(src.temp, b.inMin, b.inMax, b.outMin, b.outMax), 0, 100);
-      out[b.id] = { out: value, manual, valid: !!(src && src.valid) || manual, temp: src ? src.temp : null };
+      const eff = pwmMemberAfterGroup(config, b.id, value, manual);
+      out[b.id] = {
+        out: eff.out,
+        manual: eff.manual,
+        valid: !!(src && src.valid) || eff.manual,
+        temp: src ? src.temp : null
+      };
     } else if (b.kind === "digital_out") {
       out[b.id] = { output: !!b.on };
     } else if (b.kind === "digital_schedule") {

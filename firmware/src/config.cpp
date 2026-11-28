@@ -404,7 +404,16 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     b.activeLow = item["activeLow"] | false;
     b.offset = clampRange(item["offset"] | 0.0f, -50, 50);
     b.input = cleanText(item["input"] | "", 16);
-    b.mode = (strcmp(item["mode"] | "heat", "cool") == 0) ? "cool" : "heat";
+    if (b.kind == Kind::Thermostat) {
+      b.mode = (strcmp(item["mode"] | "heat", "cool") == 0) ? "cool" : "heat";
+    } else if (b.kind == Kind::PwmGroup) {
+      const char *gm = item["mode"] | "scheduled";
+      if (!strcmp(gm, "off")) b.mode = "off";
+      else if (!strcmp(gm, "manual")) b.mode = "manual";
+      else b.mode = "scheduled";
+    } else {
+      b.mode = "";
+    }
     b.target = clampRange(item["target"] | 24.0f, -40, 125);
     b.hysteresis = clampRange(item["hysteresis"] | 0.5f, 0, 30);
     b.tmin = clampRange(item["tmin"] | 5.0f, -40, 125);
@@ -916,6 +925,9 @@ String configToJson(const AppConfig &cfg) {
     if (b.kind == Kind::PwmGroup || b.kind == Kind::Display) {
       JsonArray mem = o["members"].to<JsonArray>();
       for (auto &mid : b.members) mem.add(mid);
+    }
+    if (b.kind == Kind::PwmGroup) {
+      o["mode"] = b.mode.length() ? b.mode : "scheduled";
     }
     if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat || b.kind == Kind::Doser) {
       o["activeLow"] = b.activeLow;

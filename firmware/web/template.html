@@ -570,6 +570,15 @@ input[type="range"] { width: 100%; accent-color: #e6a23c; }
 .member-pick .member-row b { display: block; font-size: 14px; }
 .member-pick .member-row small { display: block; margin-top: 2px; font-size: 12px; }
 .member-pick .member-row > button { flex: 0 0 auto; min-height: 40px; }
+.composer-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.composer-legend-item {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 38px; padding: 4px 10px; border-radius: 10px;
+  background: #10151d; border: 1px solid #2c3648; font-size: 13px;
+}
+.composer-legend-item.on { outline: 2px solid #e6a23c; }
+.composer-legend-item .sw { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
+.composer-legend-item span:last-child { font-variant-numeric: tabular-nums; font-weight: 700; color: #e6a23c; margin-left: 2px; }
 .sim-box { margin-top: 12px; padding: 12px; border: 1px solid #2c3648; border-radius: 14px; background: #10151d; display: flex; flex-direction: column; gap: 8px; }
 @media (max-width: 900px) {
   #app { padding-left: 12px; padding-right: 12px; }
@@ -671,7 +680,7 @@ let thermoMem = {};
 let ui = {
   view: "dash", editId: null, wizard: null, ruleTab: "when", rulePick: null, wireFrom: null, fnBrowse: null,
   toast: "", networks: [], scanning: false, pwmSim: null,
-  catalogGroup: "all", catalogQ: "", pickQ: ""
+  catalogGroup: "all", catalogQ: "", pickQ: "", composerActive: {}
 };
 let wireDrag = null;
 let drag = null;
@@ -918,6 +927,63 @@ function gridSvg() {
   }
   return s;
 }
+function composerActiveId(group) {
+  const curves = (group.members || []).map((mid) => blockById(mid)).filter((m) => m && m.kind === "pwm_curve");
+  const pick = ui.composerActive && ui.composerActive[group.id];
+  if (pick && curves.some((m) => m.id === pick)) return pick;
+  return curves.length ? curves[0].id : "";
+}
+function applyPwmGroupModeToMembers(group) {
+  if (!group || group.kind !== "pwm_group") return;
+  const mode = pwmGroupMode(group);
+  for (const mid of group.members || []) {
+    const m = blockById(mid);
+    if (!m || (m.kind !== "pwm_curve" && m.kind !== "pwm_map")) continue;
+    if (mode === "scheduled") m.manual = false;
+    else if (mode === "manual") m.manual = true;
+  }
+}
+function composerLegendHtml(group, interactive) {
+  const members = (group.members || []).map((mid) => blockById(mid)).filter((m) => m && (m.kind === "pwm_curve" || m.kind === "pwm_map"));
+  if (!members.length) return "";
+  const active = composerActiveId(group);
+  return '<div class="composer-legend">' + members.map((m, i) => {
+    const col = PWM_CHANNEL_COLORS[i % PWM_CHANNEL_COLORS.length];
+    const on = interactive && m.id === active ? " on" : "";
+    const pick = interactive
+      ? ' data-act="composer-pick" data-gid="' + esc(group.id) + '" data-member="' + esc(m.id) + '"'
+      : "";
+    return '<button type="button" class="composer-legend-item' + on + '"' + pick + ">" +
+      '<span class="sw" style="background:' + col + '"></span>' + esc(m.name) +
+      '<span data-live="out:' + esc(m.id) + '">—</span></button>';
+  }).join("") + "</div>";
+}
+function composerSvg(group, interactive) {
+  const gid = esc(group.id);
+  const members = (group.members || []).map((mid) => blockById(mid)).filter((m) => m && m.kind === "pwm_curve");
+  const active = composerActiveId(group);
+  let paths = "";
+  let circles = "";
+  members.forEach((m, ci) => {
+    const col = PWM_CHANNEL_COLORS[ci % PWM_CHANNEL_COLORS.length];
+    const mid = esc(m.id);
+    const dim = active && m.id !== active;
+    paths += '<path data-path="' + mid + '" d="' + curvePath(m.points) + '" fill="none" stroke="' + col + '" stroke-width="' + (m.id === active && interactive ? 5 : 3) + '" vector-effect="non-scaling-stroke" opacity="' + (dim ? 0.5 : 1) + '"/>';
+    if (interactive && m.id === active) {
+      (m.points || []).forEach((p, i) => {
+        const x = xOf(p.t);
+        const y = yOf(p.v);
+        circles += '<circle data-pt="' + mid + ":" + i + '" cx="' + x + '" cy="' + y + '" r="22" fill="transparent"/>';
+        circles += '<circle data-pt="' + mid + ":" + i + '" cx="' + x + '" cy="' + y + '" r="7" fill="' + col + '" pointer-events="none"/>';
+      });
+    }
+  });
+  const markerId = active || gid;
+  return '<svg class="curve' + (interactive ? " big" : "") + '" data-composer="' + gid + '" viewBox="0 0 ' + CURVE_W + " " + CURVE_H + '" preserveAspectRatio="none">' +
+    gridSvg() + paths +
+    '<line data-marker="' + markerId + '" y1="0" y2="' + CURVE_H + '" stroke="#f2f6fb" stroke-width="2" vector-effect="non-scaling-stroke"/>' +
+    circles + "</svg>";
+}
 function curveSvg(block, interactive) {
   const id = esc(block.id);
   let circles = "";
@@ -1043,7 +1109,15 @@ function cardHtml(block, free) {
     body = rulePicture(block);
   } else if (block.kind === "pwm_group") {
     const members = (block.members || []).map((mid) => blockById(mid)).filter((m) => m && (m.kind === "pwm_curve" || m.kind === "pwm_map"));
-    if (!members.length) {
+    const curves = members.filter((m) => m.kind === "pwm_curve");
+    if (look === "graf") {
+      if (!curves.length) {
+        body = '<p class="muted">Přidej do skupiny denní křivky — uvidíš je v jednom grafu s ukazatelem času.</p>';
+      } else {
+        body = composerSvg(block, false) + '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>' +
+          composerLegendHtml(block, false);
+      }
+    } else if (!members.length) {
       body = '<p class="muted">Přidej kanály v nastavení — uvidíš tu jméno, GPIO a %.</p>';
     } else {
       body = '<div class="channels">' + members.map((m) => {
@@ -2291,12 +2365,24 @@ function editHtml() {
       check(block, "invert", "Obrátit výkon");
   } else if (block.kind === "pwm_group") {
     if (!Array.isArray(block.members)) block.members = [];
+    if (!block.mode) block.mode = "scheduled";
     const pwmCards = config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map");
     const curveIds = block.members.filter((mid) => {
       const m = blockById(mid);
       return m && m.kind === "pwm_curve";
     });
-    extra = "<p class=\"muted\">Zaškrtni kanály ve skupině. Teplotu, křivku a pin nastavíš u samotné karty kanálu (tlačítko Nastavit).</p>" +
+    const gMode = pwmGroupMode(block);
+    const chartBlock = curveIds.length
+      ? '<p class="muted">Klikni na kanál v legendě a táhni body v grafu. Režim skupiny řídí všechny členy najednou.</p>' +
+        composerSvg(block, true) + composerLegendHtml(block, true) + '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>'
+      : '<p class="muted">Graf potřebuje aspoň jednu denní křivku ve skupině.</p>';
+  extra = '<p class="muted">Režim celé skupiny</p>' +
+      '<div class="choices">' +
+      '<button type="button" data-act="group-mode" data-mode="off" class="' + (gMode === "off" ? "on" : "") + '">Vypnuto</button>' +
+      '<button type="button" data-act="group-mode" data-mode="scheduled" class="' + (gMode === "scheduled" ? "on" : "") + '">Podle křivky</button>' +
+      '<button type="button" data-act="group-mode" data-mode="manual" class="' + (gMode === "manual" ? "on" : "") + '">Ručně</button></div>' +
+      chartBlock +
+      "<p class=\"muted\">Zaškrtni kanály ve skupině. Teplotu, křivku a pin nastavíš u samotné karty kanálu (tlačítko Nastavit).</p>" +
       (pwmCards.length
         ? '<div class="member-pick">' + pwmCards.map((m) => {
             const on = block.members.indexOf(m.id) >= 0;
@@ -2703,16 +2789,30 @@ function paintLive() {
       el.textContent = (!HOST && state.timeSource === "none" && !simOn) ? "Čekám na čas ze sítě" : segmentText(block.points, minuteNow);
     });
     document.querySelectorAll('[data-live="dig:' + id + '"]').forEach((el) => { el.textContent = live.output ? "Zapnuto" : "Vypnuto"; });
-    document.querySelectorAll('[data-live="mode:' + id + '"]').forEach((el) => {
-      el.textContent = !live.output ? "Vypnuto" : block.mode === "cool" ? "Chladí" : "Topí";
-    });
+    if (block.kind === "thermostat") {
+      document.querySelectorAll('[data-live="mode:' + id + '"]').forEach((el) => {
+        el.textContent = !live.output ? "Vypnuto" : block.mode === "cool" ? "Chladí" : "Topí";
+      });
+    }
     document.querySelectorAll('[data-lamp="' + id + '"]').forEach((el) => el.classList.toggle("on", !!live.output));
     document.querySelectorAll('[data-switch="' + id + '"]').forEach((el) => el.classList.toggle("on", !!live.output));
-    document.querySelectorAll('[data-marker="' + id + '"]').forEach((el) => {
-      const x = xOf(minuteNow);
-      el.setAttribute("x1", x);
-      el.setAttribute("x2", x);
-    });
+    if (block.kind === "pwm_group" && lookOf(block) === "graf") {
+      document.querySelectorAll('[data-composer="' + id + '"] [data-marker]').forEach((el) => {
+        const x = xOf(minuteNow);
+        el.setAttribute("x1", x);
+        el.setAttribute("x2", x);
+      });
+      (block.members || []).forEach((mid) => {
+        const m = blockById(mid);
+        if (m && m.kind === "pwm_curve") paintCurve(m);
+      });
+    } else {
+      document.querySelectorAll('[data-marker="' + id + '"]').forEach((el) => {
+        const x = xOf(minuteNow);
+        el.setAttribute("x1", x);
+        el.setAttribute("x2", x);
+      });
+    }
     document.querySelectorAll('[data-bar="' + id + '"]').forEach((el) => { el.style.width = clamp(live.out || 0, 0, 100) + "%"; });
     document.querySelectorAll('[data-live="rule:' + id + '"]').forEach((el) => {
       el.textContent = !live.valid ? "Čekám" : live.output ? "Platí" : "Neplatí";
@@ -3209,6 +3309,7 @@ function finishWizard() {
     block.manual = true;
   }
   if (ui.wizard.look) block.appearance = ui.wizard.look;
+  if (block.kind === "pwm_group" && !block.mode) block.mode = "scheduled";
   let created = null;
   if ((block.kind === "thermostat" || block.kind === "pwm_map") && !block.input) {
     const temp = ensureTemp();
@@ -3610,6 +3711,24 @@ async function onClick(ev) {
   if (act === "heat" || act === "cool") {
     current().mode = act === "cool" ? "cool" : "heat";
     scheduleSave();
+    render();
+    return;
+  }
+  if (act === "group-mode") {
+    const block = current();
+    if (block.kind !== "pwm_group") return;
+    block.mode = el.dataset.mode || "scheduled";
+    applyPwmGroupModeToMembers(block);
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "composer-pick") {
+    const gid = el.dataset.gid;
+    const mid = el.dataset.member;
+    if (!gid || !mid) return;
+    ui.composerActive = ui.composerActive || {};
+    ui.composerActive[gid] = mid;
     render();
     return;
   }
