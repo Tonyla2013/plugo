@@ -112,7 +112,7 @@ document.getElementById("go").onclick = async () => {
   }
   say("Síť se nepřipojila. Zkontroluj heslo.");
 };
-loadNets();
+say("Zadej síť ručně, nebo klepni na Vyhledat sítě (během hledání se AP může na chvíli rozpadnout).");
 </script>
 </body>
 </html>)PORTAL";

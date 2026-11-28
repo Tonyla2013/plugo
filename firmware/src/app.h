@@ -1,3 +1,3 @@
 #pragma once
 
-#define ESP_OS_VERSION "1.0.1"
+#define ESP_OS_VERSION "1.0.2"

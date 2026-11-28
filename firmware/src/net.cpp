@@ -57,26 +57,34 @@ void netConnectSta() {
     WiFi.disconnect(false);
     return;
   }
+  // AP_STA až při připojení k domácí síti — čisté WIFI_AP je stabilnější pro telefon.
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(apName.c_str(), nullptr, 6, 0, 4);
   applyStaAddress();
   WiFi.begin(gCfg.ssid.c_str(), gCfg.pass.c_str());
   lastTry = millis();
+  Serial.printf("[wifi] STA begin %s\n", gCfg.ssid.c_str());
 }
 
 void netBegin() {
   WiFi.persistent(false);
   WiFi.setSleep(false);
-  WiFi.mode(WIFI_AP_STA);
   uint8_t mac[6];
   WiFi.macAddress(mac);
   char name[20];
   snprintf(name, sizeof(name), "ESP-OS-%02X%02X", mac[4], mac[5]);
   apName = name;
   WiFi.setHostname("esp-os");
+  // Nejdřív jen AP (bez STA/scan) — telefony se jinak často odmítnou asociovat.
+  WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  bool apOk = WiFi.softAP(apName.c_str(), nullptr, 1, 0, 4);
+  bool apOk = WiFi.softAP(apName.c_str(), nullptr, 6, 0, 4);
   Serial.printf("[wifi] AP %s %s ip=%s\n", apName.c_str(), apOk ? "OK" : "FAIL", WiFi.softAPIP().toString().c_str());
   if (MDNS.begin("esp-os")) MDNS.addService("http", "tcp", 80);
-  if (gCfg.ssid.length()) netConnectSta();
+  if (gCfg.ssid.length()) {
+    delay(300);
+    netConnectSta();
+  }
 }
 
 void netLoop() {
@@ -97,7 +105,7 @@ void netLoop() {
     return;
   }
   announced = false;
-  if (gCfg.ssid.length() && millis() - lastTry > 20000) {
+  if (gCfg.ssid.length() && millis() - lastTry > 30000) {
     lastTry = millis();
     applyStaAddress();
     WiFi.begin(gCfg.ssid.c_str(), gCfg.pass.c_str());
