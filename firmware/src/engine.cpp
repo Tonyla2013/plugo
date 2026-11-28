@@ -4,6 +4,7 @@
 
 #include "doser.h"
 #include "expander.h"
+#include "daylight.h"
 
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
@@ -138,9 +139,14 @@ static int lastLevel[64];
 static bool levelKnown[64];
 static float pwmTarget[64];
 static float pwmCurrent[64];
+static float pwmFadeFrom[64];
 static uint32_t pwmFadeStart[64];
 static int pwmFadeMs[64];
+static int pwmFadeStep[64];
+static int pwmFadeStepMs[64];
+static uint32_t pwmFadeLastStep[64];
 static bool pwmFadeActive[64];
+static bool pwmFadeStepped[64];
 static String hwSig;
 static bool kick = true;
 static uint32_t lastTick = 0;
@@ -556,28 +562,65 @@ static void writePwmImmediate(int pin, float percent, bool invert) {
   pwmCurrent[pin] = percent;
 }
 
-static void writePwm(int pin, float percent, bool invert, int fadeMs) {
+static void writePwm(int pin, float percent, bool invert, int fadeMs, int fadeStep = 0, int fadeStepMs = 0) {
   if (pin < 0 || pin > 63) return;
-  if (fadeMs <= 0 || !levelKnown[pin]) {
+  bool useStep = fadeStep > 0 && fadeStepMs > 0;
+  bool useLinear = fadeMs > 0 && !useStep;
+  if ((!useStep && !useLinear) || !levelKnown[pin]) {
     pwmFadeActive[pin] = false;
     levelKnown[pin] = true;
     writePwmImmediate(pin, percent, invert);
     return;
   }
-  pwmTarget[pin] = percent;
-  pwmFadeMs[pin] = fadeMs;
-  pwmFadeStart[pin] = millis();
-  pwmFadeActive[pin] = true;
   if (!levelKnown[pin]) {
     pwmCurrent[pin] = percent;
     levelKnown[pin] = true;
     writePwmImmediate(pin, percent, invert);
+    return;
   }
+  if (pwmFadeActive[pin] && fabsf(pwmTarget[pin] - percent) < 0.05f) {
+    return; // same target — continue fade
+  }
+  if (fabsf(pwmCurrent[pin] - percent) < 0.05f) {
+    pwmFadeActive[pin] = false;
+    writePwmImmediate(pin, percent, invert);
+    return;
+  }
+  pwmFadeFrom[pin] = pwmCurrent[pin];
+  pwmTarget[pin] = percent;
+  pwmFadeMs[pin] = fadeMs;
+  pwmFadeStep[pin] = fadeStep;
+  pwmFadeStepMs[pin] = fadeStepMs;
+  pwmFadeStepped[pin] = useStep;
+  pwmFadeStart[pin] = millis();
+  pwmFadeLastStep[pin] = millis();
+  pwmFadeActive[pin] = true;
 }
 
 static void pwmFadeTick(const Block &b) {
   int pin = b.pin;
-  if (!pwmFadeActive[pin]) return;
+  if (pin < 0 || pin > 63 || !pwmFadeActive[pin]) return;
+  if (pwmFadeStepped[pin]) {
+    uint32_t now = millis();
+    uint32_t interval = (uint32_t)(pwmFadeStepMs[pin] > 0 ? pwmFadeStepMs[pin] : 200);
+    uint32_t elapsed = now - pwmFadeLastStep[pin];
+    uint32_t intervals = elapsed / interval;
+    if (intervals == 0) return;
+    pwmFadeLastStep[pin] += intervals * interval;
+    float stepPct = (float)pwmFadeStep[pin] * (float)intervals;
+    if (stepPct < 0.01f) stepPct = 0.01f;
+    float cur = pwmCurrent[pin];
+    float tgt = pwmTarget[pin];
+    float next = cur;
+    if (cur < tgt) next = cur + (stepPct < (tgt - cur) ? stepPct : (tgt - cur));
+    else if (cur > tgt) next = cur - (stepPct < (cur - tgt) ? stepPct : (cur - tgt));
+    writePwmImmediate(pin, next, b.invert);
+    if (fabsf(next - tgt) < 0.05f) {
+      pwmFadeActive[pin] = false;
+      writePwmImmediate(pin, tgt, b.invert);
+    }
+    return;
+  }
   uint32_t elapsed = millis() - pwmFadeStart[pin];
   float t = pwmFadeMs[pin] > 0 ? (float)elapsed / (float)pwmFadeMs[pin] : 1.0f;
   if (t >= 1.0f) {
@@ -585,7 +628,7 @@ static void pwmFadeTick(const Block &b) {
     writePwmImmediate(pin, pwmTarget[pin], b.invert);
     return;
   }
-  float v = pwmCurrent[pin] + (pwmTarget[pin] - pwmCurrent[pin]) * t;
+  float v = pwmFadeFrom[pin] + (pwmTarget[pin] - pwmFadeFrom[pin]) * t;
   writePwmImmediate(pin, v, b.invert);
 }
 
@@ -670,6 +713,19 @@ static const Block *pwmGroupParent(const String &memberId) {
     }
   }
   return nullptr;
+}
+
+static int daylightShiftMin(const Block *grp) {
+  if (!grp || !grp->daylight) return 0;
+  return daylightShiftMinutes(grp->lat, grp->lon);
+}
+
+static float curveAtShifted(const std::vector<Point> &points, float minute, int shiftMin) {
+  if (!shiftMin) return curveAt(points, minute);
+  float m = minute - (float)shiftMin;
+  while (m < 0) m += 1440.0f;
+  while (m >= 1440.0f) m -= 1440.0f;
+  return curveAt(points, m);
 }
 
 static void applyPwmGroupMode(const Block &b, Live &lv, bool sim) {
@@ -789,7 +845,7 @@ static void applyAction(const Act &a) {
   if (a.act == "pwm" && pwm) {
     lv->out = clampRange(a.value, 0, 100);
     lv->flags = (uint8_t)(lv->flags | HasOut);
-    writePwm(target->pin, lv->out, target->invert, target->fadeMs);
+    writePwm(target->pin, lv->out, target->invert, target->fadeMs, target->fadeStep, target->fadeStepMs);
   } else if (a.act == "pwm" && dig) {
     lv->output = a.value > 0;
     lv->flags = (uint8_t)(lv->flags | HasOutput);
@@ -1374,10 +1430,11 @@ void engineTick() {
       float useMinute = sim ? (float)enginePwmSimMinute() : minute;
       bool haveTime = sim || timeOk;
       lv.manual = b.manual && !sim;
-      lv.out = clampRange(lv.manual ? b.manualValue : (haveTime ? curveAt(b.points, useMinute) : 0), 0, 100);
+      int dShift = sim ? 0 : daylightShiftMin(pwmGroupParent(b.id));
+      lv.out = clampRange(lv.manual ? b.manualValue : (haveTime ? curveAtShifted(b.points, useMinute, dShift) : 0), 0, 100);
       applyPwmGroupMode(b, lv, sim);
       lv.flags = HasOut | HasManual;
-      writePwm(b.pin, lv.out, b.invert, b.fadeMs);
+      writePwm(b.pin, lv.out, b.invert, b.fadeMs, b.fadeStep, b.fadeStepMs);
       pwmFadeTick(b);
     } else if (b.kind == Kind::PwmMap) {
       lv.manual = b.manual;
@@ -1396,7 +1453,7 @@ void engineTick() {
       }
       applyPwmGroupMode(b, lv, false);
       lv.flags = HasOut | HasManual | HasTemp;
-      writePwm(b.pin, lv.out, b.invert, b.fadeMs);
+      writePwm(b.pin, lv.out, b.invert, b.fadeMs, b.fadeStep, b.fadeStepMs);
       pwmFadeTick(b);
     } else if (b.kind == Kind::PwmGroup) {
       lv.out = 0;
@@ -1580,6 +1637,10 @@ void engineWriteState(JsonObject blocks) {
     const Block *src = findBlock(lv.id);
     if (src && src->kind == Kind::Rule) o["valid"] = lv.valid;
     if (lv.flags & HasManual) o["manual"] = lv.manual;
+    if (src && src->kind == Kind::PwmGroup) {
+      const char *gm = src->mode.length() ? src->mode.c_str() : "scheduled";
+      o["mode"] = gm;
+    }
     if (lv.flags & HasRgb) {
       o["r"] = lv.rgbR;
       o["g"] = lv.rgbG;

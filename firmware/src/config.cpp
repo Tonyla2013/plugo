@@ -52,7 +52,12 @@ Block::Block()
       rgbAll(false),
       join("and"),
       channel(-1),
-      fadeMs(0) {}
+      fadeMs(0),
+      fadeStep(0),
+      fadeStepMs(0),
+      lat(0),
+      lon(0),
+      daylight(false) {}
 
 const char *kindName(Kind kind) {
   switch (kind) {
@@ -466,6 +471,13 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     if (b.channel < -1 || b.channel > 15) b.channel = -1;
     b.fadeMs = item["fadeMs"] | 0;
     if (b.fadeMs < 0 || b.fadeMs > 600000) b.fadeMs = 0;
+    b.fadeStep = item["fadeStep"] | 0;
+    if (b.fadeStep < 0 || b.fadeStep > 100) b.fadeStep = 0;
+    b.fadeStepMs = item["fadeStepMs"] | 0;
+    if (b.fadeStepMs < 0 || b.fadeStepMs > 60000) b.fadeStepMs = 0;
+    b.lat = clampRange(item["lat"] | 0.0f, -90.0f, 90.0f);
+    b.lon = clampRange(item["lon"] | 0.0f, -180.0f, 180.0f);
+    b.daylight = item["daylight"] | false;
     if (!item["layout"].isNull()) {
       String tmp;
       serializeJson(item["layout"], tmp);
@@ -894,6 +906,8 @@ String configToJson(const AppConfig &cfg) {
       o["manual"] = b.manual;
       o["manualValue"] = b.manualValue;
       if (b.fadeMs > 0) o["fadeMs"] = b.fadeMs;
+      if (b.fadeStep > 0) o["fadeStep"] = b.fadeStep;
+      if (b.fadeStepMs > 0) o["fadeStepMs"] = b.fadeStepMs;
     }
     if (b.kind == Kind::PwmCurve) {
       JsonArray pts = o["points"].to<JsonArray>();
@@ -928,6 +942,11 @@ String configToJson(const AppConfig &cfg) {
     }
     if (b.kind == Kind::PwmGroup) {
       o["mode"] = b.mode.length() ? b.mode : "scheduled";
+      if (b.daylight) {
+        o["daylight"] = true;
+        o["lat"] = b.lat;
+        o["lon"] = b.lon;
+      }
     }
     if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat || b.kind == Kind::Doser) {
       o["activeLow"] = b.activeLow;

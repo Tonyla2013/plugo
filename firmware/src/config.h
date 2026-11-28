@@ -151,6 +151,11 @@ struct Block {
   String expanderId;
   int channel;
   int fadeMs;
+  int fadeStep;
+  int fadeStepMs;
+  float lat;
+  float lon;
+  bool daylight;
   String layoutJson;
 };
 

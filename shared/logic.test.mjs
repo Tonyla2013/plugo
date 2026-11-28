@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
+  applyPwmGroupSchedulePreset,
+  calculateAnalogDaylightWindow,
   curveValue,
   evaluate,
   mapRange,
+  pwmGroupDaylightShiftMinutes,
   scheduleOn,
   segmentText,
+  shiftCurvePoints,
   simTemp,
   thermostatNext,
   validate
@@ -368,5 +372,16 @@ assert.equal(offMid.w.manual, true);
 aqua.blocks[1].mode = "scheduled";
 const onMid = evaluate(aqua, 10 * 3600, 0, {});
 assert.ok(onMid.w.out > 50);
+
+assert.equal(shiftCurvePoints([{ t: 720, v: 100 }], -60)[0].t, 660);
+const win = calculateAnalogDaylightWindow(new Date("2026-06-21T12:00:00"), 50, 15);
+assert.ok(win.sunriseMinute < win.sunsetMinute);
+aqua.blocks[1].daylight = true;
+aqua.blocks[1].lat = 50;
+aqua.blocks[1].lon = 15;
+assert.equal(typeof pwmGroupDaylightShiftMinutes(aqua.blocks[1]), "number");
+assert.equal(applyPwmGroupSchedulePreset(aqua, "g", "poledne"), "");
+assert.ok(aqua.blocks[0].points.some((p) => p.v === 100));
+assert.equal(validate(aqua), "");
 
 console.log("logic ok");

@@ -688,12 +688,201 @@ export function pwmGroupMode(block) {
   return "scheduled";
 }
 
+export function pwmGroupModeLabel(mode) {
+  if (mode === "off") return "Vypnuto";
+  if (mode === "manual") return "Ručně";
+  return "Podle křivky";
+}
+
+const ZENITH_DEG = 90.833;
+
+function degToRad(d) {
+  return (d * Math.PI) / 180;
+}
+
+function radToDeg(r) {
+  return (r * 180) / Math.PI;
+}
+
+function normDeg(d) {
+  return ((d % 360) + 360) % 360;
+}
+
+function normHours(h) {
+  return ((h % 24) + 24) % 24;
+}
+
+function dayOfYear(date) {
+  const start = Date.UTC(date.getFullYear(), 0, 0);
+  const current = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  return Math.floor((current - start) / 86400000);
+}
+
+function sunEventUtcHours(date, lat, lon, sunrise) {
+  const lonHour = lon / 15;
+  const approx = dayOfYear(date) + ((sunrise ? 6 : 18) - lonHour) / 24;
+  const meanAnomaly = 0.9856 * approx - 3.289;
+  const trueLon = normDeg(
+    meanAnomaly + 1.916 * Math.sin(degToRad(meanAnomaly)) + 0.02 * Math.sin(degToRad(2 * meanAnomaly)) + 282.634
+  );
+  let ra = normDeg(radToDeg(Math.atan(0.91764 * Math.tan(degToRad(trueLon)))));
+  ra += Math.floor(trueLon / 90) * 90 - Math.floor(ra / 90) * 90;
+  ra /= 15;
+  const sinDec = 0.39782 * Math.sin(degToRad(trueLon));
+  const cosDec = Math.cos(Math.asin(sinDec));
+  const cosHa =
+    (Math.cos(degToRad(ZENITH_DEG)) - sinDec * Math.sin(degToRad(lat))) / (cosDec * Math.cos(degToRad(lat)));
+  if (cosHa < -1 || cosHa > 1) return null;
+  const ha = sunrise ? 360 - radToDeg(Math.acos(cosHa)) : radToDeg(Math.acos(cosHa));
+  const lmt = ha / 15 + ra - 0.06571 * approx - 6.622;
+  return normHours(lmt - lonHour);
+}
+
+export function calculateAnalogDaylightWindow(date, lat, lon) {
+  const la = Number(lat);
+  const lo = Number(lon);
+  const fallback = { sunriseMinute: 6 * 60, sunsetMinute: 18 * 60, approximate: true };
+  if (!Number.isFinite(la) || !Number.isFinite(lo) || la < -90 || la > 90 || lo < -180 || lo > 180) return fallback;
+  const utcOff = -date.getTimezoneOffset();
+  const sr = sunEventUtcHours(date, la, lo, true);
+  const ss = sunEventUtcHours(date, la, lo, false);
+  if (sr === null || ss === null) return fallback;
+  const toLocal = (h) => Math.round(normHours(h + utcOff / 60) * 60) % 1440;
+  const sunriseMinute = toLocal(sr);
+  const sunsetMinute = toLocal(ss);
+  if (sunriseMinute >= sunsetMinute) return fallback;
+  return { sunriseMinute, sunsetMinute, approximate: false };
+}
+
+export function pwmGroupDaylightShiftMinutes(group, date = new Date()) {
+  if (!group || !group.daylight) return 0;
+  const win = calculateAnalogDaylightWindow(date, group.lat, group.lon);
+  const mid = (win.sunriseMinute + win.sunsetMinute) / 2;
+  return Math.round(mid - 720);
+}
+
+export function shiftCurvePoints(points, shiftMin) {
+  const sh = Math.round(Number(shiftMin) || 0);
+  if (!sh || !points || !points.length) return points || [];
+  const norm = (t) => {
+    let m = (Math.round(Number(t) || 0) + sh) % 1440;
+    if (m < 0) m += 1440;
+    return m;
+  };
+  const next = points.map((p) => ({ t: norm(p.t), v: Number(p.v) || 0 }));
+  next.sort((a, b) => a.t - b.t);
+  const uniq = [];
+  for (const p of next) {
+    if (uniq.length && uniq[uniq.length - 1].t === p.t) uniq[uniq.length - 1] = p;
+    else uniq.push(p);
+  }
+  return uniq;
+}
+
+export const PWM_GROUP_SCHEDULE_PRESETS = [
+  {
+    id: "den",
+    name: "Den",
+    points: [
+      { t: 0, v: 0 },
+      { t: 480, v: 0 },
+      { t: 510, v: 100 },
+      { t: 1200, v: 100 },
+      { t: 1230, v: 0 },
+      { t: 1439, v: 0 }
+    ]
+  },
+  {
+    id: "usvit",
+    name: "Úsvit",
+    points: [
+      { t: 0, v: 0 },
+      { t: 300, v: 0 },
+      { t: 360, v: 25 },
+      { t: 420, v: 80 },
+      { t: 480, v: 100 },
+      { t: 540, v: 45 },
+      { t: 600, v: 0 },
+      { t: 1439, v: 0 }
+    ]
+  },
+  {
+    id: "poledne",
+    name: "Poledne",
+    points: [
+      { t: 0, v: 0 },
+      { t: 480, v: 0 },
+      { t: 540, v: 50 },
+      { t: 720, v: 100 },
+      { t: 900, v: 50 },
+      { t: 960, v: 0 },
+      { t: 1439, v: 0 }
+    ]
+  },
+  {
+    id: "noc",
+    name: "Noc",
+    points: [
+      { t: 0, v: 8 },
+      { t: 360, v: 8 },
+      { t: 420, v: 0 },
+      { t: 1260, v: 0 },
+      { t: 1320, v: 8 },
+      { t: 1439, v: 8 }
+    ]
+  }
+];
+
+function pwmCurveChannelScale(curve) {
+  const pts = curve && curve.points;
+  if (!pts || !pts.length) return 100;
+  return Math.max(1, ...pts.map((p) => Number(p.v) || 0));
+}
+
+export function applyPwmGroupSchedulePreset(config, groupId, presetId) {
+  const group = config.blocks.find((b) => b.id === groupId && b.kind === "pwm_group");
+  const preset = PWM_GROUP_SCHEDULE_PRESETS.find((p) => p.id === presetId);
+  if (!group) return "Skupina neexistuje.";
+  if (!preset) return "Neznámý profil dne.";
+  let applied = 0;
+  for (const mid of group.members || []) {
+    const m = config.blocks.find((b) => b.id === mid);
+    if (!m || m.kind !== "pwm_curve") continue;
+    const scale = pwmCurveChannelScale(m);
+    m.points = preset.points.map((p) => ({
+      t: p.t,
+      v: Math.round(clamp((Number(p.v) / 100) * scale, 0, 100) * 10) / 10
+    }));
+    m.manual = false;
+    applied++;
+  }
+  if (!applied) return "Ve skupině musí být aspoň jedna denní křivka.";
+  group.mode = "scheduled";
+  return "";
+}
+
+const COMPOSER_PRESET_ALIAS = { day: "den", dawn: "usvit", noon: "poledne", night: "noc" };
+
+export function applyComposerPreset(group, config, presetId) {
+  if (!group || group.kind !== "pwm_group" || !config) return false;
+  const id = COMPOSER_PRESET_ALIAS[presetId] || presetId;
+  return !applyPwmGroupSchedulePreset(config, group.id, id);
+}
+
 function parentPwmGroup(config, memberId) {
   for (const b of config.blocks) {
     if (b.kind !== "pwm_group" || !Array.isArray(b.members)) continue;
     if (b.members.indexOf(memberId) >= 0) return b;
   }
   return null;
+}
+
+export function effectiveCurvePoints(config, block) {
+  if (!block || block.kind !== "pwm_curve") return block.points || [];
+  const grp = parentPwmGroup(config, block.id);
+  if (!grp || !grp.daylight) return block.points || [];
+  const shift = pwmGroupDaylightShiftMinutes(grp);
+  return shiftCurvePoints(block.points, shift);
 }
 
 function pwmMemberAfterGroup(config, memberId, out, manual) {
@@ -1022,6 +1211,8 @@ export function validate(config) {
     }
     if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
       b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));
+      b.fadeStep = Math.round(clamp(Number(b.fadeStep) || 0, 0, 100));
+      b.fadeStepMs = Math.round(clamp(Number(b.fadeStepMs) || 0, 0, 60000));
     }
     const role = pinRole(b);
     if (role !== "none") {
@@ -1061,6 +1252,20 @@ export function validate(config) {
         return "„" + b.name + "“ má neplatný režim skupiny.";
       }
       if (!gm) b.mode = "scheduled";
+      b.daylight = !!b.daylight;
+      if (b.daylight) {
+        b.lat = Number(b.lat);
+        b.lon = Number(b.lon);
+        if (!Number.isFinite(b.lat) || b.lat < -90 || b.lat > 90) {
+          return "„" + b.name + "“ má neplatnou zeměpisnou šířku.";
+        }
+        if (!Number.isFinite(b.lon) || b.lon < -180 || b.lon > 180) {
+          return "„" + b.name + "“ má neplatnou zeměpisnou délku.";
+        }
+      }
+      b.daylight = !!b.daylight;
+      b.lat = clamp(Number(b.lat) || 0, -90, 90);
+      b.lon = clamp(Number(b.lon) || 0, -180, 180);
       for (const mid of members) {
         const m = config.blocks.find((x) => x.id === mid);
         if (!m || (m.kind !== "pwm_curve" && m.kind !== "pwm_map")) {
@@ -1189,7 +1394,8 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
       const inSim = !!(simIds && simIds.has(b.id));
       const useMinute = inSim ? simMinute : minute;
       const manual = !!b.manual && !inSim;
-      let value = clamp(manual ? Number(b.manualValue) || 0 : curveValue(b.points, useMinute), 0, 100);
+      const pts = inSim ? b.points : effectiveCurvePoints(config, b);
+      let value = clamp(manual ? Number(b.manualValue) || 0 : curveValue(pts, useMinute), 0, 100);
       const eff = pwmMemberAfterGroup(config, b.id, value, manual);
       out[b.id] = { out: eff.out, manual: eff.manual };
     } else if (b.kind === "pwm_map") {
