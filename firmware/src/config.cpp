@@ -50,7 +50,9 @@ Block::Block()
       pixelCount(1),
       pixelIndex(0),
       rgbAll(false),
-      join("and") {}
+      join("and"),
+      channel(-1),
+      fadeMs(0) {}
 
 const char *kindName(Kind kind) {
   switch (kind) {
@@ -65,6 +67,8 @@ const char *kindName(Kind kind) {
     case Kind::Sensor: return "sensor";
     case Kind::Display: return "display";
     case Kind::Rule: return "rule";
+    case Kind::I2cExpander: return "i2c_expander";
+    case Kind::Doser: return "doser";
   }
   return "digital_out";
 }
@@ -82,6 +86,8 @@ static bool kindFrom(const char *name, Kind &kind) {
   if (!strcmp(name, "sensor")) { kind = Kind::Sensor; return true; }
   if (!strcmp(name, "display")) { kind = Kind::Display; return true; }
   if (!strcmp(name, "rule")) { kind = Kind::Rule; return true; }
+  if (!strcmp(name, "i2c_expander")) { kind = Kind::I2cExpander; return true; }
+  if (!strcmp(name, "doser")) { kind = Kind::Doser; return true; }
   return false;
 }
 
@@ -144,6 +150,8 @@ static const char *defaultLook(Kind kind) {
     case Kind::Sensor: return "cislo";
     case Kind::Display: return "cislo";
     case Kind::Rule: return "veta";
+    case Kind::I2cExpander: return "kompakt";
+    case Kind::Doser: return "cislo";
     default: return "spinac";
   }
 }
@@ -152,19 +160,28 @@ enum class PinUse : uint8_t { None, Exclusive, SharedDht, I2c };
 
 static bool knownSensor(const char *source) {
   if (!source) return false;
-  static const char *ok[] = {"dht11", "dht22", "sht31", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"};
+  static const char *ok[] = {"dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"};
   for (const char *s : ok) if (!strcmp(source, s)) return true;
   return false;
 }
 
+static bool usesExpander(const Block &b) {
+  return b.expanderId.length() > 0;
+}
+
 static PinUse pinUse(const Block &b) {
   if (b.kind == Kind::Rule || b.kind == Kind::PwmGroup) return PinUse::None;
+  if (b.kind == Kind::I2cExpander) return PinUse::I2c;
+  if ((b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat || b.kind == Kind::Doser) && usesExpander(b)) {
+    return PinUse::None;
+  }
   if (b.kind == Kind::BoardRgb) return PinUse::Exclusive;
-  if (b.kind == Kind::Display) return PinUse::I2c;
+  if (b.kind == Kind::Display && b.source != "tm1637") return PinUse::I2c;
+  if (b.kind == Kind::Display && b.source == "tm1637") return PinUse::Exclusive;
   if (b.kind == Kind::Temperature) return b.source == "ds18b20" ? PinUse::Exclusive : PinUse::None;
   if (b.kind == Kind::Sensor) {
     if (b.source == "dht11" || b.source == "dht22") return PinUse::SharedDht;
-    if (b.source == "sht31" || b.source == "bh1750" || b.source == "veml7700" || b.source == "vl53l0x" || b.source == "vl53l1x" || b.source == "as7341") return PinUse::I2c;
+    if (b.source == "sht31" || b.source == "aht10" || b.source == "htu21" || b.source == "ds3231" || b.source == "bh1750" || b.source == "veml7700" || b.source == "vl53l0x" || b.source == "vl53l1x" || b.source == "as7341") return PinUse::I2c;
     if (b.source == "ph" || b.source == "tds" || b.source == "ntc") return PinUse::Exclusive;
     return PinUse::None;
   }
@@ -174,7 +191,7 @@ static PinUse pinUse(const Block &b) {
 static bool isTempInput(const Block &b) {
   if (b.kind == Kind::Temperature) return true;
   if (b.kind != Kind::Sensor || b.metric == "hum") return false;
-  return b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "ntc";
+  return b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "aht10" || b.source == "htu21" || b.source == "ntc";
 }
 
 static bool isValueInput(const Block &b) {
@@ -221,7 +238,8 @@ static bool readActs(JsonVariant list, std::vector<Act> &out, const String &name
     Act a;
     a.id = cleanText(row["id"] | "", 16);
     a.act = cleanText(row["act"] | "pwm", 8);
-    if (a.act != "pwm" && a.act != "on" && a.act != "off" && a.act != "own" && a.act != "rgb") a.act = "pwm";
+    if (a.act != "pwm" && a.act != "on" && a.act != "off" && a.act != "own" && a.act != "rgb" && a.act != "dose") a.act = "pwm";
+    a.doseMl = clampRange(row["doseMl"] | a.value, 0, 5000);
     a.value = clampRange(row["value"] | 0.0f, 0, 100);
     a.rgbR = (int)clampRange(row["r"] | 64.0f, 0, 255);
     a.rgbG = (int)clampRange(row["g"] | 128.0f, 0, 255);
@@ -327,6 +345,15 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   next.wifiGateway = cleanText(doc["wifi"]["gateway"] | "", 15);
   next.wifiMask = cleanText(doc["wifi"]["mask"] | "", 15);
   next.wifiDns = cleanText(doc["wifi"]["dns"] | "", 15);
+  if (!doc["mqtt"].isNull()) {
+    next.mqttEnabled = doc["mqtt"]["enabled"] | false;
+    next.mqttHost = cleanText(doc["mqtt"]["host"] | "", 64);
+    next.mqttPort = doc["mqtt"]["port"] | 1883;
+    if (next.mqttPort < 1 || next.mqttPort > 65535) next.mqttPort = 1883;
+    next.mqttUser = cleanText(doc["mqtt"]["user"] | "", 32);
+    next.mqttPass = cleanText(doc["mqtt"]["password"] | "", 64);
+    next.mqttPrefix = cleanText(doc["mqtt"]["prefix"] | "esp_os", 32);
+  }
 
   int index = 0;
   for (JsonObject item : doc["blocks"].as<JsonArray>()) {
@@ -394,8 +421,14 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     const char *source = item["source"] | "";
     if (b.kind == Kind::Temperature) {
       b.source = !strcmp(source, "ds18b20") ? "ds18b20" : "sim";
+    } else if (b.kind == Kind::I2cExpander) {
+      b.source = !strcmp(source, "pcf8575") ? "pcf8575" : "pcf8574";
+      int addr = (int)clampRange(item["i2cAddr"] | item["offset"] | 32.0f, 1, 127);
+      b.offset = (float)addr;
     } else if (b.kind == Kind::Display) {
+      static const char *disp[] = {"ssd1306", "tm1637", "lcd1602", "lcd2004", "st7735"};
       b.source = "ssd1306";
+      for (const char *d : disp) if (source && !strcmp(source, d)) { b.source = d; break; }
     } else if (b.kind == Kind::Sensor) {
       if (!knownSensor(source)) {
         err = "Neznámé čidlo u „" + b.name + "“.";
@@ -418,7 +451,17 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.v7 = swap;
     }
     b.scale = clampRange(item["scale"] | 1.0f, 0.01f, 20.0f);
-    b.kh = clampRange(item["kh"] | 0.0f, 0.0f, 30.0f);
+    b.kh = clampRange(item["kh"] | 0.0f, 0.0f, 5000.0f);
+    b.expanderId = cleanText(item["expanderId"] | "", 16);
+    b.channel = item["channel"] | -1;
+    if (b.channel < -1 || b.channel > 15) b.channel = -1;
+    b.fadeMs = item["fadeMs"] | 0;
+    if (b.fadeMs < 0 || b.fadeMs > 600000) b.fadeMs = 0;
+    if (!item["layout"].isNull()) {
+      String tmp;
+      serializeJson(item["layout"], tmp);
+      b.layoutJson = tmp;
+    }
 
     if (b.kind == Kind::BoardRgb) {
       b.rgbR = (int)clampRange(item["r"] | (float)b.rgbR, 0, 255);
@@ -463,13 +506,18 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       }
     }
 
+    if (b.kind == Kind::Doser) {
+      if (b.scale < 0.01f) b.scale = 1.0f;
+      if (b.kh < 0.1f) b.kh = 500.0f;
+    }
+
     if (b.kind == Kind::PwmGroup || b.kind == Kind::Display) {
       int count = 0;
-      const int maxMembers = b.kind == Kind::Display ? 7 : 12;
+      const int maxMembers = b.kind == Kind::Display ? 12 : 12;
       for (JsonVariant mid : item["members"].as<JsonArray>()) {
         if (count++ >= maxMembers) {
           err = b.kind == Kind::Display
-            ? "OLED má nejvýše 7 řádků."
+            ? "Displej má nejvýše 12 řádků."
             : ("„" + b.name + "“ má příliš mnoho kanálů.");
           return false;
         }
@@ -540,7 +588,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         gn.cardId = cleanText(n["cardId"] | "", 16);
         gn.op = cleanText(n["op"] | "gt", 8);
         gn.act = cleanText(n["act"] | "on", 8);
-        if (gn.act != "pwm" && gn.act != "on" && gn.act != "off" && gn.act != "own" && gn.act != "rgb") gn.act = "on";
+        if (gn.act != "pwm" && gn.act != "on" && gn.act != "off" && gn.act != "own" && gn.act != "rgb" && gn.act != "dose") gn.act = "on";
         gn.value = clampRange(n["value"] | 0.0f, -1000, 10000);
         gn.value2 = clampRange(n["value2"] | 0.0f, -1000, 10000);
         gn.neg = n["not"] | false;
@@ -772,9 +820,9 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
           if (!a.id.length()) continue;
           const Block *target = nullptr;
           for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb);
+          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::Doser);
           if (!writable) {
-            err = "„" + b.name + "“ může nastavit jen světlo, spínač nebo signalní LED.";
+            err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
             return false;
           }
         }
@@ -785,9 +833,9 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (!a.id.length()) continue;
         const Block *target = nullptr;
         for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb);
+        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::Doser);
         if (!writable) {
-          err = "„" + b.name + "“ může nastavit jen světlo, spínač nebo signalní LED.";
+          err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
           return false;
         }
       }
@@ -810,6 +858,13 @@ String configToJson(const AppConfig &cfg) {
   wifi["gateway"] = cfg.wifiGateway;
   wifi["mask"] = cfg.wifiMask;
   wifi["dns"] = cfg.wifiDns;
+  JsonObject mqtt = doc["mqtt"].to<JsonObject>();
+  mqtt["enabled"] = cfg.mqttEnabled;
+  mqtt["host"] = cfg.mqttHost;
+  mqtt["port"] = cfg.mqttPort;
+  mqtt["user"] = cfg.mqttUser;
+  mqtt["password"] = cfg.mqttPass;
+  mqtt["prefix"] = cfg.mqttPrefix.length() ? cfg.mqttPrefix : "esp_os";
   JsonArray blocks = doc["blocks"].to<JsonArray>();
   for (auto &b : cfg.blocks) {
     JsonObject o = blocks.add<JsonObject>();
@@ -829,6 +884,7 @@ String configToJson(const AppConfig &cfg) {
       o["invert"] = b.invert;
       o["manual"] = b.manual;
       o["manualValue"] = b.manualValue;
+      if (b.fadeMs > 0) o["fadeMs"] = b.fadeMs;
     }
     if (b.kind == Kind::PwmCurve) {
       JsonArray pts = o["points"].to<JsonArray>();
@@ -861,8 +917,12 @@ String configToJson(const AppConfig &cfg) {
       JsonArray mem = o["members"].to<JsonArray>();
       for (auto &mid : b.members) mem.add(mid);
     }
-    if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat) {
+    if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat || b.kind == Kind::Doser) {
       o["activeLow"] = b.activeLow;
+    }
+    if (b.expanderId.length()) {
+      o["expanderId"] = b.expanderId;
+      if (b.channel >= 0) o["channel"] = b.channel;
     }
     if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule) {
       o["on"] = b.on;
@@ -890,6 +950,19 @@ String configToJson(const AppConfig &cfg) {
       o["scale"] = b.scale;
       o["kh"] = b.kh;
     }
+    if (b.kind == Kind::I2cExpander) {
+      o["source"] = b.source;
+      o["i2cAddr"] = (int)b.offset;
+      o["pin2"] = b.pin2;
+    }
+    if (b.kind == Kind::Doser) {
+      o["scale"] = b.scale;
+      o["kh"] = b.kh;
+    }
+    if (b.layoutJson.length()) {
+      JsonDocument lay;
+      if (!deserializeJson(lay, b.layoutJson)) o["layout"] = lay.as<JsonObject>();
+    }
     if (b.kind == Kind::Rule) {
       o["join"] = b.join;
       auto writeConds = [](JsonArray arr, const std::vector<Cond> &list) {
@@ -909,6 +982,7 @@ String configToJson(const AppConfig &cfg) {
           row["id"] = a.id;
           row["act"] = a.act;
           row["value"] = a.value;
+          if (a.act == "dose") row["doseMl"] = a.doseMl > 0 ? a.doseMl : a.value;
           if (a.act == "rgb") {
             row["r"] = a.rgbR;
             row["g"] = a.rgbG;

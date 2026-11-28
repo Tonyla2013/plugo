@@ -8,7 +8,9 @@
 
 #include "app.h"
 #include "config.h"
+#include "doser.h"
 #include "engine.h"
+#include "mqtt.h"
 #include "net.h"
 #include "web_page.h"
 
@@ -174,8 +176,19 @@ static void handleConfigPost() {
   if (next.bakeId.length() == 0) next.bakeId = gCfg.bakeId;
   gCfg = next;
   engineNoteConfig();
+  mqttOnConfig();
   requestSave();
   sendJson(200, "{\"ok\":true}");
+}
+
+static void handleDoseHistory() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  JsonArray items = doc["items"].to<JsonArray>();
+  doserWriteHistory(items);
+  String out;
+  serializeJson(doc, out);
+  sendJson(200, out);
 }
 
 static void handleState() {
@@ -344,6 +357,7 @@ void webBegin() {
   server.on("/favicon.ico", HTTP_GET, []() { server.send(204); });
   server.on("/api/config", HTTP_GET, handleConfigGet);
   server.on("/api/config", HTTP_POST, handleConfigPost);
+  server.on("/api/dose-history", HTTP_GET, handleDoseHistory);
   server.on("/api/state", HTTP_GET, handleState);
   server.on("/api/time", HTTP_POST, handleTime);
   server.on("/api/wifi", HTTP_POST, handleWifi);

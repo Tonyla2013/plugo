@@ -8,6 +8,7 @@
 #include "app.h"
 #include "config.h"
 #include "engine.h"
+#include "mqtt.h"
 #include "net.h"
 #include "web.h"
 
@@ -19,6 +20,7 @@ void setup() {
   bootConfig();
   engineBegin();
   netBegin();
+  mqttBegin();
   webBegin();
   Serial.print("Wi-Fi ");
   Serial.println(netApName());
@@ -28,6 +30,7 @@ void setup() {
 void loop() {
   webLoop();
   netLoop();
+  mqttLoop();
   engineTick();
   storeLoop();
 }

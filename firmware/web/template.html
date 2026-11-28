@@ -1327,6 +1327,33 @@ function ruleCanDrive(block) {
 function isSwitchBlock(block) {
   return !!block && (block.kind === "digital_out" || block.kind === "digital_schedule");
 }
+function isDoserBlock(block) {
+  return !!block && block.kind === "doser";
+}
+function expanderSelectHtml(block) {
+  const exps = config.blocks.filter((b) => b.kind === "i2c_expander");
+  if (!exps.length) return "";
+  const id = esc(block.id);
+  const on = !!block.expanderId;
+  let html = '<label class="inline"><input type="checkbox" data-field="use-expander" data-id="' + id + '"' + (on ? " checked" : "") + "> Kanál na I2C expandéru</label>";
+  html += '<label>Expandér<select data-field="expanderId" data-id="' + id + '">' +
+    exps.map((e) => '<option value="' + esc(e.id) + '"' + (block.expanderId === e.id ? " selected" : "") + ">" + esc(e.name) + "</option>").join("") + "</select></label>";
+  html += numField(block, "channel", "Kanál (0–15)", "1", "0", "15");
+  return html;
+}
+function displaySourceSelect(block) {
+  const id = esc(block.id);
+  const src = block.source || "ssd1306";
+  const opts = [
+    ["ssd1306", "OLED 128×64 I2C"],
+    ["tm1637", "TM1637"],
+    ["lcd1602", "LCD 1602 I2C"],
+    ["lcd2004", "LCD 2004 I2C"],
+    ["st7735", "ST7735 TFT"]
+  ];
+  return '<label>Typ displeje<select data-field="source" data-id="' + id + '">' +
+    opts.map(([v, l]) => '<option value="' + v + '"' + (src === v ? " selected" : "") + ">" + l + "</option>").join("") + "</select></label>";
+}
 function normalizeSwitchAct(n) {
   if (!n) return;
   const b = blockById(n.cardId || n.id);
@@ -1381,7 +1408,10 @@ function graphActToRow(n, fallback) {
       rgbAll: !!n.rgbAll
     };
   }
-  return { id: n.cardId, act: n.act || fallback, value: n.value };
+  if (isDoserBlock(blockById(n.cardId))) {
+    return { id: n.cardId, act: "dose", doseMl: Number(n.doseMl != null ? n.doseMl : n.value) || 1, value: n.value };
+  }
+  return { id: n.cardId, act: n.act || fallback, value: n.value, doseMl: n.doseMl };
 }
 function normalizeWatchCond(n, resetValue) {
   if (!n) return;
@@ -1788,7 +1818,7 @@ function portCenter(node, port, g, edgeId) {
 }
 function ruleCardGroups(writable, numericOnly) {
   if (writable) {
-    return [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]];
+    return [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule" || b.kind === "doser")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]];
   }
   if (numericOnly) {
     return [
@@ -1890,9 +1920,12 @@ function actMenuHtml(n) {
   const mark = ' data-nid="' + esc(n.id) + '"';
   const target = blockById(n.cardId);
   const switchCard = isSwitchBlock(target);
-  const actLabels = switchCard
-    ? { on: "zapni", off: "vypni" }
-    : { pwm: "nastav jas %", own: "nech na své úrovni", on: "zapni", off: "vypni" };
+  const doserCard = isDoserBlock(target);
+  const actLabels = doserCard
+    ? { dose: "nadávkuj ml", own: "nech být" }
+    : switchCard
+      ? { on: "zapni", off: "vypni" }
+      : { pwm: "nastav jas %", own: "nech na své úrovni", on: "zapni", off: "vypni" };
   let act = n.act || "on";
   if (switchCard && act !== "on" && act !== "off") act = "on";
   const rule = current();
@@ -2217,6 +2250,7 @@ function editHtml() {
     extra = check(block, "manual", "Řídit ručně, křivku teď ignorovat") +
       '<label>Jas / výkon %<input type="range" data-field="manualValue" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.manualValue || 0) + '"></label>' +
       numField(block, "freq", "Frekvence PWM (Hz)", "1", "100", "20000") +
+      numField(block, "fadeMs", "Plynulý přechod (fade ms, 0 = okamžitě)", "100", "0", "600000") +
       check(block, "invert", "Obrátit výkon") +
       (block.manual
         ? ""
@@ -2230,6 +2264,19 @@ function editHtml() {
           ).join("") +
           '<button type="button" data-act="add-point">Přidat bod</button>' +
           pwmSimHtml([block.id]));
+  } else if (block.kind === "i2c_expander") {
+    extra = sclSelect(block) +
+      '<label>Typ<select data-field="source" data-id="' + id + '">' +
+      '<option value="pcf8574"' + (block.source !== "pcf8575" ? " selected" : "") + ">PCF8574 (8 kanálů)</option>" +
+      '<option value="pcf8575"' + (block.source === "pcf8575" ? " selected" : "") + ">PCF8575 (16 kanálů)</option></select></label>" +
+      numField(block, "offset", "I2C adresa (např. 32 = 0x20)", "1", "3", "119");
+  } else if (block.kind === "doser") {
+    extra = expanderSelectHtml(block) +
+      (!block.expanderId ? pinSelect(block) : "") +
+      numField(block, "scale", "Kalibrace ml/s", "0.01", "0.05", "50") +
+      numField(block, "kh", "Max ml za den", "1", "1", "5000") +
+      '<p class="muted">V automatizaci použij akci „nadávkuj ml“. Historie je v souboru dose.json na desce.</p>' +
+      (HOST ? "" : '<button type="button" data-act="dose-history">Zobrazit historii</button><pre id="dose-log" class="muted"></pre>');
   } else if (block.kind === "pwm_map") {
     extra = inputSelect(block, false) +
       '<p class="muted">Vyber teploměr/čidlo a rozmezí: pod spodní teplotou je spodní výkon, nad horní teplotou horní výkon. Mezi tím se plynule mění.</p>' +
@@ -2240,6 +2287,7 @@ function editHtml() {
       numField(block, "outMin", "Spodní výkon %", "1", "0", "100") +
       numField(block, "outMax", "Horní výkon %", "1", "0", "100") +
       numField(block, "freq", "Frekvence PWM (Hz)", "1", "100", "20000") +
+      numField(block, "fadeMs", "Plynulý přechod (fade ms, 0 = okamžitě)", "100", "0", "600000") +
       check(block, "invert", "Obrátit výkon");
   } else if (block.kind === "pwm_group") {
     if (!Array.isArray(block.members)) block.members = [];
@@ -2264,10 +2312,12 @@ function editHtml() {
         : '<p class="muted">Nejdřív přidej denní křivku nebo „Výkon podle teploty“.</p>') +
       (curveIds.length ? pwmSimHtml(curveIds) : '<p class="muted">Simulace dne potřebuje aspoň jednu denní křivku ve skupině.</p>');
   } else if (block.kind === "digital_out") {
-    extra = '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' +
+    extra = expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
+      '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' +
       check(block, "activeLow", "Sepnuto je nízká úroveň");
   } else if (block.kind === "digital_schedule") {
-    extra = check(block, "manual", "Ruční override") +
+    extra = expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
+      check(block, "manual", "Ruční override") +
       '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' +
       "<p class=\"muted\">Když je konec dřív než začátek, interval pokračuje přes půlnoc.</p>" +
       (block.windows || []).map((w, i) =>
@@ -2288,6 +2338,7 @@ function editHtml() {
     extra = sclSelect(block) + sensorFields(block);
   } else if (block.kind === "display") {
     if (!Array.isArray(block.members)) block.members = [];
+    const src = block.source || "ssd1306";
     const showKinds = {
       temperature: "teplota",
       sensor: "čidlo",
@@ -2300,15 +2351,21 @@ function editHtml() {
       thermostat: "termostat"
     };
     const candidates = config.blocks.filter((b) => b.id !== block.id && showKinds[b.kind]);
-    extra = sclSelect(block) +
-      "<p class=\"muted\">OLED 128×64 (0x3C / 0x3D). Zaškrtni, co má displej ukazovat — až 7 řádků. Bez výběru zůstane staré chování: připnutá čidla. SDA/SCL jsou společné pro I2C.</p>" +
+    const picked = block.members.map((mid) => blockById(mid)).filter(Boolean);
+    extra = displaySourceSelect(block) +
+      (src === "tm1637" || src === "st7735" ? pinSelect(block) + sclSelect(block) : sclSelect(block)) +
+      "<p class=\"muted\">Pořadí řádků = pořadí na displeji. Náhled ukáže první řádky.</p>" +
+      '<div class="disp-preview muted">' + (picked.length ? picked.slice(0, 4).map((m) => esc(m.name)).join(" · ") : "— žádný řádek —") + "</div>" +
       (candidates.length
         ? '<div class="member-pick">' + candidates.map((m) => {
-            const on = block.members.indexOf(m.id) >= 0;
-            return '<label class="inline"><input type="checkbox" data-field="member" data-id="' + id + '" data-member="' + esc(m.id) + '"' + (on ? " checked" : "") + "> " +
-              esc(m.name) + " <span class=\"muted\">" + esc(showKinds[m.kind]) + "</span></label>";
+            const ix = block.members.indexOf(m.id);
+            const on = ix >= 0;
+            return '<div class="member-row"><label class="inline"><input type="checkbox" data-field="member" data-id="' + id + '" data-member="' + esc(m.id) + '"' + (on ? " checked" : "") + "> " +
+              esc(m.name) + " <span class=\"muted\">" + esc(showKinds[m.kind]) + "</span></label>" +
+              (on ? '<span class="row"><button type="button" data-act="member-up" data-id="' + id + '" data-member="' + esc(m.id) + '">▲</button><button type="button" data-act="member-down" data-id="' + id + '" data-member="' + esc(m.id) + '">▼</button></span>' : "") +
+              "</div>";
           }).join("") + "</div>"
-        : '<p class="muted">Nejdřív přidej karty, které chceš na OLED vidět.</p>');
+        : '<p class="muted">Nejdřív přidej karty, které chceš na displeji vidět.</p>');
   } else if (block.kind === "thermostat") {
     extra = inputSelect(block, true) +
       '<div class="choices"><button type="button" data-act="heat" class="' + (block.mode !== "cool" ? "on" : "") + '">Topit</button>' +
@@ -2317,6 +2374,7 @@ function editHtml() {
       numField(block, "hysteresis", "Hystereze (°C). U cíle 24 a hodnoty 0,5 se topení sepne na 23,5 a vypne na 24,5.", "0.1", "0", "20") +
       numField(block, "tmin", "Minimum (°C), pod ním chlazení nesepne", "0.1", "-40", "125") +
       numField(block, "tmax", "Maximum (°C), nad ním topení vypne", "0.1", "-40", "125") +
+      expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
       check(block, "activeLow", "Sepnuto je nízká úroveň") +
       '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><span data-live="temp:' + id + '">—</span><span data-live="mode:' + id + '"></span></div>';
   } else if (block.kind === "rule") {
@@ -2330,7 +2388,7 @@ function editHtml() {
   }
   return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2 id="edit-title">' + esc(block.name) + '</h2><button type="button" data-act="dash">Plocha</button></div>' +
     '<label>Název<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
-    (block.kind === "temperature" ? "" : pinSelect(block)) +
+    (block.kind === "temperature" || block.kind === "display" || block.kind === "i2c_expander" || block.kind === "doser" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" ? "" : pinSelect(block)) +
     "<div class=\"muted\">Podoba na ploše</div>" + looksHtml(block) +
     check(block, "pinned", "Zobrazit na ploše") +
     '<p class="muted">Bez zaškrtnutí karta na ploše není, ale pořád je v návrhu a jde použít v automatizaci (OLED / pravidla).</p>' +
@@ -2432,6 +2490,7 @@ function addHtml() {
 }
 function systemHtml() {
   const wifi = config.wifi || { ssid: "", password: "", static: false, ip: "", gateway: "", mask: "", dns: "" };
+  const mqtt = config.mqtt || { enabled: false, host: "", port: 1883, user: "", password: "", prefix: "esp_os" };
   const nets = (ui.networks || []).map((n) =>
     '<button type="button" data-act="use-ssid" data-ssid="' + esc(n.ssid) + '">' + esc(n.ssid) + " <span>" + n.rssi + " dBm</span></button>"
   ).join("");
@@ -2454,11 +2513,27 @@ function systemHtml() {
     (HOST ? "" : '<button type="button" data-act="scan">Vyhledat sítě</button>') + "</div>" +
     (ui.scanning ? "<p class=\"muted\">Hledám sítě…</p>" : "") +
     '<div class="choices">' + nets + "</div>" +
+    "<h2>MQTT (volitelné)</h2>" +
+    "<p class=\"muted\">Home Assistant discovery a stavy na brokeru. Vypnuto = jen lokální web.</p>" +
+    checkMqtt(mqtt) +
+    '<label>Broker<input data-field="mqtt-host" value="' + esc(mqtt.host || "") + '" maxlength="64"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
+    '<label>Port<input data-field="mqtt-port" type="number" value="' + (mqtt.port || 1883) + '" min="1" max="65535"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
+    '<label>Uživatel<input data-field="mqtt-user" value="' + esc(mqtt.user || "") + '" maxlength="32"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
+    '<label>Heslo<input data-field="mqtt-password" type="password" value="' + esc(mqtt.password || "") + '" maxlength="64" autocomplete="off"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
+    '<label>Předpona topic<input data-field="mqtt-prefix" value="' + esc(mqtt.prefix || "esp_os") + '" maxlength="32"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
+    "<h2>Záloha konfigurace</h2>" +
+    "<p class=\"muted\">Celý návrh (prvky, automatizace, Wi‑Fi) jako jeden JSON soubor. Na jinou desku nebo po obnově nahrej stejný soubor.</p>" +
+    '<div class="actions"><button type="button" class="primary" data-act="export-config">Stáhnout konfiguraci</button>' +
+    '<button type="button" data-act="import-config">Nahrát konfiguraci</button></div>' +
+    '<input id="import-config-file" type="file" accept="application/json,.json" hidden>' +
     "<h2>Deska</h2><div class=\"actions\"><button type=\"button\" data-act=\"reboot\">Restart</button><button type=\"button\" class=\"danger\" data-act=\"reset\">" +
     (HOST ? "Obnovit ukázkový návrh" : "Obnovit návrh z posledního nahrání") + "</button></div></section>";
 }
 function checkWifiStatic(wifi) {
   return '<label class="inline"><input type="checkbox" data-field="wifi-static"' + (wifi.static ? " checked" : "") + "> Pevná IP adresa</label>";
+}
+function checkMqtt(mqtt) {
+  return '<label class="inline"><input type="checkbox" data-field="mqtt-enabled"' + (mqtt.enabled ? " checked" : "") + "> Povolit MQTT</label>";
 }
 function pwmSimHtml(ids) {
   const running = !!(ui.pwmSim && ui.pwmSim.running);
@@ -2759,6 +2834,40 @@ function onField(ev) {
     scheduleSave();
     return;
   }
+  if (!config.mqtt) config.mqtt = { enabled: false, host: "", port: 1883, user: "", password: "", prefix: "esp_os" };
+  if (field === "mqtt-enabled") {
+    config.mqtt.enabled = !!el.checked;
+    scheduleSave();
+    render();
+    return;
+  }
+  if (field === "mqtt-host") { config.mqtt.host = el.value.slice(0, 64); scheduleSave(); return; }
+  if (field === "mqtt-port") { config.mqtt.port = Math.round(clamp(el.value, 1, 65535)); scheduleSave(); return; }
+  if (field === "mqtt-user") { config.mqtt.user = el.value.slice(0, 32); scheduleSave(); return; }
+  if (field === "mqtt-password") { config.mqtt.password = el.value.slice(0, 64); scheduleSave(); return; }
+  if (field === "mqtt-prefix") { config.mqtt.prefix = el.value.slice(0, 32) || "esp_os"; scheduleSave(); return; }
+  if (field === "use-expander") {
+    if (el.checked) {
+      const ex = config.blocks.find((b) => b.kind === "i2c_expander");
+      if (!ex) { toast("Nejdřív přidej I2C expandér z katalogu."); el.checked = false; return; }
+      block.expanderId = ex.id;
+      if (block.channel == null || block.channel < 0) block.channel = 0;
+      block.pin = -1;
+    } else {
+      block.expanderId = "";
+      block.channel = -1;
+      if (block.pin < 0) block.pin = firstFree(5, block) || 5;
+    }
+    scheduleSave();
+    render();
+    return;
+  }
+  if (field === "expanderId") {
+    block.expanderId = el.value;
+    block.pin = -1;
+    scheduleSave();
+    return;
+  }
   const block = fieldBlock(el);
   if (!block) return;
   if (field === "name") {
@@ -2801,10 +2910,10 @@ function onField(ev) {
     if (!Array.isArray(block.members)) block.members = [];
     const mid = el.dataset.member;
     const ix = block.members.indexOf(mid);
-    const max = block.kind === "display" ? 7 : 12;
+    const max = block.kind === "display" ? 12 : 12;
     if (el.checked && ix < 0) {
       if (block.members.length >= max) {
-        toast(block.kind === "display" ? "OLED má nejvýše 7 řádků." : "Nejvýše 12 kanálů ve skupině.");
+        toast(block.kind === "display" ? "Displej má nejvýše 12 řádků." : "Nejvýše 12 kanálů ve skupině.");
         el.checked = false;
         return;
       }
@@ -3582,6 +3691,86 @@ async function onClick(ev) {
     const res = await fetch("/api/time", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: "ntp" }) });
     const body = await res.json().catch(() => ({}));
     toast(res.ok ? "Beru čas ze sítě" : (body.error || "Čas ze sítě ještě není."));
+    return;
+  }
+  if (act === "member-up" || act === "member-down") {
+    const block = blockById(el.dataset.id);
+    const mid = el.dataset.member;
+    if (!block || !Array.isArray(block.members)) return;
+    const ix = block.members.indexOf(mid);
+    if (ix < 0) return;
+    const j = act === "member-up" ? ix - 1 : ix + 1;
+    if (j < 0 || j >= block.members.length) return;
+    const swap = block.members[j];
+    block.members[j] = block.members[ix];
+    block.members[ix] = swap;
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "dose-history") {
+  if (!HOST) {
+    const data = await getJson("/api/dose-history");
+    const pre = document.getElementById("dose-log");
+    if (pre) {
+      pre.textContent = (data.items || []).map((r) => new Date((r.t || 0) * 1000).toLocaleString() + " · " + r.id + " · " + r.ml + " ml").join("\n") || "Zatím žádné dávky";
+    }
+  }
+    return;
+  }
+  if (act === "export-config") {
+    try {
+      const payload = HOST ? config : await getJson("/api/config");
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      a.href = URL.createObjectURL(blob);
+      a.download = "esp-os-config-" + stamp + ".json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      toast("Konfigurace stažena");
+    } catch (err) {
+      toast("Stažení selhalo");
+    }
+    return;
+  }
+  if (act === "import-config") {
+    const input = document.getElementById("import-config-file");
+    if (!input) return;
+    input.value = "";
+    input.onchange = async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.blocks)) {
+          toast("Soubor musí obsahovat pole blocks.");
+          return;
+        }
+        if (!parsed.wifi || typeof parsed.wifi !== "object") {
+          parsed.wifi = config.wifi || { ssid: "", password: "" };
+        }
+        if (!parsed.mqtt || typeof parsed.mqtt !== "object") {
+          parsed.mqtt = config.mqtt || { enabled: false, host: "", port: 1883, user: "", password: "", prefix: "esp_os" };
+        }
+        const err = validate(parsed);
+        if (err) { toast(err); return; }
+        if (!confirm("Nahradit aktuální konfiguraci obsahem souboru?")) return;
+        config = parsed;
+        if (!config.wifi) config.wifi = { ssid: "", password: "" };
+        await save(true);
+        ui.view = "dash";
+        ui.editId = "";
+        toast("Konfigurace nahrána");
+        render();
+      } catch (e) {
+        toast("Neplatný JSON");
+      }
+    };
+    input.click();
     return;
   }
   if (act === "reboot") {

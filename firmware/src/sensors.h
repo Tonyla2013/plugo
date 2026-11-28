@@ -7,4 +7,5 @@ void sensorsSetWater(float celsius, bool valid);
 void sensorsPoll(uint32_t now);
 bool sensorsRead(const Block &block, float &value, bool &valid, float &extra, bool &hasExtra);
 const char *sensorUnit(const Block &block);
-void sensorsPaint(const String *lines, int count);
+void sensorsPaint(const Block &disp, const String *lines, int count);
+bool sensorsRtcSecond(int &sod);

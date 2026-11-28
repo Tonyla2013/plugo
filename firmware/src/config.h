@@ -14,7 +14,9 @@ enum class Kind : uint8_t {
   Thermostat,
   Sensor,
   Display,
-  Rule
+  Rule,
+  I2cExpander,
+  Doser
 };
 
 struct Cond {
@@ -28,6 +30,7 @@ struct Act {
   String id;
   String act;
   float value;
+  float doseMl;
   int rgbR;
   int rgbG;
   int rgbB;
@@ -35,7 +38,7 @@ struct Act {
   String rgbEffect;
   int rgbBlinkMs;
   bool rgbAll;
-  Act() : value(0), rgbR(64), rgbG(128), rgbB(255), rgbAddr(0), rgbEffect(""), rgbBlinkMs(500), rgbAll(false) {}
+  Act() : value(0), doseMl(0), rgbR(64), rgbG(128), rgbB(255), rgbAddr(0), rgbEffect(""), rgbBlinkMs(500), rgbAll(false) {}
 };
 
 struct Point {
@@ -66,6 +69,7 @@ struct GNode {
   String act;
   float value;
   float value2;
+  float doseMl;
   bool neg;
   int x;
   int y;
@@ -144,6 +148,10 @@ struct Block {
   std::vector<GNode> gNodes;
   std::vector<GEdge> gEdges;
   std::vector<String> members;
+  String expanderId;
+  int channel;
+  int fadeMs;
+  String layoutJson;
 };
 
 struct AppConfig {
@@ -155,6 +163,12 @@ struct AppConfig {
   String wifiGateway;
   String wifiMask;
   String wifiDns;
+  bool mqttEnabled;
+  String mqttHost;
+  int mqttPort;
+  String mqttUser;
+  String mqttPass;
+  String mqttPrefix;
   std::vector<Block> blocks;
 };
 

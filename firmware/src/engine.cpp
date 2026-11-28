@@ -2,6 +2,9 @@
 
 #include "sensors.h"
 
+#include "doser.h"
+#include "expander.h"
+
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
 #include <DallasTemperature.h>
@@ -133,11 +136,16 @@ static int boundCount = 0;
 static int lastDuty[64];
 static int lastLevel[64];
 static bool levelKnown[64];
+static float pwmTarget[64];
+static float pwmCurrent[64];
+static uint32_t pwmFadeStart[64];
+static int pwmFadeMs[64];
+static bool pwmFadeActive[64];
 static String hwSig;
 static bool kick = true;
 static uint32_t lastTick = 0;
 
-enum class ClockSource : uint8_t { None, Manual, Ntp };
+enum class ClockSource : uint8_t { None, Manual, Ntp, Rtc };
 static ClockSource clockSource = ClockSource::None;
 static int32_t clockBaseSod = 0;
 static uint32_t clockBaseMs = 0;
@@ -204,6 +212,11 @@ int engineSecondOfDay() {
     if (sod < 0) sod += 86400;
     return (int)sod;
   }
+  int rtcSod = 0;
+  if (sensorsRtcSecond(rtcSod)) {
+    clockSource = ClockSource::Rtc;
+    return rtcSod;
+  }
   if (ntpReady()) {
     clockSource = ClockSource::Ntp;
     time_t now = time(nullptr);
@@ -216,6 +229,7 @@ int engineSecondOfDay() {
 
 const char *engineTimeSource() {
   if (clockSource == ClockSource::Manual) return "manual";
+  if (clockSource == ClockSource::Rtc) return "rtc";
   if (clockSource == ClockSource::Ntp || ntpReady()) return "ntp";
   return "none";
 }
@@ -503,6 +517,8 @@ static void rebind() {
   }
   setupBuses();
   sensorsRebind();
+  expanderRebind();
+  doserRebind();
   boardRgbIdleUnlessConfigured();
 }
 
@@ -525,7 +541,9 @@ static int channelOf(int pin) {
   return -1;
 }
 
-static void writePwm(int pin, float percent, bool invert) {
+static const Block *findBlock(const String &id);
+
+static void writePwmImmediate(int pin, float percent, bool invert) {
   if (isBoardRgbPin(pin)) return;
   int channel = channelOf(pin);
   if (channel < 0) return;
@@ -535,16 +553,68 @@ static void writePwm(int pin, float percent, bool invert) {
   if (lastDuty[pin] == duty) return;
   lastDuty[pin] = duty;
   ledcWrite(channel, duty);
+  pwmCurrent[pin] = percent;
 }
 
-static void writeDig(int pin, bool logicalOn, bool activeLow) {
+static void writePwm(int pin, float percent, bool invert, int fadeMs) {
+  if (pin < 0 || pin > 63) return;
+  if (fadeMs <= 0 || !levelKnown[pin]) {
+    pwmFadeActive[pin] = false;
+    levelKnown[pin] = true;
+    writePwmImmediate(pin, percent, invert);
+    return;
+  }
+  pwmTarget[pin] = percent;
+  pwmFadeMs[pin] = fadeMs;
+  pwmFadeStart[pin] = millis();
+  pwmFadeActive[pin] = true;
+  if (!levelKnown[pin]) {
+    pwmCurrent[pin] = percent;
+    levelKnown[pin] = true;
+    writePwmImmediate(pin, percent, invert);
+  }
+}
+
+static void pwmFadeTick(const Block &b) {
+  int pin = b.pin;
+  if (!pwmFadeActive[pin]) return;
+  uint32_t elapsed = millis() - pwmFadeStart[pin];
+  float t = pwmFadeMs[pin] > 0 ? (float)elapsed / (float)pwmFadeMs[pin] : 1.0f;
+  if (t >= 1.0f) {
+    pwmFadeActive[pin] = false;
+    writePwmImmediate(pin, pwmTarget[pin], b.invert);
+    return;
+  }
+  float v = pwmCurrent[pin] + (pwmTarget[pin] - pwmCurrent[pin]) * t;
+  writePwmImmediate(pin, v, b.invert);
+}
+
+static void writeDigOut(const Block &b, bool logicalOn) {
+  if (b.expanderId.length()) {
+    const Block *exp = findBlock(b.expanderId);
+    if (exp && exp->kind == Kind::I2cExpander) {
+      int ch = b.channel >= 0 ? b.channel : 0;
+      expanderWrite(*exp, ch, logicalOn, b.activeLow);
+    }
+    return;
+  }
+  int pin = b.pin;
   if (pin < 0 || pin > 48) return;
-  int level = (logicalOn ^ activeLow) ? 1 : 0;
+  int level = (logicalOn ^ b.activeLow) ? 1 : 0;
   if (levelKnown[pin] && lastLevel[pin] == level) return;
   pinMode(pin, OUTPUT);
   digitalWrite(pin, level ? HIGH : LOW);
   levelKnown[pin] = true;
   lastLevel[pin] = level;
+}
+
+static void writeDig(int pin, bool logicalOn, bool activeLow) {
+  Block b;
+  b.pin = pin;
+  b.activeLow = activeLow;
+  b.expanderId = "";
+  b.channel = -1;
+  writeDigOut(b, logicalOn);
 }
 
 static int thermoIndex(const String &id) {
@@ -679,21 +749,29 @@ static void applyAction(const Act &a) {
   }
   bool pwm = target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap;
   bool dig = target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule;
-  if (!pwm && !dig) return;
+  bool doser = target->kind == Kind::Doser;
+  if (!pwm && !dig && !doser) return;
   if (target->manual && (pwm || target->kind == Kind::DigitalSchedule)) return;
   if (a.act == "own") return;
+  if (a.act == "dose" && doser) {
+    float ml = a.doseMl > 0 ? a.doseMl : a.value;
+    doserRequest(target->id, ml);
+    lv->output = true;
+    lv->flags = (uint8_t)(lv->flags | HasOutput);
+    return;
+  }
   if (a.act == "pwm" && pwm) {
     lv->out = clampRange(a.value, 0, 100);
     lv->flags = (uint8_t)(lv->flags | HasOut);
-    writePwm(target->pin, lv->out, target->invert);
+    writePwm(target->pin, lv->out, target->invert, target->fadeMs);
   } else if (a.act == "pwm" && dig) {
     lv->output = a.value > 0;
     lv->flags = (uint8_t)(lv->flags | HasOutput);
-    writeDig(target->pin, lv->output, target->activeLow);
+    writeDigOut(*target, lv->output);
   } else if ((a.act == "on" || a.act == "off") && dig) {
     lv->output = a.act == "on";
     lv->flags = (uint8_t)(lv->flags | HasOutput);
-    writeDig(target->pin, lv->output, target->activeLow);
+    writeDigOut(*target, lv->output);
   }
 }
 
@@ -1065,6 +1143,7 @@ static void applyRules() {
           a.id = gn.cardId;
           a.act = gn.act;
           a.value = gn.value;
+          a.doseMl = gn.value;
           a.rgbR = gn.rgbR;
           a.rgbG = gn.rgbG;
           a.rgbB = gn.rgbB;
@@ -1199,7 +1278,9 @@ void engineBegin() {
     lastDuty[i] = -1;
     lastLevel[i] = -1;
     levelKnown[i] = false;
+    pwmFadeActive[i] = false;
   }
+  doserBegin();
   clockSource = ClockSource::None;
   clockBaseSod = 0;
   clockBaseMs = millis();
@@ -1269,7 +1350,8 @@ void engineTick() {
       lv.manual = b.manual && !sim;
       lv.out = clampRange(lv.manual ? b.manualValue : (haveTime ? curveAt(b.points, useMinute) : 0), 0, 100);
       lv.flags = HasOut | HasManual;
-      writePwm(b.pin, lv.out, b.invert);
+      writePwm(b.pin, lv.out, b.invert, b.fadeMs);
+      pwmFadeTick(b);
     } else if (b.kind == Kind::PwmMap) {
       lv.manual = b.manual;
       lv.flags = HasOut | HasManual | HasTemp;
@@ -1285,7 +1367,8 @@ void engineTick() {
         lv.valid = valid;
         lv.out = valid ? clampRange(mapRange(temp, b.inMin, b.inMax, b.outMin, b.outMax), 0, 100) : 0;
       }
-      writePwm(b.pin, lv.out, b.invert);
+      writePwm(b.pin, lv.out, b.invert, b.fadeMs);
+      pwmFadeTick(b);
     } else if (b.kind == Kind::PwmGroup) {
       lv.out = 0;
       lv.valid = false;
@@ -1309,13 +1392,13 @@ void engineTick() {
     } else if (b.kind == Kind::DigitalOut) {
       lv.output = b.on;
       lv.flags = HasOutput;
-      writeDig(b.pin, lv.output, b.activeLow);
+      writeDigOut(b, lv.output);
     } else if (b.kind == Kind::DigitalSchedule) {
       bool autoOn = timeOk && scheduleOn(b.windows, minuteInt);
       lv.manual = b.manual;
       lv.output = b.manual ? b.on : autoOn;
       lv.flags = HasOutput | HasManual;
-      writeDig(b.pin, lv.output, b.activeLow);
+      writeDigOut(b, lv.output);
     } else if (b.kind == Kind::Rule) {
       lv.output = false;
       lv.valid = false;
@@ -1338,7 +1421,12 @@ void engineTick() {
       lv.valid = valid;
       lv.output = thermos[ti].on;
       lv.flags = HasTemp | HasOutput;
-      writeDig(b.pin, lv.output, b.activeLow);
+      writeDigOut(b, lv.output);
+    } else if (b.kind == Kind::Doser) {
+      lv.output = false;
+      lv.flags = HasOutput;
+    } else if (b.kind == Kind::I2cExpander) {
+      lv.valid = true;
     }
   }
   liveCount = n;
@@ -1357,6 +1445,10 @@ void engineTick() {
     lives[i].valid = count > 0;
   }
   applyRules();
+  doserTick(now);
+  for (auto &b : gCfg.blocks) {
+    if (b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) pwmFadeTick(b);
+  }
 
   if (pwmSim.active && millis() - pwmSim.startedMs >= pwmSim.durationMs) {
     engineStopPwmSim();
@@ -1441,7 +1533,7 @@ void engineTick() {
       lines[count++] = "ESP OS";
       lines[count++] = "Bez OLED";
     }
-    sensorsPaint(lines, count);
+    if (oled) sensorsPaint(*oled, lines, count);
   }
 }
 

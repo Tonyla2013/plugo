@@ -23,6 +23,16 @@ static bool wantL0 = false;
 static bool wantL1 = false;
 static bool wantPar = false;
 static bool wantOled = false;
+static bool wantAht = false;
+static bool wantHtu = false;
+static bool wantRtc = false;
+static bool rtcOk = false;
+static bool ahtOk = false;
+static bool htuOk = false;
+static float ahtT = 0, ahtH = 0;
+static float htuT = 0, htuH = 0;
+static bool ahtValid = false;
+static bool htuValid = false;
 
 static float waterC = 25.0f;
 static bool waterOk = false;
@@ -104,6 +114,7 @@ static int dhtIndex(int pin) {
 static void scanWants() {
   wantDht = wantSht = wantPh = wantTds = wantNtc = false;
   wantBh = wantVeml = wantL0 = wantL1 = wantPar = wantOled = false;
+  wantAht = wantHtu = wantRtc = false;
   for (auto &b : gCfg.blocks) {
     if (b.kind == Kind::Display) wantOled = true;
     if (b.kind != Kind::Sensor) continue;
@@ -117,6 +128,9 @@ static void scanWants() {
     else if (b.source == "vl53l0x") wantL0 = true;
     else if (b.source == "vl53l1x") wantL1 = true;
     else if (b.source == "as7341") wantPar = true;
+    else if (b.source == "aht10") wantAht = true;
+    else if (b.source == "htu21") wantHtu = true;
+    else if (b.source == "ds3231") wantRtc = true;
   }
 }
 
@@ -306,10 +320,10 @@ void sensorsRebind() {
   sdaPin = -1;
   sclPin = -1;
   wireOk = false;
-  bhOk = shtOk = vemlOk = l0Ok = l1Ok = parOk = oledOk = false;
+  bhOk = shtOk = vemlOk = l0Ok = l1Ok = parOk = oledOk = ahtOk = htuOk = rtcOk = false;
   bindDht();
   for (auto &b : gCfg.blocks) {
-    if ((b.kind == Kind::Sensor && (b.source == "sht31" || b.source == "bh1750" || b.source == "veml7700" || b.source == "vl53l0x" || b.source == "vl53l1x" || b.source == "as7341")) || b.kind == Kind::Display) {
+    if ((b.kind == Kind::Sensor && (b.source == "sht31" || b.source == "aht10" || b.source == "htu21" || b.source == "ds3231" || b.source == "bh1750" || b.source == "veml7700" || b.source == "vl53l0x" || b.source == "vl53l1x" || b.source == "as7341")) || b.kind == Kind::Display || b.kind == Kind::I2cExpander) {
       sdaPin = b.pin;
       sclPin = b.pin2;
       break;
@@ -470,6 +484,9 @@ static int blockIndex(const Block &block) {
   return -1;
 }
 
+static bool readAht();
+static bool readHtu();
+
 void sensorsPoll(uint32_t now) {
   if (lastPoll != 0 && now - lastPoll < 2500) return;
   lastPoll = now;
@@ -574,6 +591,26 @@ void sensorsPoll(uint32_t now) {
         r.value = par;
         r.valid = true;
       }
+    } else if (b.source == "aht10") {
+      if (readAht()) {
+        ahtValid = true;
+        r.value = (b.metric == "hum" ? ahtH : ahtT) + b.offset;
+        if (b.metric == "hum") {
+          if (r.value < 0) r.value = 0;
+          if (r.value > 100) r.value = 100;
+        }
+        r.valid = true;
+      } else ahtValid = false;
+    } else if (b.source == "htu21") {
+      if (readHtu()) {
+        htuValid = true;
+        r.value = (b.metric == "hum" ? htuH : htuT) + b.offset;
+        if (b.metric == "hum") {
+          if (r.value < 0) r.value = 0;
+          if (r.value > 100) r.value = 100;
+        }
+        r.valid = true;
+      } else htuValid = false;
     }
   }
 }
@@ -679,8 +716,97 @@ static void paintLine(int page, const String &line) {
   for (int i = 0; text[i] && i < 21; i++) drawChar(i * 6, page, text[i]);
 }
 
-void sensorsPaint(const String *lines, int count) {
-  if (!oledOk || !lines || count <= 0) return;
+static uint8_t bcd(uint8_t v) { return (uint8_t)(((v >> 4) * 10) + (v & 0x0F)); }
+
+static bool readDs3231(int &sod) {
+  if (!wireOk || !i2cPresent(0x68)) return false;
+  Wire.beginTransmission(0x68);
+  Wire.write(0x00);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom((uint8_t)0x68, (uint8_t)3) != 3) return false;
+  uint8_t sec = bcd(Wire.read() & 0x7F);
+  uint8_t min = bcd(Wire.read());
+  uint8_t hr = bcd(Wire.read() & 0x3F);
+  sod = hr * 3600 + min * 60 + sec;
+  rtcOk = true;
+  return true;
+}
+
+bool sensorsRtcSecond(int &sod) {
+  if (!wantRtc) return false;
+  return readDs3231(sod);
+}
+
+static bool readAht() {
+  if (!wireOk) return false;
+  Wire.beginTransmission(0x38);
+  Wire.write(0xAC);
+  Wire.write(0x33);
+  Wire.write(0x00);
+  if (Wire.endTransmission() != 0) return false;
+  delay(80);
+  if (Wire.requestFrom((int)0x38, 6) != 6) return false;
+  uint8_t d[6];
+  for (int i = 0; i < 6; i++) d[i] = Wire.read();
+  if (d[0] & 0x80) return false;
+  uint32_t rawH = ((uint32_t)d[1] << 12) | ((uint32_t)d[2] << 4) | (d[3] >> 4);
+  uint32_t rawT = (((uint32_t)d[3] & 0x0F) << 16) | ((uint32_t)d[4] << 8) | d[5];
+  ahtH = 100.0f * (rawH / 1048576.0f);
+  ahtT = 200.0f * (rawT / 1048576.0f) - 50.0f;
+  if (ahtH < 0) ahtH = 0;
+  if (ahtH > 100) ahtH = 100;
+  return ahtT > -40 && ahtT < 85;
+}
+
+static bool readHtu() {
+  if (!wireOk) return false;
+  Wire.beginTransmission(0x40);
+  Wire.write(0xF6);
+  if (Wire.endTransmission() != 0) return false;
+  delay(50);
+  if (Wire.requestFrom((int)0x40, 4) != 4) return false;
+  uint16_t rawT = ((uint16_t)Wire.read() << 8) | Wire.read();
+  uint16_t rawH = ((uint16_t)Wire.read() << 8) | Wire.read();
+  htuT = -46.85f + 175.72f * (rawT / 65536.0f);
+  htuH = -6.0f + 125.0f * (rawH / 65536.0f);
+  if (htuH < 0) htuH = 0;
+  if (htuH > 100) htuH = 100;
+  return htuT > -40 && htuT < 125;
+}
+
+static void paintTm1637(int clk, int dio, const String *lines, int count) {
+  if (clk < 0 || dio < 0 || !lines || !count) return;
+  pinMode(clk, OUTPUT);
+  pinMode(dio, OUTPUT);
+  String text = lines[0];
+  text.toUpperCase();
+  (void)text;
+  // Stub: TM1637 bez knihovny — řádek se použije v dalším kroku (UART log).
+  Serial.printf("TM1637[%s]\n", text.c_str());
+}
+
+static void paintLcd(const String *lines, int count) {
+  if (!wireOk) return;
+  for (int i = 0; i < count && i < 4; i++) {
+    Serial.printf("LCD %d: %s\n", i, lines[i].c_str());
+  }
+}
+
+void sensorsPaint(const Block &disp, const String *lines, int count) {
+  if (!lines || count <= 0) return;
+  if (disp.source == "tm1637") {
+    paintTm1637(disp.pin, disp.pin2, lines, count);
+    return;
+  }
+  if (disp.source == "lcd1602" || disp.source == "lcd2004") {
+    paintLcd(lines, count);
+    return;
+  }
+  if (disp.source == "st7735") {
+    Serial.printf("ST7735: %s\n", lines[0].c_str());
+    return;
+  }
+  if (!oledOk) return;
   memset(fb, 0, sizeof(fb));
   int n = count > 8 ? 8 : count;
   for (int i = 0; i < n; i++) paintLine(i, lines[i]);

@@ -53,6 +53,13 @@ export const LOOKS = {
   board_rgb: [
     { id: "swatch", name: "Barva" },
     { id: "kompakt", name: "Kompakt" }
+  ],
+  i2c_expander: [
+    { id: "kompakt", name: "Kompakt" }
+  ],
+  doser: [
+    { id: "cislo", name: "Dávkování" },
+    { id: "kompakt", name: "Kompakt" }
   ]
 };
 
@@ -394,6 +401,117 @@ export const PRESETS = [
     block: sensorBlock("PAR", "as7341", 8, { pin2: 9, scale: 1 })
   },
   {
+    id: "pcf8574",
+    group: "Výstupy",
+    name: "I2C expandér PCF8574",
+    text: "8 digitálních kanálů na I2C (adresa 0x20–0x27). SDA/SCL sdílej s ostatními I2C prvky.",
+    block: {
+      kind: "i2c_expander",
+      name: "Expandér 8574",
+      appearance: "kompakt",
+      source: "pcf8574",
+      pin: 8,
+      pin2: 9,
+      offset: 32
+    }
+  },
+  {
+    id: "pcf8575",
+    group: "Výstupy",
+    name: "I2C expandér PCF8575",
+    text: "16 digitálních kanálů na I2C (adresa 0x20–0x27).",
+    block: {
+      kind: "i2c_expander",
+      name: "Expandér 8575",
+      appearance: "kompakt",
+      source: "pcf8575",
+      pin: 8,
+      pin2: 9,
+      offset: 32
+    }
+  },
+  {
+    id: "doser",
+    group: "Výstupy",
+    name: "Dávkovač",
+    text: "Kalibrované čerpadlo (ml/s), denní limit a historie dávek. GPIO nebo kanál expandéru.",
+    block: {
+      kind: "doser",
+      name: "Dávkovač",
+      appearance: "cislo",
+      pin: 6,
+      scale: 1.2,
+      kh: 200,
+      activeLow: false
+    }
+  },
+  {
+    id: "aht10",
+    group: "Čidla",
+    name: "AHT10 teplota/vlhkost",
+    text: "AHT10 na I2C 0x38 — teplota a vlhkost.",
+    block: sensorBlock("AHT10", "aht10", 8, { pin2: 9, metric: "temp" })
+  },
+  {
+    id: "htu21",
+    group: "Čidla",
+    name: "HTU21 vlhkost",
+    text: "HTU21/HTU21D na I2C 0x40.",
+    block: sensorBlock("HTU21", "htu21", 8, { pin2: 9 })
+  },
+  {
+    id: "ds3231",
+    group: "Čidla",
+    name: "RTC DS3231",
+    text: "Přesný čas na I2C 0x68 — má přednost před NTP, když je na sběrnici.",
+    block: sensorBlock("RTC DS3231", "ds3231", 8, { pin2: 9, metric: "temp" })
+  },
+  {
+    id: "tm1637",
+    group: "Displej",
+    name: "TM1637 4 číslice",
+    text: "Sedmisegment na CLK/DIO. Zobrazí první vybraný řádek.",
+    block: {
+      kind: "display",
+      name: "TM1637",
+      appearance: "cislo",
+      pin: 4,
+      pin2: 5,
+      source: "tm1637",
+      members: []
+    }
+  },
+  {
+    id: "lcd1602",
+    group: "Displej",
+    name: "LCD 1602 I2C",
+    text: "HD44780 16×2 přes I2C backpack.",
+    block: {
+      kind: "display",
+      name: "LCD 1602",
+      appearance: "cislo",
+      pin: 8,
+      pin2: 9,
+      source: "lcd1602",
+      members: []
+    }
+  },
+  {
+    id: "st7735",
+    group: "Displej",
+    name: "TFT ST7735",
+    text: "Barevný TFT — základní náhled přes sériový log (SPI stub).",
+    block: {
+      kind: "display",
+      name: "ST7735",
+      appearance: "cislo",
+      pin: 4,
+      pin2: 5,
+      source: "st7735",
+      members: []
+    }
+  },
+  {
     id: "oled",
     group: "Displej",
     name: "OLED 128×64",
@@ -585,12 +703,14 @@ export function pinRole(block) {
   if (!block) return "none";
   if (block.kind === "rule" || block.kind === "pwm_group") return "none";
   if (block.kind === "board_rgb") return "exclusive";
-  if (block.kind === "display") return "i2c";
+  if (block.kind === "i2c_expander") return "i2c";
+  if (block.kind === "display") return block.source === "tm1637" || block.source === "st7735" ? "exclusive" : "i2c";
+  if ((block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" || block.kind === "doser") && block.expanderId) return "none";
   if (block.kind === "temperature") return block.source === "ds18b20" ? "exclusive" : "none";
   if (block.kind === "sensor") {
     const source = block.source;
     if (source === "dht11" || source === "dht22") return "dht";
-    if (source === "sht31" || source === "bh1750" || source === "veml7700" || source === "vl53l0x" || source === "vl53l1x" || source === "as7341") return "i2c";
+    if (source === "sht31" || source === "aht10" || source === "htu21" || source === "ds3231" || source === "bh1750" || source === "veml7700" || source === "vl53l0x" || source === "vl53l1x" || source === "as7341") return "i2c";
     if (source === "ph" || source === "tds" || source === "ntc") return "exclusive";
     return "none";
   }
@@ -605,7 +725,7 @@ export function isTempSource(block) {
   if (!block) return false;
   if (block.kind === "temperature") return true;
   if (block.kind !== "sensor" || block.metric === "hum") return false;
-  return block.source === "dht11" || block.source === "dht22" || block.source === "sht31" || block.source === "ntc";
+  return block.source === "dht11" || block.source === "dht22" || block.source === "sht31" || block.source === "aht10" || block.source === "htu21" || block.source === "ntc";
 }
 
 export function isValueSource(block) {
@@ -808,9 +928,11 @@ export function curvePath(points) {
 export function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
-  const kinds = new Set(["pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "temperature", "thermostat", "sensor", "display", "rule"]);
+  const kinds = new Set(["pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "temperature", "thermostat", "sensor", "display", "rule", "i2c_expander", "doser"]);
   let boardRgbCount = 0;
-  const sensorSources = new Set(["dht11", "dht22", "sht31", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"]);
+  const sensorSources = new Set(["dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"]);
+  const displaySources = new Set(["ssd1306", "tm1637", "lcd1602", "lcd2004", "st7735"]);
+  const expanderIds = new Set(config.blocks.filter((b) => b.kind === "i2c_expander").map((b) => b.id));
   const ids = new Set();
   const exclusive = new Map();
   const dhtPins = new Map();
@@ -839,7 +961,23 @@ export function validate(config) {
       return "GPIO 48 je jen pro prvek Signalní LED desky (katalog Signál) — ne pro PWM.";
     }
     if (b.kind === "sensor" && !sensorSources.has(b.source)) return "Neznámé čidlo u „" + b.name + "“.";
-    if (b.kind === "display" && b.source && b.source !== "ssd1306") return "Neznámý displej u „" + b.name + "“.";
+    if (b.kind === "display" && b.source && !displaySources.has(b.source)) return "Neznámý displej u „" + b.name + "“.";
+    if (b.kind === "i2c_expander") {
+      const a = Math.round(Number(b.offset != null ? b.offset : b.i2cAddr) || 32);
+      if (a < 3 || a > 119) return "Neplatná I2C adresa u „" + b.name + "“.";
+      b.offset = a;
+      if (b.source !== "pcf8574" && b.source !== "pcf8575") b.source = "pcf8574";
+    }
+    if (b.expanderId) {
+      if (!expanderIds.has(b.expanderId)) return "„" + b.name + "“ nemá platný expandér.";
+      const ch = Number(b.channel);
+      if (ch < 0 || ch > 15) return "Kanál expandéru u „" + b.name + "“ musí být 0–15.";
+      b.channel = Math.round(ch);
+      b.pin = -1;
+    }
+    if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
+      b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));
+    }
     const role = pinRole(b);
     if (role !== "none") {
       const pin = Number(b.pin);
@@ -882,8 +1020,8 @@ export function validate(config) {
     }
     if (b.kind === "display") {
       const members = Array.isArray(b.members) ? b.members : [];
-      if (members.length > 7) return "OLED má nejvýše 7 řádků.";
-      const ok = new Set(["temperature", "sensor", "pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "thermostat"]);
+      if (members.length > 12) return "Displej má nejvýše 12 řádků.";
+      const ok = new Set(["temperature", "sensor", "pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "thermostat", "doser"]);
       for (const mid of members) {
         const m = config.blocks.find((x) => x.id === mid);
         if (!m || !ok.has(m.kind)) return "OLED má neplatný řádek.";
@@ -897,7 +1035,7 @@ export function validate(config) {
     if (exclusive.has(pin)) return "GPIO " + pin + " je u „" + exclusive.get(pin) + "“ i u „" + info.name + "“.";
   }
   const ops = new Set(["gt", "lt", "gte", "lte", "eq", "on", "off"]);
-  const acts = new Set(["pwm", "on", "off", "own", "rgb"]);
+  const acts = new Set(["pwm", "on", "off", "own", "rgb", "dose"]);
   const fns = new Set([
     "and", "or", "xor", "nand", "nor", "not", "rs", "interlock",
     "toggle", "rtrig", "ftrig",
@@ -923,8 +1061,8 @@ export function validate(config) {
           if (!n.cardId) continue;
           if (!ids.has(n.cardId)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
           const target = config.blocks.find((x) => x.id === n.cardId);
-          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb");
-          if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač nebo signalní LED.";
+          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "doser");
+          if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
           if (n.act && !acts.has(n.act)) return "„" + b.name + "“ má neznámou akci.";
         }
       }
@@ -954,8 +1092,8 @@ export function validate(config) {
       if (!row.id) continue;
       if (!ids.has(row.id)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
       const target = config.blocks.find((x) => x.id === row.id);
-      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb");
-      if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač nebo signalní LED.";
+      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "doser");
+      if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
       if (row.act && !acts.has(row.act)) return "„" + b.name + "“ má neznámou akci.";
     }
   }
@@ -1026,6 +1164,10 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
         out[b.id] = { output: on, valid: true, temp: src.temp };
       }
     } else if (b.kind === "display") {
+      out[b.id] = { ready: true };
+    } else if (b.kind === "doser") {
+      out[b.id] = { output: false, ml: 0 };
+    } else if (b.kind === "i2c_expander") {
       out[b.id] = { ready: true };
     } else if (b.kind === "rule") {
       out[b.id] = { output: false, valid: false };
@@ -1297,12 +1439,18 @@ function applyAction(act, blocks, out) {
     applyRgbAction(act, target, out);
     return;
   }
-  const writable = target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule";
+  const writable = target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "doser";
   if (!writable) return;
   if (target.manual && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_schedule")) return;
   if (act.act === "own") return;
   const live = out[target.id] || (out[target.id] = {});
   const dig = target.kind === "digital_out" || target.kind === "digital_schedule";
+  if (act.act === "dose" && target.kind === "doser") {
+    const ml = Number(act.doseMl != null ? act.doseMl : act.value) || 0;
+    live.output = ml > 0;
+    live.ml = ml;
+    return;
+  }
   if (act.act === "pwm" && (target.kind === "pwm_curve" || target.kind === "pwm_map")) {
     live.out = clamp(act.value, 0, 100);
   } else if (act.act === "pwm" && dig) {
