@@ -200,13 +200,41 @@ static void prepareBoardRgbPin() {
   if (!boardRgbReady) boardRgbReady = true;
 }
 
-static void writeBoardRgbChannels(uint8_t r, uint8_t g, uint8_t b) {
+static bool boardRgbEffectAnimated(const String &fx) {
+  return fx == "blink" || fx == "breathe";
+}
+
+static void writeBoardRgbChannels(uint8_t r, uint8_t g, uint8_t b, bool allowCache) {
   prepareBoardRgbPin();
-  if (lastRgbR == (int)r && lastRgbG == (int)g && lastRgbB == (int)b) return;
+  if (allowCache && lastRgbR == (int)r && lastRgbG == (int)g && lastRgbB == (int)b) return;
   lastRgbR = r;
   lastRgbG = g;
   lastRgbB = b;
   boardRgbPixel(r, g, b);
+}
+
+static void boardRgbIdleUnlessConfigured() {
+  bool have = false;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind == Kind::BoardRgb) {
+      have = true;
+      break;
+    }
+  }
+  prepareBoardRgbPin();
+  if (!have) {
+    lastRgbR = lastRgbG = lastRgbB = -1;
+    writeBoardRgbChannels(0, 0, 0, false);
+  }
+}
+
+static bool boardRgbNeedsFastTick() {
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::BoardRgb) continue;
+    const String &fx = b.rgbEffect.length() ? b.rgbEffect : "solid";
+    if (boardRgbEffectAnimated(fx)) return true;
+  }
+  return false;
 }
 
 static void boardRgbEffectOut(const Block &b, uint8_t inR, uint8_t inG, uint8_t inB, uint32_t nowMs, uint8_t &outR, uint8_t &outG, uint8_t &outB) {
@@ -316,6 +344,7 @@ static void clearBuses() {
 }
 
 static void releaseAll() {
+  ledcDetachPin(kBoardRgbPin);
   for (int i = 0; i < boundCount; i++) {
     if (isBoardRgbPin(bound[i].pin)) continue;
     ledcDetachPin(bound[i].pin);
@@ -396,6 +425,7 @@ static void rebind() {
   }
   setupBuses();
   sensorsRebind();
+  boardRgbIdleUnlessConfigured();
 }
 
 void engineNoteConfig() {
@@ -403,6 +433,9 @@ void engineNoteConfig() {
   if (sig != hwSig) {
     hwSig = sig;
     rebind();
+  } else {
+    lastRgbR = lastRgbG = lastRgbB = -1;
+    boardRgbIdleUnlessConfigured();
   }
   kick = true;
 }
@@ -1069,7 +1102,8 @@ void engineTick() {
   }
   sensorsSetWater(water, waterKnown);
   sensorsPoll(now);
-  if (!kick && now - lastTick < 100) return;
+  uint32_t tickMs = boardRgbNeedsFastTick() ? 40 : 100;
+  if (!kick && now - lastTick < tickMs) return;
   kick = false;
   lastTick = now;
 
@@ -1151,7 +1185,9 @@ void engineTick() {
       lv.rgbB = outB;
       lv.manual = true;
       lv.flags = HasRgb | HasManual;
-      writeBoardRgbChannels(lv.rgbR, lv.rgbG, lv.rgbB);
+      const String &fx = b.rgbEffect.length() ? b.rgbEffect : "solid";
+      bool cacheOk = !boardRgbEffectAnimated(fx);
+      writeBoardRgbChannels(lv.rgbR, lv.rgbG, lv.rgbB, cacheOk);
     } else if (b.kind == Kind::DigitalOut) {
       lv.output = b.on;
       lv.flags = HasOutput;

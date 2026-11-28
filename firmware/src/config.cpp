@@ -676,6 +676,14 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       }
     }
   }
+  {
+    int rgbN = 0;
+    for (auto &b : next.blocks) if (b.kind == Kind::BoardRgb) rgbN++;
+    if (rgbN > 1) {
+      err = "Vestavěnou RGB LED lze mít jen jednou.";
+      return false;
+    }
+  }
   for (auto &b : next.blocks) {
     if (b.kind != Kind::Thermostat && b.kind != Kind::PwmMap) continue;
     bool found = false;

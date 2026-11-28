@@ -2551,7 +2551,7 @@ function paintLive() {
       el.textContent = live.extra == null ? "CO2 —" : "CO2 " + (Math.round(live.extra * 10) / 10).toFixed(1) + " ppm";
     });
     if (block.kind === "board_rgb") {
-      const c = live.r != null ? live : boardRgbEffective(block, (state.secondOfDay || 0));
+      const c = live.r != null ? live : boardRgbEffective(block, Date.now() / 1000);
       const hex = (live.hex || rgbToHex(c.r, c.g, c.b)).toUpperCase();
       document.querySelectorAll('[data-swatch="' + id + '"]').forEach((el) => { el.style.background = hex; });
       document.querySelectorAll('[data-live="hex:' + id + '"]').forEach((el) => { el.textContent = hex; });
