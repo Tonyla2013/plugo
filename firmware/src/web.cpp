@@ -13,6 +13,8 @@
 #include "mqtt.h"
 #include "net.h"
 #include "web_page.h"
+#include "journal.h"
+#include "ws.h"
 
 static WebServer server(80);
 static DNSServer dnsServer;
@@ -178,7 +180,18 @@ static void handleConfigPost() {
   engineNoteConfig();
   mqttOnConfig();
   requestSave();
+  journalPush("config", "Ulozeno");
+  wsBroadcastJournal();
   sendJson(200, "{\"ok\":true}");
+}
+
+static void handleJournal() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  journalWriteJson(doc["items"].to<JsonArray>(), 40);
+  String out;
+  serializeJson(doc, out);
+  sendJson(200, out);
 }
 
 static void handleDoseHistory() {
@@ -358,6 +371,7 @@ void webBegin() {
   server.on("/api/config", HTTP_GET, handleConfigGet);
   server.on("/api/config", HTTP_POST, handleConfigPost);
   server.on("/api/dose-history", HTTP_GET, handleDoseHistory);
+  server.on("/api/journal", HTTP_GET, handleJournal);
   server.on("/api/state", HTTP_GET, handleState);
   server.on("/api/time", HTTP_POST, handleTime);
   server.on("/api/wifi", HTTP_POST, handleWifi);

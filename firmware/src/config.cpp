@@ -52,6 +52,7 @@ Block::Block()
       rgbAll(false),
       join("and"),
       channel(-1),
+      weekdays(127),
       fadeMs(0),
       fadeStep(0),
       fadeStepMs(0),
@@ -74,6 +75,15 @@ const char *kindName(Kind kind) {
     case Kind::Rule: return "rule";
     case Kind::I2cExpander: return "i2c_expander";
     case Kind::Doser: return "doser";
+    case Kind::PixelStrip: return "pixel_strip";
+    case Kind::Schedule: return "schedule";
+    case Kind::BinarySensor: return "binary_sensor";
+    case Kind::Ads1115: return "ads1115";
+    case Kind::AnalogMux: return "analog_mux";
+    case Kind::AnalogChannel: return "analog_channel";
+    case Kind::I2cBus: return "i2c_bus";
+    case Kind::OneWireBus: return "onewire_bus";
+    case Kind::SpiBus: return "spi_bus";
   }
   return "digital_out";
 }
@@ -93,6 +103,15 @@ static bool kindFrom(const char *name, Kind &kind) {
   if (!strcmp(name, "rule")) { kind = Kind::Rule; return true; }
   if (!strcmp(name, "i2c_expander")) { kind = Kind::I2cExpander; return true; }
   if (!strcmp(name, "doser")) { kind = Kind::Doser; return true; }
+  if (!strcmp(name, "pixel_strip")) { kind = Kind::PixelStrip; return true; }
+  if (!strcmp(name, "schedule")) { kind = Kind::Schedule; return true; }
+  if (!strcmp(name, "binary_sensor")) { kind = Kind::BinarySensor; return true; }
+  if (!strcmp(name, "ads1115")) { kind = Kind::Ads1115; return true; }
+  if (!strcmp(name, "analog_mux")) { kind = Kind::AnalogMux; return true; }
+  if (!strcmp(name, "analog_channel")) { kind = Kind::AnalogChannel; return true; }
+  if (!strcmp(name, "i2c_bus")) { kind = Kind::I2cBus; return true; }
+  if (!strcmp(name, "onewire_bus")) { kind = Kind::OneWireBus; return true; }
+  if (!strcmp(name, "spi_bus")) { kind = Kind::SpiBus; return true; }
   return false;
 }
 
@@ -157,6 +176,15 @@ static const char *defaultLook(Kind kind) {
     case Kind::Rule: return "veta";
     case Kind::I2cExpander: return "kompakt";
     case Kind::Doser: return "cislo";
+    case Kind::PixelStrip: return "swatch";
+    case Kind::Schedule: return "kompakt";
+    case Kind::BinarySensor: return "kompakt";
+    case Kind::Ads1115: return "kompakt";
+    case Kind::AnalogMux: return "kompakt";
+    case Kind::AnalogChannel: return "cislo";
+    case Kind::I2cBus: return "kompakt";
+    case Kind::OneWireBus: return "kompakt";
+    case Kind::SpiBus: return "kompakt";
     default: return "spinac";
   }
 }
@@ -175,8 +203,19 @@ static bool usesExpander(const Block &b) {
 }
 
 static PinUse pinUse(const Block &b) {
-  if (b.kind == Kind::Rule || b.kind == Kind::PwmGroup) return PinUse::None;
-  if (b.kind == Kind::I2cExpander) return PinUse::I2c;
+  if (b.busId.length()) {
+    if (b.kind == Kind::Sensor || b.kind == Kind::Display || b.kind == Kind::Ads1115 || b.kind == Kind::I2cExpander) {
+      return PinUse::None;
+    }
+  }
+  if (b.kind == Kind::Rule || b.kind == Kind::PwmGroup || b.kind == Kind::Schedule) return PinUse::None;
+  if (b.kind == Kind::AnalogChannel) return PinUse::None;
+  if (b.kind == Kind::I2cBus || b.kind == Kind::I2cExpander || b.kind == Kind::Ads1115) return PinUse::I2c;
+  if (b.kind == Kind::OneWireBus) return PinUse::Exclusive;
+  if (b.kind == Kind::SpiBus) return PinUse::Exclusive;
+  if (b.kind == Kind::BinarySensor) return PinUse::Exclusive;
+  if (b.kind == Kind::AnalogMux) return PinUse::Exclusive;
+  if (b.kind == Kind::PixelStrip) return PinUse::Exclusive;
   if ((b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat || b.kind == Kind::Doser) && usesExpander(b)) {
     return PinUse::None;
   }
@@ -200,7 +239,7 @@ static bool isTempInput(const Block &b) {
 }
 
 static bool isValueInput(const Block &b) {
-  return b.kind == Kind::Temperature || b.kind == Kind::Sensor;
+  return b.kind == Kind::Temperature || b.kind == Kind::Sensor || b.kind == Kind::AnalogChannel || b.kind == Kind::BinarySensor;
 }
 
 static bool knownJoin(const String &join) {
@@ -467,7 +506,10 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     b.scale = clampRange(item["scale"] | 1.0f, 0.01f, 20.0f);
     b.kh = clampRange(item["kh"] | 0.0f, 0.0f, 5000.0f);
     b.expanderId = cleanText(item["expanderId"] | "", 16);
+    b.busId = cleanText(item["busId"] | "", 16);
     b.channel = item["channel"] | -1;
+    b.weekdays = item["weekdays"] | 127;
+    if (b.weekdays < 0 || b.weekdays > 127) b.weekdays = 127;
     if (b.channel < -1 || b.channel > 15) b.channel = -1;
     b.fadeMs = item["fadeMs"] | 0;
     if (b.fadeMs < 0 || b.fadeMs > 600000) b.fadeMs = 0;
@@ -516,7 +558,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.points.swap(uniq);
     }
 
-    if (b.kind == Kind::DigitalSchedule) {
+    if (b.kind == Kind::DigitalSchedule || b.kind == Kind::Schedule) {
       int count = 0;
       for (JsonObject w : item["windows"].as<JsonArray>()) {
         if (count++ >= 24) {
@@ -525,6 +567,49 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         }
         addWindow(b, (int)clampRange(w["start"] | 0, 0, 1439), (int)clampRange(w["end"] | 0, 0, 1439));
       }
+    }
+
+    if (b.kind == Kind::Ads1115) {
+      float addr = item["i2cAddr"] | item["offset"] | 72.0f;
+      b.offset = clampRange(addr, 3.0f, 119.0f);
+      b.source = "ads1115";
+    }
+    if (b.kind == Kind::AnalogMux) {
+      b.source = "cd74hc4067";
+    }
+    if (b.kind == Kind::AnalogChannel) {
+      b.input = cleanText(item["input"] | "", 16);
+      if (b.channel < 0) b.channel = 0;
+      if (b.channel > 15) b.channel = 15;
+    }
+    if (b.kind == Kind::BinarySensor) {
+      b.on = item["on"] | false;
+    }
+    if (b.kind == Kind::PixelStrip) {
+      b.rgbR = (int)clampRange(item["r"] | (float)b.rgbR, 0, 255);
+      b.rgbG = (int)clampRange(item["g"] | (float)b.rgbG, 0, 255);
+      b.rgbB = (int)clampRange(item["b"] | (float)b.rgbB, 0, 255);
+      b.rgbBrightness = (int)clampRange(item["brightness"] | (float)b.rgbBrightness, 0, 100);
+      b.rgbEffect = cleanText(item["rgbEffect"] | "solid", 12);
+      if (b.rgbEffect != "blink" && b.rgbEffect != "breathe" && b.rgbEffect != "off" && b.rgbEffect != "alert") b.rgbEffect = "solid";
+      b.rgbBlinkMs = (int)clampRange(item["rgbBlinkMs"] | 500.0f, 100, 10000);
+      b.pixelCount = (int)clampRange(item["pixelCount"] | 8.0f, 1, 64);
+      b.pixelIndex = (int)clampRange(item["pixelIndex"] | 0.0f, 0, (float)(b.pixelCount - 1));
+      b.rgbAll = item["rgbAll"] | false;
+      const char *ord = item["pixelOrder"] | "grb";
+      b.metric = (!strcmp(ord, "rgb")) ? "rgb" : "grb";
+    }
+    if (b.kind == Kind::I2cBus) {
+      b.source = "i2c";
+    }
+    if (b.kind == Kind::OneWireBus) {
+      b.source = "onewire";
+    }
+    if (b.kind == Kind::SpiBus) {
+      b.source = "spi";
+      b.pin2 = item["pin2"] | item["mosi"] | b.pin2;
+      b.v4 = clampRange(item["miso"] | item["v4"] | -1.0f, -1.0f, 48.0f);
+      b.kh = clampRange(item["cs"] | item["kh"] | -1.0f, -1.0f, 48.0f);
     }
 
     if (b.kind == Kind::Doser) {
@@ -841,7 +926,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
           if (!a.id.length()) continue;
           const Block *target = nullptr;
           for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::Doser);
+          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser);
           if (!writable) {
             err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
             return false;
@@ -854,11 +939,53 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (!a.id.length()) continue;
         const Block *target = nullptr;
         for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::Doser);
+        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser);
         if (!writable) {
           err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
           return false;
         }
+      }
+    }
+  }
+
+  if (doc["panels"].is<JsonArray>()) {
+    for (JsonObject p : doc["panels"].as<JsonArray>()) {
+      if (next.panels.size() >= 8) {
+        err = "Nejvýše 8 panelů.";
+        return false;
+      }
+      Panel pan;
+      pan.id = cleanText(p["id"] | "", 16);
+      pan.name = cleanText(p["name"] | "", 40);
+      if (!validId(pan.id) || !pan.name.length()) continue;
+      for (JsonVariant bid : p["blockIds"].as<JsonArray>()) {
+        String id = cleanText(bid.as<const char *>(), 16);
+        if (validId(id)) pan.blockIds.push_back(id);
+      }
+      next.panels.push_back(pan);
+    }
+  }
+  next.activePanel = cleanText(doc["activePanel"] | "", 16);
+
+  for (auto &b : next.blocks) {
+    if (b.kind == Kind::AnalogChannel && b.input.length()) {
+      bool found = false;
+      for (auto &hub : next.blocks) {
+        if (hub.id == b.input && (hub.kind == Kind::Ads1115 || hub.kind == Kind::AnalogMux)) found = true;
+      }
+      if (!found) {
+        err = "„" + b.name + "“ nemá platný analogový vstup.";
+        return false;
+      }
+    }
+    if (b.busId.length()) {
+      bool found = false;
+      for (auto &bus : next.blocks) {
+        if (bus.id == b.busId && (bus.kind == Kind::I2cBus || bus.kind == Kind::OneWireBus || bus.kind == Kind::SpiBus)) found = true;
+      }
+      if (!found) {
+        err = "„" + b.name + "“ nemá platnou sběrnici.";
+        return false;
       }
     }
   }
@@ -924,7 +1051,7 @@ String configToJson(const AppConfig &cfg) {
       o["outMin"] = b.outMin;
       o["outMax"] = b.outMax;
     }
-    if (b.kind == Kind::BoardRgb) {
+    if (b.kind == Kind::BoardRgb || b.kind == Kind::PixelStrip) {
       o["r"] = b.rgbR;
       o["g"] = b.rgbG;
       o["b"] = b.rgbB;
@@ -935,6 +1062,48 @@ String configToJson(const AppConfig &cfg) {
       o["pixelIndex"] = b.pixelIndex;
       o["rgbAll"] = b.rgbAll;
       o["manual"] = true;
+      if (b.kind == Kind::PixelStrip) o["pixelOrder"] = b.metric == "rgb" ? "rgb" : "grb";
+    }
+    if (b.busId.length()) o["busId"] = b.busId;
+    if (b.kind == Kind::Schedule) {
+      o["weekdays"] = b.weekdays;
+      JsonArray wins = o["windows"].to<JsonArray>();
+      for (auto &w : b.windows) {
+        JsonObject wo = wins.add<JsonObject>();
+        wo["start"] = w.start;
+        wo["end"] = w.end;
+      }
+    }
+    if (b.kind == Kind::BinarySensor) {
+      o["activeLow"] = b.activeLow;
+      o["on"] = b.on;
+    }
+    if (b.kind == Kind::Ads1115) {
+      o["i2cAddr"] = (int)b.offset;
+      o["pin2"] = b.pin2;
+    }
+    if (b.kind == Kind::AnalogMux) {
+      o["freq"] = b.freq;
+      o["fadeMs"] = b.fadeMs;
+      o["fadeStep"] = b.fadeStep;
+      o["fadeStepMs"] = b.fadeStepMs;
+      o["invert"] = b.invert;
+    }
+    if (b.kind == Kind::AnalogChannel) {
+      o["input"] = b.input;
+      o["channel"] = b.channel;
+      o["inMin"] = b.inMin;
+      o["inMax"] = b.inMax;
+      o["scale"] = b.scale;
+      o["offset"] = b.offset;
+    }
+    if (b.kind == Kind::I2cBus || b.kind == Kind::OneWireBus || b.kind == Kind::SpiBus) {
+      o["source"] = b.source;
+      o["pin2"] = b.pin2;
+      if (b.kind == Kind::SpiBus) {
+        o["miso"] = b.v4;
+        o["cs"] = b.kh;
+      }
     }
     if (b.kind == Kind::PwmGroup || b.kind == Kind::Display) {
       JsonArray mem = o["members"].to<JsonArray>();
@@ -992,7 +1161,10 @@ String configToJson(const AppConfig &cfg) {
     }
     if (b.layoutJson.length()) {
       JsonDocument lay;
-      if (!deserializeJson(lay, b.layoutJson)) o["layout"] = lay.as<JsonObject>();
+      if (!deserializeJson(lay, b.layoutJson)) {
+        if (lay.is<JsonArray>()) o["layout"] = lay.as<JsonArray>();
+        else o["layout"] = lay.as<JsonObject>();
+      }
     }
     if (b.kind == Kind::Rule) {
       o["join"] = b.join;
@@ -1086,6 +1258,17 @@ String configToJson(const AppConfig &cfg) {
       o["tmax"] = b.tmax;
     }
   }
+  if (!cfg.panels.empty()) {
+    JsonArray pans = doc["panels"].to<JsonArray>();
+    for (auto &p : cfg.panels) {
+      JsonObject po = pans.add<JsonObject>();
+      po["id"] = p.id;
+      po["name"] = p.name;
+      JsonArray bids = po["blockIds"].to<JsonArray>();
+      for (auto &id : p.blockIds) bids.add(id);
+    }
+  }
+  if (cfg.activePanel.length()) doc["activePanel"] = cfg.activePanel;
   String out;
   serializeJson(doc, out);
   return out;

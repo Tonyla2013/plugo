@@ -572,6 +572,75 @@ export const PRESETS = [
       pin: -1,
       members: []
     }
+  },
+  {
+    id: "binary-sensor",
+    group: "Vstupy",
+    name: "Binární senzor",
+    text: "GPIO vstup on/off (spínač, hladina, dveře). Lze invertovat a použít v automatizaci.",
+    block: { kind: "binary_sensor", name: "Binární senzor", appearance: "kompakt", pin: 4, invert: false }
+  },
+  {
+    id: "ads1115",
+    group: "Vstupy",
+    name: "ADS1115",
+    text: "I2C ADC hub — kanály mapuj přes Analogový kanál.",
+    block: { kind: "ads1115", name: "ADS1115", appearance: "kompakt", pin: 8, pin2: 9, offset: 72 }
+  },
+  {
+    id: "analog-mux",
+    group: "Vstupy",
+    name: "CD74HC4067",
+    text: "Analogový multiplexer 16 kanálů (S0–S3 + SIG).",
+    block: { kind: "analog_mux", name: "MUX 4067", appearance: "kompakt", pin: 1, channel: 0 }
+  },
+  {
+    id: "analog-channel",
+    group: "Vstupy",
+    name: "Analogový kanál",
+    text: "Obecný ADC s kalibrací min/max — vstup z GPIO nebo ADS1115/mux.",
+    block: { kind: "analog_channel", name: "Analog", appearance: "cislo", pin: 1, inMin: 0, inMax: 4095, outMin: 0, outMax: 100 }
+  },
+  {
+    id: "i2c-bus",
+    group: "Sběrnice",
+    name: "I2C sběrnice",
+    text: "Volitelný hub SDA/SCL. Čidla mohou odkazovat busId, nebo mít piny přímo.",
+    block: { kind: "i2c_bus", name: "I2C", appearance: "kompakt", pin: 8, pin2: 9 }
+  },
+  {
+    id: "onewire-bus",
+    group: "Sběrnice",
+    name: "OneWire sběrnice",
+    text: "Sdílený OneWire pin pro více DS18B20.",
+    block: { kind: "onewire_bus", name: "OneWire", appearance: "kompakt", pin: 6 }
+  },
+  {
+    id: "spi-bus",
+    group: "Sběrnice",
+    name: "SPI sběrnice",
+    text: "SCK/MOSI/MISO hub pro TFT a další SPI.",
+    block: { kind: "spi_bus", name: "SPI", appearance: "kompakt", pin: 12, pin2: 11, channel: 13 }
+  },
+  {
+    id: "pixel-strip",
+    group: "Signál",
+    name: "Pixel strip",
+    text: "WS2812/NeoPixel pásek — pin, počet LED, pořadí GRB/RGB. Desková LED = pin 48, count 1.",
+    block: {
+      kind: "pixel_strip", name: "LED pásek", appearance: "swatch", pin: 48,
+      pixelCount: 8, r: 64, g: 128, b: 255, brightness: 40, rgbEffect: "solid", rgbBlinkMs: 500, metric: "grb"
+    }
+  },
+  {
+    id: "schedule",
+    group: "Automatizace",
+    name: "Plánovač",
+    text: "Samostatný denní/týdenní plán (bool) pro automatizace a spínače.",
+    block: {
+      kind: "schedule", name: "Plán", appearance: "kompakt", pin: -1, weekdays: 127,
+      windows: [{ start: 480, end: 1200 }]
+    }
   }
 ];
 
@@ -933,10 +1002,26 @@ export function rgbToHex(r, g, b) {
   return "#" + h(r) + h(g) + h(b);
 }
 
+export function scheduleWeekdayOn(weekdays, date = new Date()) {
+  const mask = Number(weekdays);
+  const bits = Number.isFinite(mask) ? (mask & 127) : 127;
+  const jsDay = date.getDay(); // 0=Sun
+  const bit = jsDay === 0 ? 6 : jsDay - 1; // Mon=0 .. Sun=6
+  return ((bits >> bit) & 1) === 1;
+}
+
 export function pinRole(block) {
   if (!block) return "none";
-  if (block.kind === "rule" || block.kind === "pwm_group") return "none";
+  if (block.kind === "rule" || block.kind === "pwm_group" || block.kind === "schedule" || block.kind === "analog_channel") return "none";
   if (block.kind === "board_rgb") return "exclusive";
+  if (block.kind === "pixel_strip") return "exclusive";
+  if (block.kind === "binary_sensor") return "exclusive";
+  if (block.kind === "i2c_bus" || block.kind === "ads1115") return "i2c";
+  if (block.kind === "onewire_bus") return "exclusive";
+  if (block.kind === "spi_bus" || block.kind === "analog_mux") return "exclusive";
+  if (block.busId) {
+    if (block.kind === "sensor" || block.kind === "display" || block.kind === "ads1115" || block.kind === "i2c_expander") return "none";
+  }
   if (block.kind === "i2c_expander") return "i2c";
   if (block.kind === "display") {
     if (block.source === "tm1637" || block.source === "st7735" || block.source === "lcd1602_pin" || block.source === "lcd2004_pin") {
@@ -968,7 +1053,7 @@ export function isTempSource(block) {
 }
 
 export function isValueSource(block) {
-  return !!(block && (block.kind === "temperature" || block.kind === "sensor"));
+  return !!(block && (block.kind === "temperature" || block.kind === "sensor" || block.kind === "analog_channel" || block.kind === "binary_sensor" || block.kind === "schedule"));
 }
 
 export function unitOf(block) {
@@ -979,8 +1064,11 @@ export function unitOf(block) {
 export function watchProfile(block) {
   const none = { mode: "none", unit: "", min: 0, max: 100, step: 0.1, def: 0, def2: 1, ops: "none", label: "Hodnota" };
   if (!block) return none;
-  if (block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" || block.kind === "rule") {
+  if (block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "schedule" || block.kind === "thermostat" || block.kind === "rule" || block.kind === "binary_sensor") {
     return { mode: "binary", unit: "", min: 0, max: 1, step: 1, def: 1, def2: 0, ops: "binary", label: "Stav" };
+  }
+  if (block.kind === "analog_channel") {
+    return { mode: "number", unit: "V", min: 0, max: 5, step: 0.01, def: 1, def2: 3, ops: "number", label: "Napětí" };
   }
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") {
     return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Jas" };
@@ -1100,7 +1188,16 @@ export function inWindow(minute, start, end) {
   return m >= s || m < e;
 }
 
-export function scheduleOn(windows, minute) {
+export function weekdayOk(mask, date) {
+  const m = Number(mask);
+  if (!m || m === 127) return true;
+  const d = date instanceof Date ? date : new Date();
+  const dow = (d.getDay() + 6) % 7;
+  return (m & (1 << dow)) !== 0;
+}
+
+export function scheduleOn(windows, minute, weekdays, nowDate) {
+  if (!weekdayOk(weekdays, nowDate)) return false;
   return (windows || []).some((w) => inWindow(minute, w.start, w.end));
 }
 
@@ -1167,7 +1264,13 @@ export function curvePath(points) {
 export function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
-  const kinds = new Set(["pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "temperature", "thermostat", "sensor", "display", "rule", "i2c_expander", "doser"]);
+  const kinds = new Set([
+    "pwm_curve", "pwm_map", "pwm_group", "board_rgb", "pixel_strip",
+    "digital_out", "digital_schedule", "schedule",
+    "temperature", "thermostat", "sensor", "binary_sensor",
+    "ads1115", "analog_mux", "analog_channel",
+    "display", "rule", "i2c_expander", "i2c_bus", "onewire_bus", "spi_bus", "doser"
+  ]);
   let boardRgbCount = 0;
   const sensorSources = new Set(["dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"]);
   const displaySources = new Set(["ssd1306", "tm1637", "lcd1602", "lcd2004", "lcd1602_pin", "lcd2004_pin", "st7735"]);
@@ -1321,7 +1424,7 @@ export function validate(config) {
           if (!n.cardId) continue;
           if (!ids.has(n.cardId)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
           const target = config.blocks.find((x) => x.id === n.cardId);
-          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "doser");
+          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser");
           if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
           if (n.act && !acts.has(n.act)) return "„" + b.name + "“ má neznámou akci.";
         }
@@ -1352,7 +1455,7 @@ export function validate(config) {
       if (!row.id) continue;
       if (!ids.has(row.id)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
       const target = config.blocks.find((x) => x.id === row.id);
-      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "doser");
+      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser");
       if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
       if (row.act && !acts.has(row.act)) return "„" + b.name + "“ má neznámou akci.";
     }
@@ -1370,14 +1473,24 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
     if (b.kind === "temperature") {
       if (b.source === "sim") values[b.id] = { temp: simTemp(simSeconds) + (Number(b.offset) || 0), valid: true };
       else values[b.id] = { temp: null, valid: false };
-    } else if (b.kind === "sensor") {
+    } else if (b.kind === "sensor" || b.kind === "analog_channel") {
       values[b.id] = { temp: null, valid: false };
+    } else if (b.kind === "binary_sensor") {
+      values[b.id] = { output: false, valid: true };
+    } else if (b.kind === "schedule") {
+      const dayOk = scheduleWeekdayOn(b.weekdays != null ? b.weekdays : 127);
+      const win = dayOk && scheduleOn(b.windows || [], Math.floor(minute));
+      values[b.id] = { output: !!win, valid: true };
     }
   }
   const out = {};
   for (const b of config.blocks) {
-    if (b.kind === "temperature" || b.kind === "sensor") {
+    if (b.kind === "temperature" || b.kind === "sensor" || b.kind === "analog_channel") {
       out[b.id] = values[b.id];
+    } else if (b.kind === "binary_sensor" || b.kind === "schedule") {
+      out[b.id] = values[b.id];
+    } else if (b.kind === "ads1115" || b.kind === "analog_mux" || b.kind === "i2c_bus" || b.kind === "onewire_bus" || b.kind === "spi_bus") {
+      out[b.id] = { ready: true };
     } else if (b.kind === "pwm_group") {
       out[b.id] = { ready: true, mode: pwmGroupMode(b) };
     } else if (b.kind === "board_rgb") {
@@ -1419,8 +1532,19 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
     } else if (b.kind === "digital_out") {
       out[b.id] = { output: !!b.on };
     } else if (b.kind === "digital_schedule") {
-      const auto = scheduleOn(b.windows || [], Math.floor(minute));
+      const auto = scheduleOn(b.windows || [], Math.floor(minute), 127);
       out[b.id] = { output: b.manual ? !!b.on : auto, manual: !!b.manual };
+    } else if (b.kind === "schedule") {
+      const auto = scheduleOn(b.windows || [], Math.floor(minute), b.weekdays, new Date());
+      out[b.id] = { output: auto };
+    } else if (b.kind === "binary_sensor") {
+      out[b.id] = { output: !!b.on, valid: true };
+    } else if (b.kind === "analog_channel") {
+      out[b.id] = { temp: 0, valid: false };
+    } else if (b.kind === "pixel_strip") {
+      out[b.id] = { r: b.r, g: b.g, b: b.b, brightness: b.brightness || 100 };
+    } else if (b.kind === "i2c_bus" || b.kind === "onewire_bus" || b.kind === "spi_bus" || b.kind === "ads1115" || b.kind === "analog_mux") {
+      out[b.id] = { ready: true };
     } else if (b.kind === "thermostat") {
       const src = values[b.input];
       if (!src || !src.valid) {

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ESP OS — instalace</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0e1218; color: #e8eef6; max-width: 520px; margin: 2rem auto; padding: 0 16px; }
+    a { color: #e6a23c; }
+    p { color: #93a0b4; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <h1>ESP OS</h1>
+  <p>Nahrání předpřipraveného firmware do ESP32-S3 přes USB (Chrome / Edge). Po instalaci otevři <a href="http://192.168.4.1/">192.168.4.1</a> a nastav Wi‑Fi.</p>
+  <esp-web-install-button manifest="firmware/manifest.json"></esp-web-install-button>
+  <p class="muted">Manifest a binárky generuje <code>scripts/make-release.ps1</code> po sestavení firmware.</p>
+  <p><a href="/">Návrh na PC</a></p>
+</body>
+</html>

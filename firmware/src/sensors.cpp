@@ -2,6 +2,7 @@
 
 #include "display_drv.h"
 
+#include <ArduinoJson.h>
 #include <Adafruit_AS7341.h>
 #include <Adafruit_VEML7700.h>
 #include <DHT.h>
@@ -776,6 +777,131 @@ static bool readHtu() {
   return htuT > -40 && htuT < 125;
 }
 
+static bool resolveI2cFromBus(const Block &b, int &sda, int &scl) {
+  sda = b.pin;
+  scl = b.pin2;
+  if (!b.busId.length()) return sda >= 0 && scl >= 0;
+  for (auto &bus : gCfg.blocks) {
+    if (bus.id != b.busId || bus.kind != Kind::I2cBus) continue;
+    sda = bus.pin;
+    scl = bus.pin2;
+    return sda >= 0 && scl >= 0;
+  }
+  return false;
+}
+
+bool sensorsBinaryRead(const Block &b, bool &on) {
+  if (b.kind != Kind::BinarySensor || b.pin < 0) return false;
+  pinMode(b.pin, INPUT_PULLUP);
+  bool raw = digitalRead(b.pin) == HIGH;
+  on = b.activeLow ? !raw : raw;
+  return true;
+}
+
+static bool ads1115Read(uint8_t addr, int ch, float &volts) {
+  if (!wireOk || ch < 0 || ch > 3) return false;
+  if (!i2cPresent(addr)) return false;
+  uint16_t cfg = (uint16_t)(0x8000 | (ch << 12) | 0x0200);
+  Wire.beginTransmission(addr);
+  Wire.write(0x01);
+  Wire.write((uint8_t)(cfg >> 8));
+  Wire.write((uint8_t)(cfg & 0xFF));
+  if (Wire.endTransmission() != 0) return false;
+  delay(10);
+  Wire.beginTransmission(addr);
+  Wire.write(0x00);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(addr, (uint8_t)2) != 2) return false;
+  int16_t raw = (int16_t)((Wire.read() << 8) | Wire.read());
+  volts = raw * 4.096f / 32768.0f;
+  if (volts < 0) volts = -volts;
+  return true;
+}
+
+static void muxSelect(const Block &mux, int ch) {
+  if (ch < 0) ch = 0;
+  if (ch > 15) ch = 15;
+  int s0 = mux.pin2;
+  int s1 = mux.freq;
+  int s2 = mux.fadeMs;
+  int s3 = mux.fadeStep;
+  int en = mux.fadeStepMs;
+  auto drive = [](int p, bool h) {
+    if (p < 0) return;
+    pinMode(p, OUTPUT);
+    digitalWrite(p, h ? HIGH : LOW);
+  };
+  if (en >= 0) drive(en, !mux.invert);
+  drive(s0, (ch & 1) != 0);
+  drive(s1, (ch & 2) != 0);
+  drive(s2, (ch & 4) != 0);
+  drive(s3, (ch & 8) != 0);
+  delayMicroseconds(200);
+}
+
+bool sensorsAnalogRead(const Block &b, float &value, bool &valid) {
+  valid = false;
+  value = 0;
+  if (b.kind != Kind::AnalogChannel || !b.input.length()) return false;
+  const Block *hub = nullptr;
+  for (auto &x : gCfg.blocks) {
+    if (x.id == b.input) {
+      hub = &x;
+      break;
+    }
+  }
+  if (!hub) return false;
+  float raw = 0;
+  if (hub->kind == Kind::Ads1115) {
+    int sda = -1, scl = -1;
+    if (!resolveI2cFromBus(*hub, sda, scl)) return false;
+    if (!wireOk) Wire.begin(sda, scl);
+    uint8_t addr = (uint8_t)((int)hub->offset);
+    if (!ads1115Read(addr, b.channel, raw)) return false;
+  } else if (hub->kind == Kind::AnalogMux) {
+    if (hub->pin < 0) return false;
+    muxSelect(*hub, b.channel);
+    raw = (float)analogRead(hub->pin) / 4095.0f * 3.3f;
+  } else {
+    return false;
+  }
+  float lo = b.inMin;
+  float hi = b.inMax;
+  if (!(hi > lo)) hi = lo + 0.01f;
+  value = b.offset + b.scale * ((raw - lo) / (hi - lo));
+  valid = true;
+  return true;
+}
+
+void sensorsPaintLayout(const Block &disp, const String *texts, const int *xs, const int *ys, const int *ws, const int *pages, int n) {
+  if (!oledOk || disp.source != "ssd1306" || !texts || !xs) return;
+  memset(fb, 0, sizeof(fb));
+  for (int i = 0; i < n; i++) {
+    int page = pages ? pages[i] : (ys[i] < 0 ? 0 : ys[i]);
+    if (page < 0 || page > 7) continue;
+    String line = texts[i];
+    int x = xs[i] * 6;
+    int maxChars = ws ? ws[i] : 21;
+    for (int c = 0; c < maxChars && c < (int)line.length(); c++) {
+      drawChar(x + c * 6, page, line[c]);
+    }
+  }
+  for (int page = 0; page < 8; page++) {
+    oledCmd(0xB0 + page);
+    oledCmd(0x00);
+    oledCmd(0x10);
+    for (int col = 0; col < 128; col += 16) {
+      Wire.beginTransmission(oledAddr);
+      Wire.write(0x40);
+      for (int i = 0; i < 16; i++) Wire.write(fb[page * 128 + col + i]);
+      if (Wire.endTransmission() != 0) {
+        oledOk = false;
+        return;
+      }
+    }
+  }
+}
+
 void sensorsPaint(const Block &disp, const String *lines, int count) {
   if (!lines || count <= 0) return;
   if (disp.source == "tm1637" || disp.source == "lcd1602" || disp.source == "lcd2004" ||
@@ -785,8 +911,29 @@ void sensorsPaint(const Block &disp, const String *lines, int count) {
   }
   if (!oledOk) return;
   memset(fb, 0, sizeof(fb));
-  int n = count > 8 ? 8 : count;
-  for (int i = 0; i < n; i++) paintLine(i, lines[i]);
+  // Optional layout widgets: [{id,x,y,w,h}] — map sequential lines onto y rows when present
+  bool usedLayout = false;
+  if (disp.layoutJson.length() > 2) {
+    DynamicJsonDocument lay(1024);
+    if (!deserializeJson(lay, disp.layoutJson) && lay.is<JsonArray>()) {
+      JsonArray arr = lay.as<JsonArray>();
+      int li = 0;
+      for (JsonObject w : arr) {
+        if (li >= count) break;
+        int y = (int)(w["y"] | li);
+        if (y < 0) y = 0;
+        if (y > 7) y = 7;
+        // x/w reserved for future glyph offset; full-line paint for now
+        paintLine(y, lines[li]);
+        li++;
+        usedLayout = true;
+      }
+    }
+  }
+  if (!usedLayout) {
+    int n = count > 8 ? 8 : count;
+    for (int i = 0; i < n; i++) paintLine(i, lines[i]);
+  }
   for (int page = 0; page < 8; page++) {
     oledCmd(0xB0 + page);
     oledCmd(0x00);

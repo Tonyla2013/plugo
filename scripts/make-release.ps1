@@ -26,7 +26,8 @@ foreach ($name in $files) {
 $version = "1.0.0"
 $appH = Join-Path $firmware "src\app.h"
 if (Test-Path $appH) {
-  if ($appH -match '#define ESP_OS_VERSION "([^"]+)"') { $version = $Matches[1] }
+  $txt = Get-Content -Raw $appH
+  if ($txt -match '#define ESP_OS_VERSION "([^"]+)"') { $version = $Matches[1] }
 }
 
 $manifest = @{

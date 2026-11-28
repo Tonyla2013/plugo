@@ -8,15 +8,30 @@ enum class Kind : uint8_t {
   PwmMap,
   PwmGroup,
   BoardRgb,
+  PixelStrip,
   DigitalOut,
   DigitalSchedule,
+  Schedule,
   Temperature,
   Thermostat,
   Sensor,
+  BinarySensor,
+  Ads1115,
+  AnalogMux,
+  AnalogChannel,
   Display,
   Rule,
   I2cExpander,
+  I2cBus,
+  OneWireBus,
+  SpiBus,
   Doser
+};
+
+struct Panel {
+  String id;
+  String name;
+  std::vector<String> blockIds;
 };
 
 struct Cond {
@@ -149,7 +164,9 @@ struct Block {
   std::vector<GEdge> gEdges;
   std::vector<String> members;
   String expanderId;
+  String busId;
   int channel;
+  int weekdays;
   int fadeMs;
   int fadeStep;
   int fadeStepMs;
@@ -175,6 +192,8 @@ struct AppConfig {
   String mqttPass;
   String mqttPrefix;
   std::vector<Block> blocks;
+  std::vector<Panel> panels;
+  String activePanel;
 };
 
 extern AppConfig gCfg;

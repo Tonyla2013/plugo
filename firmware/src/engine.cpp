@@ -1,6 +1,9 @@
 #include "engine.h"
 
+#include "app.h"
 #include "sensors.h"
+#include "journal.h"
+#include "ws.h"
 
 #include "doser.h"
 #include "expander.h"
@@ -47,17 +50,19 @@ static void boardRgbResetCache() {
 }
 
 // Vytvoř / přenastav strip podle pinu a počtu pixelů (jen při změně HW).
-static void ensureStrip(int pin, int count) {
+static void ensureStrip(int pin, int count, uint16_t order = NEO_GRB + NEO_KHZ800) {
   if (count < 1) count = 1;
   if (count > 64) count = 64;
-  if (gStrip && gStripPin == pin && gStripCount == count) return;
+  static uint16_t lastOrder = 0;
+  if (gStrip && gStripPin == pin && gStripCount == count && lastOrder == order) return;
   if (gStrip) {
     delete gStrip;
     gStrip = nullptr;
   }
   gStripPin = pin;
   gStripCount = count;
-  gStrip = new Adafruit_NeoPixel(count, pin, NEO_GRB + NEO_KHZ800);
+  lastOrder = order;
+  gStrip = new Adafruit_NeoPixel(count, pin, order);
   gStrip->begin();
   gStrip->clear();
   gStrip->show();
@@ -387,7 +392,22 @@ static bool inWindow(int minute, int start, int end) {
   return m >= s || m < e;
 }
 
-static bool scheduleOn(const std::vector<Window> &windows, int minute) {
+static int weekdayMon0() {
+  time_t t = time(nullptr);
+  if (t < 100000) return -1;
+  struct tm ti;
+  localtime_r(&t, &ti);
+  return (ti.tm_wday + 6) % 7;
+}
+
+static bool weekdayOk(int mask, int dow) {
+  if (mask == 0 || mask == 127) return true;
+  if (dow < 0) return true;
+  return (mask & (1 << dow)) != 0;
+}
+
+static bool scheduleOn(const std::vector<Window> &windows, int minute, int weekdays = 127) {
+  if (!weekdayOk(weekdays, weekdayMon0())) return false;
   for (auto &w : windows) if (inWindow(minute, w.start, w.end)) return true;
   return false;
 }
@@ -699,6 +719,18 @@ static bool valueOf(const Block &b, float simSeconds, float &temp, bool &valid) 
     bool hasExtra = false;
     return sensorsRead(b, temp, valid, extra, hasExtra);
   }
+  if (b.kind == Kind::AnalogChannel) return sensorsAnalogRead(b, temp, valid);
+  if (b.kind == Kind::BinarySensor) {
+    bool on = false;
+    if (!sensorsBinaryRead(b, on)) {
+      valid = false;
+      temp = 0;
+      return false;
+    }
+    temp = on ? 1.0f : 0.0f;
+    valid = true;
+    return true;
+  }
   if (b.kind == Kind::Temperature) return tempOf(b, simSeconds, temp, valid);
   temp = 0;
   valid = false;
@@ -778,6 +810,15 @@ static bool readingOf(const Block &b, const Live &lv, float &n) {
     n = lv.output ? 1 : 0;
     return true;
   }
+  if (b.kind == Kind::BinarySensor || b.kind == Kind::Schedule) {
+    n = lv.output ? 1 : 0;
+    return true;
+  }
+  if (b.kind == Kind::AnalogChannel) {
+    if (!lv.valid) return false;
+    n = lv.temp;
+    return true;
+  }
   return false;
 }
 
@@ -804,7 +845,7 @@ static void applyAction(const Act &a) {
   Block *target = findBlockMut(a.id);
   Live *lv = liveById(a.id);
   if (!target || !lv) return;
-  if (target->kind == Kind::BoardRgb) {
+  if (target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip) {
     if (a.act == "own") return;
     // Živě přepiš pole board_rgb prvku — engine je čte každý tick (bez zápisu
     // do flash). Barvu/adresu/efekt nastaví pravidlo a UI to hned ukáže.
@@ -1446,7 +1487,7 @@ void engineTick() {
         const Block *src = findBlock(b.input);
         float temp = 0;
         bool valid = false;
-        if (src && (src->kind == Kind::Temperature || src->kind == Kind::Sensor)) valueOf(*src, simSeconds, temp, valid);
+        if (src) valueOf(*src, simSeconds, temp, valid);
         lv.temp = temp;
         lv.valid = valid;
         lv.out = valid ? clampRange(mapRange(temp, b.inMin, b.inMax, b.outMin, b.outMax), 0, 100) : 0;
@@ -1459,9 +1500,7 @@ void engineTick() {
       lv.out = 0;
       lv.valid = false;
       lv.flags = HasOut;
-    } else if (b.kind == Kind::BoardRgb) {
-      // Barva na adrese pixelu. Jas řeší NeoPixel přes setBrightness(), takže
-      // sem posíláme plné kanály a efekt (blink/breathe) jen moduluje barvu.
+    } else if (b.kind == Kind::BoardRgb || b.kind == Kind::PixelStrip) {
       uint8_t inR = (uint8_t)clampRange((float)b.rgbR, 0, 255);
       uint8_t inG = (uint8_t)clampRange((float)b.rgbG, 0, 255);
       uint8_t inB = (uint8_t)clampRange((float)b.rgbB, 0, 255);
@@ -1474,13 +1513,37 @@ void engineTick() {
       lv.flags = HasRgb | HasManual;
       const String &fx = b.rgbEffect.length() ? b.rgbEffect : "solid";
       bool cacheOk = !boardRgbEffectAnimated(fx);
+      if (b.kind == Kind::PixelStrip && b.pin >= 0 && !isBoardRgbPin(b.pin)) {
+        uint16_t order = b.metric == "rgb" ? (NEO_RGB + NEO_KHZ800) : (NEO_GRB + NEO_KHZ800);
+        ensureStrip(b.pin, b.pixelCount < 1 ? 1 : b.pixelCount, order);
+      }
       writeBoardRgbStrip(b, lv.rgbR, lv.rgbG, lv.rgbB, b.rgbBrightness, cacheOk);
+    } else if (b.kind == Kind::BinarySensor) {
+      bool on = false;
+      if (sensorsBinaryRead(b, on)) {
+        lv.output = on;
+        lv.valid = true;
+      }
+      lv.flags = HasOutput;
+    } else if (b.kind == Kind::AnalogChannel) {
+      float v = 0;
+      bool ok = false;
+      sensorsAnalogRead(b, v, ok);
+      lv.temp = v;
+      lv.valid = ok;
+      lv.flags = HasTemp;
+    } else if (b.kind == Kind::Schedule) {
+      bool autoOn = timeOk && scheduleOn(b.windows, minuteInt, b.weekdays);
+      lv.output = autoOn;
+      lv.flags = HasOutput;
+    } else if (b.kind == Kind::Ads1115 || b.kind == Kind::AnalogMux || b.kind == Kind::I2cBus || b.kind == Kind::OneWireBus || b.kind == Kind::SpiBus) {
+      lv.valid = true;
     } else if (b.kind == Kind::DigitalOut) {
       lv.output = b.on;
       lv.flags = HasOutput;
       writeDigOut(b, lv.output);
     } else if (b.kind == Kind::DigitalSchedule) {
-      bool autoOn = timeOk && scheduleOn(b.windows, minuteInt);
+      bool autoOn = timeOk && scheduleOn(b.windows, minuteInt, 127);
       lv.manual = b.manual;
       lv.output = b.manual ? b.on : autoOn;
       lv.flags = HasOutput | HasManual;
@@ -1619,8 +1682,61 @@ void engineTick() {
       lines[count++] = "ESP OS";
       lines[count++] = "Bez OLED";
     }
-    if (oled) sensorsPaint(*oled, lines, count);
+    if (oled) {
+      if (oled->layoutJson.length() && oled->source == "ssd1306") {
+        JsonDocument doc;
+        if (!deserializeJson(doc, oled->layoutJson)) {
+          JsonArray widgets = doc["widgets"].as<JsonArray>();
+          if (widgets.isNull() && doc.is<JsonArray>()) widgets = doc.as<JsonArray>();
+          if (!widgets.isNull() && widgets.size() > 0) {
+            String wtext[16];
+            int xs[16], ys[16], ws[16], pages[16];
+            int wn = 0;
+            for (JsonObject w : widgets) {
+              if (wn >= 16) break;
+              const char *type = w["type"] | "text";
+              const char *bid = w["blockId"] | w["id"] | "";
+              String t = w["text"] | "";
+              if (!strcmp(type, "value") && bid[0]) {
+                const Block *src = findBlock(bid);
+                Live *lv = liveById(bid);
+                if (src && lv) {
+                  if (src->kind == Kind::Temperature || src->kind == Kind::Sensor || src->kind == Kind::AnalogChannel) {
+                    t = lv->valid ? String(lv->temp, 1) : String("--");
+                  } else if (src->kind == Kind::PwmCurve || src->kind == Kind::PwmMap) {
+                    t = String(lv->out, 0) + "%";
+                  } else if (src->kind == Kind::DigitalOut || src->kind == Kind::DigitalSchedule || src->kind == Kind::Thermostat || src->kind == Kind::BinarySensor || src->kind == Kind::Schedule) {
+                    t = lv->output ? "ON" : "OFF";
+                  }
+                }
+              }
+              wtext[wn] = t;
+              xs[wn] = w["x"] | 0;
+              ys[wn] = w["y"] | wn;
+              ws[wn] = w["w"] | 21;
+              pages[wn] = ys[wn];
+              wn++;
+            }
+            sensorsPaintLayout(*oled, wtext, xs, ys, ws, pages, wn);
+          } else sensorsPaint(*oled, lines, count);
+        } else sensorsPaint(*oled, lines, count);
+      } else sensorsPaint(*oled, lines, count);
+    }
   }
+
+  static uint32_t lastWs = 0;
+  if (now - lastWs >= 800) {
+    lastWs = now;
+    JsonDocument doc;
+    doc["secondOfDay"] = engineSecondOfDay();
+    doc["timeSource"] = engineTimeSource();
+    doc["version"] = ESP_OS_VERSION;
+    engineWriteState(doc["blocks"].to<JsonObject>());
+    String out;
+    serializeJson(doc, out);
+    wsBroadcastState(out);
+  }
+  journalLoop();
 }
 
 void engineWriteState(JsonObject blocks) {

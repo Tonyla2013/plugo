@@ -11,6 +11,9 @@
 #include "mqtt.h"
 #include "net.h"
 #include "web.h"
+#include "journal.h"
+#include "ws.h"
+#include "ble_prov.h"
 
 void setup() {
   Serial.begin(115200);
@@ -18,19 +21,25 @@ void setup() {
   Serial.println();
   Serial.println("ESP OS " ESP_OS_VERSION);
   bootConfig();
+  journalInit();
   // AP musí naběhnout dřív než senzory/engine — při hang v I2C by jinak
   // deska nevysílala žádnou síť a vypadala „mrtvá“.
   netBegin();
   webBegin();
+  wsBegin();
   Serial.print("Wi-Fi ");
   Serial.println(netApName());
   Serial.println("http://192.168.4.1");
   engineBegin();
   mqttBegin();
+  // BLE provisioning po Wi‑Fi (NimBLE + SoftAP koexistence).
+  bleProvBegin();
 }
 
 void loop() {
   webLoop();
+  wsLoop();
+  bleProvLoop();
   netLoop();
   mqttLoop();
   engineTick();
