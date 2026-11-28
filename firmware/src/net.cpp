@@ -21,6 +21,35 @@ String netStaIp() {
   return WiFi.localIP().toString();
 }
 
+static bool parseIpv4(const String &text, IPAddress &out) {
+  int a = 0, b = 0, c = 0, d = 0;
+  if (sscanf(text.c_str(), "%d.%d.%d.%d", &a, &b, &c, &d) != 4) return false;
+  if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) return false;
+  out = IPAddress((uint8_t)a, (uint8_t)b, (uint8_t)c, (uint8_t)d);
+  return true;
+}
+
+static void applyStaAddress() {
+  if (!gCfg.wifiStatic || !gCfg.wifiIp.length()) {
+    WiFi.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));
+    return;
+  }
+  IPAddress ip, gw, mask, dns;
+  if (!parseIpv4(gCfg.wifiIp, ip)) {
+    Serial.println("[wifi] neplatna pevna IP, DHCP");
+    WiFi.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));
+    return;
+  }
+  if (!parseIpv4(gCfg.wifiGateway.length() ? gCfg.wifiGateway : gCfg.wifiIp, gw)) gw = ip;
+  if (!parseIpv4(gCfg.wifiMask.length() ? gCfg.wifiMask : String("255.255.255.0"), mask)) {
+    mask = IPAddress(255, 255, 255, 0);
+  }
+  String dnsText = gCfg.wifiDns.length() ? gCfg.wifiDns : (gCfg.wifiGateway.length() ? gCfg.wifiGateway : gCfg.wifiIp);
+  if (!parseIpv4(dnsText, dns)) dns = gw;
+  if (!WiFi.config(ip, gw, mask, dns)) Serial.println("[wifi] WiFi.config selhalo");
+  else Serial.printf("[wifi] pevna %s\n", gCfg.wifiIp.c_str());
+}
+
 void netConnectSta() {
   ntpStarted = false;
   announced = false;
@@ -28,6 +57,7 @@ void netConnectSta() {
     WiFi.disconnect(false);
     return;
   }
+  applyStaAddress();
   WiFi.begin(gCfg.ssid.c_str(), gCfg.pass.c_str());
   lastTry = millis();
 }
@@ -68,6 +98,7 @@ void netLoop() {
   announced = false;
   if (gCfg.ssid.length() && millis() - lastTry > 20000) {
     lastTry = millis();
+    applyStaAddress();
     WiFi.begin(gCfg.ssid.c_str(), gCfg.pass.c_str());
   }
 }

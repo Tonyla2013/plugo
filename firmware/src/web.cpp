@@ -188,6 +188,10 @@ static void handleState() {
   doc["sta"] = netConnected();
   doc["version"] = ESP_OS_VERSION;
   doc["heap"] = ESP.getFreeHeap();
+  JsonObject sim = doc["pwmSim"].to<JsonObject>();
+  sim["active"] = enginePwmSimActive();
+  sim["minute"] = enginePwmSimMinute();
+  sim["leftMs"] = enginePwmSimLeftMs();
   engineWriteState(doc["blocks"].to<JsonObject>());
   String out;
   serializeJson(doc, out);
@@ -219,10 +223,48 @@ static void handleWifi() {
   if (readBody(doc, err)) {
     if (!doc["ssid"].isNull()) gCfg.ssid = doc["ssid"].as<String>().substring(0, 32);
     if (!doc["password"].isNull()) gCfg.pass = doc["password"].as<String>().substring(0, 64);
+    if (!doc["static"].isNull()) gCfg.wifiStatic = !!doc["static"];
+    if (!doc["ip"].isNull()) gCfg.wifiIp = doc["ip"].as<String>().substring(0, 15);
+    if (!doc["gateway"].isNull()) gCfg.wifiGateway = doc["gateway"].as<String>().substring(0, 15);
+    if (!doc["mask"].isNull()) gCfg.wifiMask = doc["mask"].as<String>().substring(0, 15);
+    if (!doc["dns"].isNull()) gCfg.wifiDns = doc["dns"].as<String>().substring(0, 15);
     saveNow();
   }
   netConnectSta();
   sendJson(200, "{\"ok\":true}");
+}
+
+static void handlePwmSim() {
+  JsonDocument doc;
+  String err;
+  if (!readBody(doc, err)) {
+    sendJson(400, "{\"ok\":false,\"error\":\"Pozadavek nejde precist.\"}");
+    return;
+  }
+  if (doc["stop"] | false) {
+    engineStopPwmSim();
+    sendJson(200, "{\"ok\":true,\"active\":false}");
+    return;
+  }
+  uint32_t seconds = doc["seconds"] | 30;
+  if (seconds != 20 && seconds != 30 && seconds != 40 && seconds != 90) seconds = 30;
+  String ids[12];
+  int idCount = 0;
+  if (doc["ids"].is<JsonArray>()) {
+    for (JsonVariant v : doc["ids"].as<JsonArray>()) {
+      if (idCount >= 12) break;
+      String id = v.as<String>();
+      id.trim();
+      if (!id.length()) continue;
+      ids[idCount++] = id.substring(0, 16);
+    }
+  }
+  if (!idCount) {
+    sendJson(400, "{\"ok\":false,\"error\":\"Vyberte alespon jeden kanal.\"}");
+    return;
+  }
+  engineStartPwmSim(ids, idCount, seconds * 1000UL);
+  sendJson(200, "{\"ok\":true,\"active\":true}");
 }
 
 static void handleScan() {
@@ -305,6 +347,7 @@ void webBegin() {
   server.on("/api/state", HTTP_GET, handleState);
   server.on("/api/time", HTTP_POST, handleTime);
   server.on("/api/wifi", HTTP_POST, handleWifi);
+  server.on("/api/pwm-sim", HTTP_POST, handlePwmSim);
   server.on("/api/scan", HTTP_GET, handleScan);
   server.on("/api/reboot", HTTP_POST, handleReboot);
   server.on("/api/reset", HTTP_POST, handleReset);

@@ -41,12 +41,20 @@ Block::Block()
       inMax(32),
       outMin(0),
       outMax(100),
+      rgbR(64),
+      rgbG(128),
+      rgbB(255),
+      rgbBrightness(100),
+      rgbEffect("solid"),
+      rgbBlinkMs(500),
       join("and") {}
 
 const char *kindName(Kind kind) {
   switch (kind) {
     case Kind::PwmCurve: return "pwm_curve";
     case Kind::PwmMap: return "pwm_map";
+    case Kind::PwmGroup: return "pwm_group";
+    case Kind::BoardRgb: return "board_rgb";
     case Kind::DigitalOut: return "digital_out";
     case Kind::DigitalSchedule: return "digital_schedule";
     case Kind::Temperature: return "temperature";
@@ -62,6 +70,8 @@ static bool kindFrom(const char *name, Kind &kind) {
   if (!name) return false;
   if (!strcmp(name, "pwm_curve")) { kind = Kind::PwmCurve; return true; }
   if (!strcmp(name, "pwm_map")) { kind = Kind::PwmMap; return true; }
+  if (!strcmp(name, "pwm_group")) { kind = Kind::PwmGroup; return true; }
+  if (!strcmp(name, "board_rgb")) { kind = Kind::BoardRgb; return true; }
   if (!strcmp(name, "digital_out")) { kind = Kind::DigitalOut; return true; }
   if (!strcmp(name, "digital_schedule")) { kind = Kind::DigitalSchedule; return true; }
   if (!strcmp(name, "temperature")) { kind = Kind::Temperature; return true; }
@@ -124,6 +134,8 @@ static const char *defaultLook(Kind kind) {
   switch (kind) {
     case Kind::PwmCurve: return "graf";
     case Kind::PwmMap: return "cislo";
+    case Kind::PwmGroup: return "kanaly";
+    case Kind::BoardRgb: return "swatch";
     case Kind::Temperature: return "cislo";
     case Kind::Thermostat: return "termostat";
     case Kind::Sensor: return "cislo";
@@ -143,7 +155,8 @@ static bool knownSensor(const char *source) {
 }
 
 static PinUse pinUse(const Block &b) {
-  if (b.kind == Kind::Rule) return PinUse::None;
+  if (b.kind == Kind::Rule || b.kind == Kind::PwmGroup) return PinUse::None;
+  if (b.kind == Kind::BoardRgb) return PinUse::Exclusive;
   if (b.kind == Kind::Display) return PinUse::I2c;
   if (b.kind == Kind::Temperature) return b.source == "ds18b20" ? PinUse::Exclusive : PinUse::None;
   if (b.kind == Kind::Sensor) {
@@ -166,7 +179,11 @@ static bool isValueInput(const Block &b) {
 }
 
 static bool knownJoin(const String &join) {
-  return join == "and" || join == "or" || join == "xor" || join == "nand" || join == "nor" || join == "not" || join == "rs";
+  return join == "and" || join == "or" || join == "xor" || join == "nand" || join == "nor" || join == "not" || join == "rs"
+    || join == "interlock" || join == "toggle" || join == "rtrig" || join == "ftrig"
+    || join == "ton" || join == "tof" || join == "tp" || join == "cycle" || join == "sched" || join == "astro" || join == "ramp"
+    || join == "hyst" || join == "window" || join == "calib" || join == "smooth" || join == "lut"
+    || join == "seq" || join == "ctu" || join == "timeout" || join == "failsafe" || join == "hoa" || join == "hours";
 }
 
 static bool readConds(JsonVariant list, std::vector<Cond> &out, const String &name, String &err) {
@@ -294,6 +311,11 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   next.bakeId = cleanText(doc["bakeId"] | "", 40);
   next.ssid = cleanText(doc["wifi"]["ssid"] | "", 32);
   next.pass = cleanText(doc["wifi"]["password"] | "", 64);
+  next.wifiStatic = doc["wifi"]["static"] | false;
+  next.wifiIp = cleanText(doc["wifi"]["ip"] | "", 15);
+  next.wifiGateway = cleanText(doc["wifi"]["gateway"] | "", 15);
+  next.wifiMask = cleanText(doc["wifi"]["mask"] | "", 15);
+  next.wifiDns = cleanText(doc["wifi"]["dns"] | "", 15);
 
   int index = 0;
   for (JsonObject item : doc["blocks"].as<JsonArray>()) {
@@ -387,6 +409,17 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     b.scale = clampRange(item["scale"] | 1.0f, 0.01f, 20.0f);
     b.kh = clampRange(item["kh"] | 0.0f, 0.0f, 30.0f);
 
+    if (b.kind == Kind::BoardRgb) {
+      b.rgbR = (int)clampRange(item["r"] | (float)b.rgbR, 0, 255);
+      b.rgbG = (int)clampRange(item["g"] | (float)b.rgbG, 0, 255);
+      b.rgbB = (int)clampRange(item["b"] | (float)b.rgbB, 0, 255);
+      b.rgbBrightness = (int)clampRange(item["brightness"] | (float)b.rgbBrightness, 0, 100);
+      b.rgbEffect = cleanText(item["rgbEffect"] | "solid", 12);
+      if (b.rgbEffect != "blink" && b.rgbEffect != "breathe" && b.rgbEffect != "off") b.rgbEffect = "solid";
+      b.rgbBlinkMs = (int)clampRange(item["rgbBlinkMs"] | 500.0f, 100, 10000);
+      b.manual = true;
+    }
+
     if (b.kind == Kind::PwmCurve) {
       int count = 0;
       for (JsonObject p : item["points"].as<JsonArray>()) {
@@ -416,6 +449,26 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       }
     }
 
+    if (b.kind == Kind::PwmGroup || b.kind == Kind::Display) {
+      int count = 0;
+      const int maxMembers = b.kind == Kind::Display ? 7 : 12;
+      for (JsonVariant mid : item["members"].as<JsonArray>()) {
+        if (count++ >= maxMembers) {
+          err = b.kind == Kind::Display
+            ? "OLED má nejvýše 7 řádků."
+            : ("„" + b.name + "“ má příliš mnoho kanálů.");
+          return false;
+        }
+        String id = cleanText(mid.as<const char *>(), 16);
+        if (!id.length()) id = cleanText(String(mid.as<String>()).c_str(), 16);
+        if (!validId(id)) {
+          err = "„" + b.name + "“ má neplatný odkaz.";
+          return false;
+        }
+        b.members.push_back(id);
+      }
+    }
+
     if (b.kind == Kind::Rule) {
       String join = cleanText(item["join"] | "and", 8);
       b.join = knownJoin(join) ? join : "and";
@@ -423,6 +476,80 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       if (!readConds(item["reset"], b.reset, b.name, err)) return false;
       if (!readActs(item["then"], b.thenDo, b.name, err)) return false;
       if (!readActs(item["else"], b.elseDo, b.name, err)) return false;
+      int stepCount = 0;
+      for (JsonObject st : item["steps"].as<JsonArray>()) {
+        if (stepCount++ >= 8) {
+          err = "„" + b.name + "“ má příliš dlouhý řetěz.";
+          return false;
+        }
+        Step step;
+        String stepJoin = cleanText(st["join"] | "", 8);
+        step.join = knownJoin(stepJoin) ? stepJoin : b.join;
+        if (!readConds(st["when"], step.when, b.name, err)) return false;
+        if (!readConds(st["reset"], step.reset, b.name, err)) return false;
+        if (!readActs(st["then"], step.thenDo, b.name, err)) return false;
+        if (!readActs(st["else"], step.elseDo, b.name, err)) return false;
+        if (!st["layout"].isNull()) {
+          String tmp;
+          serializeJson(st["layout"], tmp);
+          step.layoutJson = tmp;
+        }
+        b.steps.push_back(step);
+      }
+      if (!b.steps.empty()) {
+        if (b.steps[0].join == "rs" && b.steps[0].reset.empty()) b.steps[0].reset = b.reset;
+        b.join = b.steps[0].join;
+        b.when = b.steps[0].when;
+        b.reset = b.steps[0].reset;
+        b.thenDo = b.steps[0].thenDo;
+        b.elseDo = b.steps[0].elseDo;
+      } else {
+        Step step;
+        step.join = b.join;
+        step.when = b.when;
+        step.reset = b.reset;
+        step.thenDo = b.thenDo;
+        step.elseDo = b.elseDo;
+        b.steps.push_back(step);
+      }
+      int nodeCount = 0;
+      for (JsonObject n : item["graph"]["nodes"].as<JsonArray>()) {
+        if (nodeCount++ >= 24) {
+          err = "„" + b.name + "“ má příliš mnoho bloků.";
+          return false;
+        }
+        GNode gn;
+        gn.id = cleanText(n["id"] | "", 16);
+        gn.kind = cleanText(n["kind"] | "", 8);
+        String gj = cleanText(n["join"] | "and", 16);
+        gn.join = knownJoin(gj) ? gj : "and";
+        gn.cardId = cleanText(n["cardId"] | "", 16);
+        gn.op = cleanText(n["op"] | "gt", 8);
+        gn.act = cleanText(n["act"] | "on", 8);
+        if (gn.act != "pwm" && gn.act != "on" && gn.act != "off" && gn.act != "own") gn.act = "on";
+        gn.value = clampRange(n["value"] | 0.0f, -1000, 10000);
+        gn.value2 = clampRange(n["value2"] | 0.0f, -1000, 10000);
+        gn.neg = n["not"] | false;
+        gn.x = (int)clampRange(n["x"] | 0, 0, 4000);
+        gn.y = (int)clampRange(n["y"] | 0, 0, 4000);
+        if (!gn.id.length()) continue;
+        b.gNodes.push_back(gn);
+      }
+      int edgeCount = 0;
+      for (JsonObject e : item["graph"]["edges"].as<JsonArray>()) {
+        if (edgeCount++ >= 40) {
+          err = "„" + b.name + "“ má příliš mnoho propojek.";
+          return false;
+        }
+        GEdge ge;
+        ge.id = cleanText(e["id"] | "", 16);
+        ge.from = cleanText(e["from"] | "", 16);
+        ge.fromPort = cleanText(e["fromPort"] | "out", 8);
+        ge.to = cleanText(e["to"] | "", 16);
+        ge.toPort = cleanText(e["toPort"] | "in", 8);
+        if (!ge.from.length() || !ge.to.length()) continue;
+        b.gEdges.push_back(ge);
+      }
     }
 
     PinUse use = pinUse(b);
@@ -433,6 +560,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pin = item["pin"] | -1;
       b.pin2 = use == PinUse::I2c ? (item["pin2"] | -1) : -1;
     }
+    if (b.kind == Kind::BoardRgb) b.pin = 48;
 
     if (b.kind == Kind::PwmMap && !(b.inMax > b.inMin)) {
       err = "„" + b.name + "“ má horní teplotu nižší než spodní.";
@@ -442,10 +570,64 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     index++;
   }
 
+  {
+    static const int kBoardPin = 48;
+    bool haveRgb = false;
+    for (auto &b : next.blocks) if (b.kind == Kind::BoardRgb) haveRgb = true;
+  std::vector<String> dropIds;
+  bool converted = false;
+  for (auto &b : next.blocks) {
+    if (b.pin != kBoardPin) continue;
+    if (b.kind != Kind::PwmCurve && b.kind != Kind::PwmMap) continue;
+    if (haveRgb) {
+      dropIds.push_back(b.id);
+      continue;
+    }
+    if (!converted) {
+      int ch = (int)clampRange(b.manualValue / 100.0f * 255.0f, 0, 255);
+      b.kind = Kind::BoardRgb;
+      b.pin = kBoardPin;
+      b.rgbR = ch;
+      b.rgbG = ch;
+      b.rgbB = ch;
+      b.rgbBrightness = 100;
+      b.rgbEffect = "solid";
+      b.rgbBlinkMs = 500;
+      b.manual = true;
+      if (b.appearance == "graf" || b.appearance == "cislo" || b.appearance == "posuvnik") b.appearance = "swatch";
+      haveRgb = true;
+      converted = true;
+    } else {
+      dropIds.push_back(b.id);
+    }
+  }
+  if (!dropIds.empty()) {
+    next.blocks.erase(
+      std::remove_if(next.blocks.begin(), next.blocks.end(), [&](const Block &blk) {
+        for (auto &id : dropIds) if (blk.id == id) return true;
+        return false;
+      }),
+      next.blocks.end());
+    for (auto &g : next.blocks) {
+      if (g.kind != Kind::PwmGroup) continue;
+      g.members.erase(
+        std::remove_if(g.members.begin(), g.members.end(), [&](const String &mid) {
+          for (auto &id : dropIds) if (mid == id) return true;
+          return false;
+        }),
+        g.members.end());
+    }
+  }
+  }
+
   int busSda = -2;
   int busScl = -2;
   String busName;
   for (auto &b : next.blocks) {
+    if ((b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) && b.pin == 48) {
+      err = "GPIO 48 je jen pro signalní LED desky (board_rgb).";
+      return false;
+    }
     PinUse use = pinUse(b);
     if (use == PinUse::None) continue;
     if (!pinOk(b.pin)) {
@@ -508,6 +690,19 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     }
   }
   for (auto &b : next.blocks) {
+    if (b.kind != Kind::PwmGroup) continue;
+    for (auto &mid : b.members) {
+      bool found = false;
+      for (auto &other : next.blocks) {
+        if (other.id == mid && (other.kind == Kind::PwmCurve || other.kind == Kind::PwmMap)) found = true;
+      }
+      if (!found) {
+        err = "„" + b.name + "“ má neplatný kanál.";
+        return false;
+      }
+    }
+  }
+  for (auto &b : next.blocks) {
     if (b.kind != Kind::Rule) continue;
     const std::vector<Cond> *conds[2] = {&b.when, &b.reset};
     for (auto *list : conds) {
@@ -522,6 +717,39 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       }
     }
     const std::vector<Act> *lists[2] = {&b.thenDo, &b.elseDo};
+    for (auto &step : b.steps) {
+      for (auto &c : step.reset) {
+        if (!c.id.length()) continue;
+        bool found = false;
+        for (auto &other : next.blocks) if (other.id == c.id) found = true;
+        if (!found) {
+          err = "„" + b.name + "“ odkazuje na neznámou kartu.";
+          return false;
+        }
+      }
+      for (auto &c : step.when) {
+        if (!c.id.length()) continue;
+        bool found = false;
+        for (auto &other : next.blocks) if (other.id == c.id) found = true;
+        if (!found) {
+          err = "„" + b.name + "“ odkazuje na neznámou kartu.";
+          return false;
+        }
+      }
+      const std::vector<Act> *more[2] = {&step.thenDo, &step.elseDo};
+      for (auto *list : more) {
+        for (auto &a : *list) {
+          if (!a.id.length()) continue;
+          const Block *target = nullptr;
+          for (auto &other : next.blocks) if (other.id == a.id) target = &other;
+          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule);
+          if (!writable) {
+            err = "„" + b.name + "“ může nastavit jen světlo nebo spínač.";
+            return false;
+          }
+        }
+      }
+    }
     for (auto *list : lists) {
       for (auto &a : *list) {
         if (!a.id.length()) continue;
@@ -547,6 +775,11 @@ String configToJson(const AppConfig &cfg) {
   JsonObject wifi = doc["wifi"].to<JsonObject>();
   wifi["ssid"] = cfg.ssid;
   wifi["password"] = cfg.pass;
+  wifi["static"] = cfg.wifiStatic;
+  wifi["ip"] = cfg.wifiIp;
+  wifi["gateway"] = cfg.wifiGateway;
+  wifi["mask"] = cfg.wifiMask;
+  wifi["dns"] = cfg.wifiDns;
   JsonArray blocks = doc["blocks"].to<JsonArray>();
   for (auto &b : cfg.blocks) {
     JsonObject o = blocks.add<JsonObject>();
@@ -581,6 +814,19 @@ String configToJson(const AppConfig &cfg) {
       o["inMax"] = b.inMax;
       o["outMin"] = b.outMin;
       o["outMax"] = b.outMax;
+    }
+    if (b.kind == Kind::BoardRgb) {
+      o["r"] = b.rgbR;
+      o["g"] = b.rgbG;
+      o["b"] = b.rgbB;
+      o["brightness"] = b.rgbBrightness;
+      o["rgbEffect"] = b.rgbEffect;
+      o["rgbBlinkMs"] = b.rgbBlinkMs;
+      o["manual"] = true;
+    }
+    if (b.kind == Kind::PwmGroup || b.kind == Kind::Display) {
+      JsonArray mem = o["members"].to<JsonArray>();
+      for (auto &mid : b.members) mem.add(mid);
     }
     if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat) {
       o["activeLow"] = b.activeLow;
@@ -634,6 +880,46 @@ String configToJson(const AppConfig &cfg) {
       };
       writeActs(o["then"].to<JsonArray>(), b.thenDo);
       writeActs(o["else"].to<JsonArray>(), b.elseDo);
+      JsonArray steps = o["steps"].to<JsonArray>();
+      for (auto &step : b.steps) {
+        JsonObject st = steps.add<JsonObject>();
+        st["join"] = step.join.length() ? step.join : b.join;
+        writeConds(st["when"].to<JsonArray>(), step.when);
+        writeConds(st["reset"].to<JsonArray>(), step.reset);
+        writeActs(st["then"].to<JsonArray>(), step.thenDo);
+        writeActs(st["else"].to<JsonArray>(), step.elseDo);
+        if (step.layoutJson.length()) {
+          JsonDocument lay;
+          if (!deserializeJson(lay, step.layoutJson)) st["layout"] = lay.as<JsonObject>();
+        }
+      }
+      if (!b.gNodes.empty()) {
+        JsonObject graph = o["graph"].to<JsonObject>();
+        JsonArray nodes = graph["nodes"].to<JsonArray>();
+        for (auto &n : b.gNodes) {
+          JsonObject no = nodes.add<JsonObject>();
+          no["id"] = n.id;
+          no["kind"] = n.kind;
+          no["join"] = n.join;
+          no["cardId"] = n.cardId;
+          no["op"] = n.op;
+          no["act"] = n.act;
+          no["value"] = n.value;
+          no["value2"] = n.value2;
+          no["not"] = n.neg;
+          no["x"] = n.x;
+          no["y"] = n.y;
+        }
+        JsonArray edges = graph["edges"].to<JsonArray>();
+        for (auto &e : b.gEdges) {
+          JsonObject eo = edges.add<JsonObject>();
+          eo["id"] = e.id;
+          eo["from"] = e.from;
+          eo["fromPort"] = e.fromPort;
+          eo["to"] = e.to;
+          eo["toPort"] = e.toPort;
+        }
+      }
     }
     if (b.kind == Kind::Thermostat) {
       o["input"] = b.input;

@@ -430,7 +430,9 @@ static float readDistance(bool l1) {
       vl53l1x.clearInterrupt();
     }
   }
-  if (mm < 20 || mm > 4000) return NAN;
+  // VL53L0X ~2–200 cm, VL53L1X delší dosah ~2–400 cm.
+  const int maxMm = l1 ? 4000 : 2000;
+  if (mm < 20 || mm > maxMm) return NAN;
   return mm / 10.0f;
 }
 
@@ -538,28 +540,31 @@ void sensorsPoll(uint32_t now) {
       float coef = 1.0f + 0.02f * (temp - 25.0f);
       if (coef < 0.1f) coef = 0.1f;
       float v = volts / coef;
+      // Gravity SEN0244 polynomial + TDS = EC/2; datasheet range 0–1000 ppm.
       float tds = (133.42f * v * v * v - 255.86f * v * v + 857.39f * v) * 0.5f * b.scale;
       if (tds < 0) tds = 0;
-      if (tds > 5000) tds = 5000;
+      if (tds > 1000) tds = 1000;
       r.value = tds;
       r.valid = true;
     } else if (b.source == "bh1750") {
       float lux = readBh();
       if (!isnan(lux) && lux >= 0) {
         r.value = lux * b.scale;
-        if (r.value > 200000) r.value = 200000;
+        if (r.value > 65535) r.value = 65535; // BH1750FVI datasheet
         r.valid = true;
       } else bhOk = false;
     } else if (b.source == "veml7700" && vemlOk) {
       float lux = veml.readLux();
       if (!isnan(lux) && lux >= 0) {
         r.value = lux * b.scale;
-        if (r.value > 200000) r.value = 200000;
+        if (r.value > 140000) r.value = 140000; // VEML7700 datasheet
         r.valid = true;
       } else vemlOk = false;
     } else if (b.source == "vl53l0x" || b.source == "vl53l1x") {
       float cm = readDistance(b.source == "vl53l1x");
       if (!isnan(cm)) {
+        if (b.source == "vl53l0x" && cm > 200) cm = 200;
+        if (b.source == "vl53l1x" && cm > 400) cm = 400;
         r.value = cm;
         r.valid = true;
       }

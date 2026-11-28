@@ -184,4 +184,142 @@ assert.equal(dimmed.motor.output, true);
 const morning = evaluate(back, 9 * 3600, 0, {});
 assert.equal(morning.pwm1.out, 50);
 
+const chain = structuredClone(linked);
+const chainRule = chain.blocks.find((b) => b.id === "r1");
+chainRule.steps = [
+  { when: [{ id: "temp1", op: "gt", value: 26, not: false }], then: [{ id: "motor", act: "on" }], else: [] },
+  { when: [{ id: "motor", op: "on", not: false }, { id: "temp1", op: "gt", value: 26, not: false }], then: [{ id: "pwm1", act: "pwm", value: 40 }], else: [] }
+];
+assert.equal(validate(chain), "");
+const up = evaluate(chain, 12 * 3600, 30, {});
+assert.equal(up.motor.output, true);
+assert.equal(up.pwm1.out, 40);
+const down = evaluate(chain, 12 * 3600, 0, {});
+assert.equal(down.motor.output, false);
+assert.equal(down.pwm1.out, 100);
+
+const pairs = structuredClone(linked);
+const pairRule = pairs.blocks.find((b) => b.id === "r1");
+pairRule.join = "or";
+pairRule.when = [
+  { id: "temp1", op: "gt", value: 26, not: false },
+  { id: "temp1", op: "lt", value: 22, not: false }
+];
+pairRule.then = [
+  { id: "motor", act: "on" },
+  { id: "pwm1", act: "pwm", value: 40 }
+];
+pairRule.else = [];
+pairRule.steps = [{ when: pairRule.when, then: pairRule.then, else: [] }];
+const pairHot = evaluate(pairs, 12 * 3600, 30, {});
+assert.equal(pairHot.motor.output, true);
+assert.equal(pairHot.pwm1.out, 100);
+const pairCold = evaluate(pairs, 12 * 3600, 90, {});
+assert.equal(pairCold.motor.output, false);
+assert.equal(pairCold.pwm1.out, 40);
+
+const own = structuredClone(linked);
+const ownRule = own.blocks.find((b) => b.id === "r1");
+ownRule.join = "or";
+ownRule.steps = [
+  {
+    join: "and",
+    when: [
+      { id: "temp1", op: "gt", value: 26, not: false },
+      { id: "motor", op: "on", not: false }
+    ],
+    then: [{ id: "pwm1", act: "pwm", value: 10 }],
+    else: [{ id: "pwm1", act: "pwm", value: 90 }]
+  },
+  {
+    join: "or",
+    when: [{ id: "temp1", op: "gt", value: 26, not: false }],
+    then: [{ id: "motor", act: "on" }],
+    else: [{ id: "motor", act: "off" }]
+  }
+];
+const ownHot = evaluate(own, 12 * 3600, 30, {});
+assert.equal(ownHot.pwm1.out, 90);
+assert.equal(ownHot.motor.output, true);
+
+const branch = structuredClone(linked);
+const br = branch.blocks.find((b) => b.id === "r1");
+br.graph = {
+  nodes: [
+    { id: "c1", kind: "cond", cardId: "temp1", op: "gt", value: 26, not: false, x: 0, y: 0 },
+    { id: "g1", kind: "gate", join: "and", x: 200, y: 0 },
+    { id: "g2", kind: "gate", join: "or", x: 200, y: 120 },
+    { id: "a1", kind: "act", cardId: "motor", act: "on", value: 0, x: 400, y: 0 },
+    { id: "a2", kind: "act", cardId: "pwm1", act: "pwm", value: 40, x: 400, y: 120 }
+  ],
+  edges: [
+    { id: "e1", from: "c1", fromPort: "out", to: "g1", toPort: "in" },
+    { id: "e2", from: "g1", fromPort: "yes", to: "a1", toPort: "in" },
+    { id: "e3", from: "g1", fromPort: "no", to: "g2", toPort: "in" },
+    { id: "e4", from: "g2", fromPort: "yes", to: "a2", toPort: "in" }
+  ]
+};
+assert.equal(validate(branch), "");
+const branchHot = evaluate(branch, 12 * 3600, 30, {});
+assert.equal(branchHot.motor.output, true);
+assert.equal(branchHot.pwm1.out, 100);
+const branchCool = evaluate(branch, 12 * 3600, 0, {});
+assert.equal(branchCool.motor.output, false);
+assert.equal(branchCool.pwm1.out, 40);
+
+const multiAnd = structuredClone(linked);
+const ma = multiAnd.blocks.find((b) => b.id === "r1");
+ma.graph = {
+  nodes: [
+    { id: "c1", kind: "cond", cardId: "temp1", op: "gt", value: 26, not: false, x: 0, y: 0 },
+    { id: "c2", kind: "cond", cardId: "temp1", op: "lt", value: 40, not: false, x: 0, y: 100 },
+    { id: "g1", kind: "gate", join: "and", x: 220, y: 40 },
+    { id: "a1", kind: "act", cardId: "motor", act: "on", value: 0, x: 420, y: 40 }
+  ],
+  edges: [
+    { id: "e1", from: "c1", fromPort: "out", to: "g1", toPort: "in" },
+    { id: "e2", from: "c2", fromPort: "out", to: "g1", toPort: "in" },
+    { id: "e3", from: "g1", fromPort: "yes", to: "a1", toPort: "in" }
+  ]
+};
+assert.equal(validate(multiAnd), "");
+assert.equal(evaluate(multiAnd, 12 * 3600, 30, {}).motor.output, true);
+assert.equal(evaluate(multiAnd, 12 * 3600, 10, {}).motor.output, false);
+assert.equal(evaluate(multiAnd, 12 * 3600, 45, {}).motor.output, false);
+
+const tonCfg = structuredClone(linked);
+const tr = tonCfg.blocks.find((b) => b.id === "r1");
+tr.graph = {
+  nodes: [
+    { id: "c1", kind: "cond", cardId: "temp1", op: "gt", value: 26, not: false, x: 0, y: 0 },
+    { id: "g1", kind: "gate", join: "ton", value: 2, x: 200, y: 0 },
+    { id: "a1", kind: "act", cardId: "motor", act: "on", value: 0, x: 400, y: 0 }
+  ],
+  edges: [
+    { id: "e1", from: "c1", fromPort: "out", to: "g1", toPort: "in" },
+    { id: "e2", from: "g1", fromPort: "yes", to: "a1", toPort: "in" }
+  ]
+};
+const tonMem = {};
+assert.equal(evaluate(tonCfg, 12 * 3600, 30, tonMem).motor.output, false);
+assert.equal(evaluate(tonCfg, 12 * 3600, 32.5, tonMem).motor.output, true);
+
+const inter = structuredClone(linked);
+const ir = inter.blocks.find((b) => b.id === "r1");
+ir.graph = {
+  nodes: [
+    { id: "c1", kind: "cond", cardId: "temp1", op: "gt", value: 26, not: false, x: 0, y: 0 },
+    { id: "c2", kind: "cond", cardId: "temp1", op: "lt", value: 25, not: false, x: 0, y: 80 },
+    { id: "g1", kind: "gate", join: "interlock", x: 220, y: 40 },
+    { id: "a1", kind: "act", cardId: "motor", act: "on", value: 0, x: 420, y: 40 }
+  ],
+  edges: [
+    { id: "e1", from: "c1", fromPort: "out", to: "g1", toPort: "in" },
+    { id: "e2", from: "c2", fromPort: "out", to: "g1", toPort: "in" },
+    { id: "e3", from: "g1", fromPort: "yes", to: "a1", toPort: "in" }
+  ]
+};
+assert.equal(evaluate(inter, 12 * 3600, 30, {}).motor.output, true);
+assert.equal(evaluate(inter, 12 * 3600, 5, {}).motor.output, true);
+
 console.log("logic ok");

@@ -1,11 +1,10 @@
 export const CURVE_W = 1000;
 export const CURVE_H = 300;
 
-export const USABLE = [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47, 48];
+export const BOARD_RGB_PIN = 48;
 
-export const PIN_NOTES = {
-  48: "RGB LED desky"
-};
+/** Volné GPIO pro běžné výstupy a čidla — vestavěná WS2812 (48) je jen u board_rgb. */
+export const USABLE = [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47];
 
 export const LOOKS = {
   pwm_curve: [
@@ -42,6 +41,13 @@ export const LOOKS = {
   ],
   rule: [
     { id: "veta", name: "Věta" }
+  ],
+  pwm_group: [
+    { id: "kanaly", name: "Kanály" }
+  ],
+  board_rgb: [
+    { id: "swatch", name: "Barva" },
+    { id: "kompakt", name: "Kompakt" }
   ]
 };
 
@@ -107,6 +113,26 @@ export const PRESETS = [
       points: [
         { t: 0, v: 50 }
       ]
+    }
+  },
+  {
+    id: "board-rgb",
+    group: "Signál",
+    name: "Signalní LED desky",
+    text: "Samostatný signalizační NeoPixel na desce — barvy R/G/B, blikání. Není PWM osvětlení.",
+    block: {
+      kind: "board_rgb",
+      name: "Signalní LED",
+      appearance: "swatch",
+      pin: BOARD_RGB_PIN,
+      r: 64,
+      g: 128,
+      b: 255,
+      brightness: 100,
+      rgbEffect: "solid",
+      rgbBlinkMs: 500,
+      manual: true,
+      pinned: true
     }
   },
   {
@@ -307,87 +333,101 @@ export const PRESETS = [
     id: "ph",
     group: "Čidla",
     name: "pH",
-    text: "Analogový modul PH-4502C. V nastavení jsou napětí při pH 4 a pH 7. Pin nech na GPIO 1–10.",
+    text: "PH-4502C: Po 0–5 V, pH 0–14. Kalibrace dvěma body (napětí v pufru pH 4 a pH 7). Pin Po na GPIO 1–10.",
     block: sensorBlock("pH", "ph", 1, { v4: 3, v7: 2.5, kh: 0 })
   },
   {
     id: "tds",
     group: "Čidla",
     name: "TDS",
-    text: "Analogový TDS v ppm. Koeficient bývá 1. Teplota se bere z teploměru, jinak 25 °C.",
+    text: "Gravity SEN0244: 0–1000 ppm (±10 % F.S. @ 25 °C), výstup 0–2,3 V. Kalibrace koeficientem k (typicky 707 ppm). Teplota z teploměru, jinak 25 °C.",
     block: sensorBlock("TDS", "tds", 2, { scale: 1 })
   },
   {
     id: "ntc",
     group: "Čidla",
     name: "Teplota modulu pH",
-    text: "NTC 10 kΩ z vývodu To na modulu pH. Pin nech na GPIO 1–10.",
+    text: "NTC 10 kΩ / β≈3950 z vývodu To na PH-4502C. Rozsah cca −20…80 °C. Pin na GPIO 1–10.",
     block: sensorBlock("Teplota modulu", "ntc", 10, { metric: "temp" })
   },
   {
     id: "bh1750",
     group: "Čidla",
     name: "BH1750 světlo",
-    text: "Osvětlení v luxech. I2C adresa 0x23 nebo 0x5C.",
+    text: "BH1750FVI: 1–65535 lx (I2C 0x23/0x5C). Násobič jen pro korekci okénka.",
     block: sensorBlock("Světlo", "bh1750", 8, { pin2: 9, scale: 1 })
   },
   {
     id: "veml7700",
     group: "Čidla",
     name: "VEML7700 světlo",
-    text: "Osvětlení v luxech. I2C adresa 0x10.",
+    text: "VEML7700: 0–140000 lx (I2C 0x10). Násobič jen pro korekci okénka.",
     block: sensorBlock("Světlo VEML", "veml7700", 8, { pin2: 9, scale: 1 })
   },
   {
     id: "vl53l0x",
     group: "Čidla",
     name: "VL53L0X vzdálenost",
-    text: "Vzdálenost v centimetrech. I2C 0x29. Na sběrnici může být jen jedno ToF čidlo.",
+    text: "VL53L0X: ToF cca 2–200 cm (I2C 0x29). Na sběrnici jen jedno ToF čidlo.",
     block: sensorBlock("Vzdálenost", "vl53l0x", 8, { pin2: 9 })
   },
   {
     id: "vl53l1x",
     group: "Čidla",
     name: "VL53L1X vzdálenost",
-    text: "Vzdálenost v centimetrech, delší dosah. I2C 0x29.",
+    text: "VL53L1X: ToF delší dosah cca 2–400 cm (I2C 0x29).",
     block: sensorBlock("Vzdálenost L1", "vl53l1x", 8, { pin2: 9 })
   },
   {
     id: "as7341",
     group: "Čidla",
     name: "AS7341 PAR",
-    text: "PAR v µmol/m²/s ze spektrálního čidla, I2C 0x39. Koeficient doladíš podle metru.",
+    text: "AS7341 (I2C 0x39): spektrum → odhad PAR (µmol/m²/s). Násobič srovnej s PAR metrem.",
     block: sensorBlock("PAR", "as7341", 8, { pin2: 9, scale: 1 })
   },
   {
     id: "oled",
     group: "Displej",
     name: "OLED 128×64",
-    text: "Malý displej na I2C, adresa 0x3C. Vypisuje připnutá čidla. Velký panel 800×480 bere jen jako inspiraci, na téhle desce neběží.",
+    text: "Malý displej na I2C, adresa 0x3C. Vybereš, které karty má ukazovat (až 7 řádků).",
     block: {
       kind: "display",
       name: "Displej",
       appearance: "cislo",
       pin: 8,
       pin2: 9,
-      source: "ssd1306"
+      source: "ssd1306",
+      members: []
     }
   },
   {
     id: "link",
     group: "Automatizace",
-    name: "Když se stane",
-    text: "Když se něco stane, udělej toto. Jinak udělej tamto. Umí si i pamatovat, že už se to stalo.",
+    name: "Automatizace",
+    text: "Jedna pojmenovaná věc. Třeba pH nad 7,2 otevře ventil CO2 a pokles ho zavře.",
     block: {
       kind: "rule",
-      name: "Když se stane",
+      name: "Automatizace",
       appearance: "veta",
       pin: -1,
       join: "and",
-      when: [{ id: "", op: "gt", value: 26, not: false }],
+      when: [{ id: "", op: "gt", value: 7.2, not: false }],
       reset: [],
-      then: [{ id: "", act: "pwm", value: 50 }],
-      else: [{ id: "", act: "pwm", value: 100 }]
+      then: [{ id: "", act: "on", value: 0 }],
+      else: [{ id: "", act: "off", value: 0 }]
+    }
+  },
+  {
+    id: "pwm-group",
+    group: "Výstupy",
+    name: "Skupina světel PWM",
+    text: "Jedna karta pro více kanálů — uvidíš jméno, GPIO a aktuální %. Samotné kanály nejdřív přidej jako denní křivku / ruční PWM.",
+    block: {
+      kind: "pwm_group",
+      name: "Osvětlení",
+      appearance: "kanaly",
+      pin: -1,
+      members: []
     }
   }
 ];
@@ -439,9 +479,101 @@ export function minutesFromTime(value) {
   return h * 60 + m;
 }
 
+export function scaleBoardRgb(block) {
+  const br = clamp(Number(block && block.brightness != null ? block.brightness : 100), 0, 100);
+  const k = br / 100;
+  return {
+    r: Math.round(clamp(Number(block && block.r) || 0, 0, 255) * k),
+    g: Math.round(clamp(Number(block && block.g) || 0, 0, 255) * k),
+    b: Math.round(clamp(Number(block && block.b) || 0, 0, 255) * k),
+    brightness: br
+  };
+}
+
+const BOARD_RGB_FX = new Set(["solid", "blink", "breathe", "off"]);
+
+export function boardRgbEffective(block, simSeconds) {
+  const base = scaleBoardRgb(block);
+  const fx = BOARD_RGB_FX.has(block && block.rgbEffect) ? block.rgbEffect : "solid";
+  if (fx === "off") return { r: 0, g: 0, b: 0, brightness: base.brightness };
+  if (fx === "blink") {
+    const ms = Math.round(clamp(Number(block.rgbBlinkMs) || 500, 100, 10000));
+    const on = Math.floor((Number(simSeconds) || 0) * 1000 / ms) % 2 === 0;
+    return on ? base : { r: 0, g: 0, b: 0, brightness: base.brightness };
+  }
+  if (fx === "breathe") {
+    const period = Math.max(0.4, (Number(block.rgbBlinkMs) || 500) * 2 / 1000);
+    const t = (Number(simSeconds) || 0) % period;
+    const scale = 0.5 + 0.5 * Math.sin((t / period) * Math.PI * 2);
+    return {
+      r: Math.round(base.r * scale),
+      g: Math.round(base.g * scale),
+      b: Math.round(base.b * scale),
+      brightness: base.brightness
+    };
+  }
+  return base;
+}
+
+function pwmOn48ToBoardRgb(block) {
+  const v = clamp(Number(block.manualValue) || 50, 0, 100);
+  const ch = Math.round((v / 100) * 255);
+  let appearance = block.appearance;
+  if (appearance === "graf" || appearance === "cislo" || appearance === "posuvnik") appearance = "swatch";
+  return {
+    kind: "board_rgb",
+    pin: BOARD_RGB_PIN,
+    r: ch,
+    g: ch,
+    b: ch,
+    brightness: 100,
+    rgbEffect: "solid",
+    rgbBlinkMs: 500,
+    manual: true,
+    appearance: appearance || "swatch"
+  };
+}
+
+export function migrateConfig(config) {
+  if (!config || !Array.isArray(config.blocks)) return false;
+  const pwmOn48 = config.blocks.filter(
+    (b) => (b.kind === "pwm_curve" || b.kind === "pwm_map") && Number(b.pin) === BOARD_RGB_PIN
+  );
+  if (!pwmOn48.length) return false;
+  let changed = false;
+  const haveRgb = config.blocks.some((b) => b.kind === "board_rgb");
+  const dropIds = new Set();
+  if (!haveRgb) {
+    Object.assign(pwmOn48[0], pwmOn48ToBoardRgb(pwmOn48[0]));
+    changed = true;
+    for (let i = 1; i < pwmOn48.length; i++) dropIds.add(pwmOn48[i].id);
+  } else {
+    for (const b of pwmOn48) dropIds.add(b.id);
+  }
+  if (dropIds.size) {
+    config.blocks = config.blocks.filter((b) => !dropIds.has(b.id));
+    changed = true;
+  }
+  for (const b of config.blocks) {
+    if (b.kind !== "pwm_group" || !Array.isArray(b.members)) continue;
+    const next = b.members.filter((mid) => !dropIds.has(mid));
+    if (next.length !== b.members.length) {
+      b.members = next;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function rgbToHex(r, g, b) {
+  const h = (n) => Math.round(clamp(n, 0, 255)).toString(16).padStart(2, "0");
+  return "#" + h(r) + h(g) + h(b);
+}
+
 export function pinRole(block) {
   if (!block) return "none";
-  if (block.kind === "rule") return "none";
+  if (block.kind === "rule" || block.kind === "pwm_group") return "none";
+  if (block.kind === "board_rgb") return "exclusive";
   if (block.kind === "display") return "i2c";
   if (block.kind === "temperature") return block.source === "ds18b20" ? "exclusive" : "none";
   if (block.kind === "sensor") {
@@ -470,18 +602,67 @@ export function isValueSource(block) {
 }
 
 export function unitOf(block) {
-  if (!block) return "";
-  if (block.metric === "hum") return "%";
-  switch (block.source) {
-    case "ph": return "pH";
-    case "tds": return "ppm";
-    case "bh1750":
-    case "veml7700": return "lx";
-    case "vl53l0x":
-    case "vl53l1x": return "cm";
-    case "as7341": return "µmol";
-    default: return block.kind === "display" ? "" : "°C";
+  return watchProfile(block).unit;
+}
+
+/** Limits/units/ops from each sensor datasheet or block kind — do not invent free ranges. */
+export function watchProfile(block) {
+  const none = { mode: "none", unit: "", min: 0, max: 100, step: 0.1, def: 0, def2: 1, ops: "none", label: "Hodnota" };
+  if (!block) return none;
+  if (block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" || block.kind === "rule") {
+    return { mode: "binary", unit: "", min: 0, max: 1, step: 1, def: 1, def2: 0, ops: "binary", label: "Stav" };
   }
+  if (block.kind === "pwm_curve" || block.kind === "pwm_map") {
+    return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Jas" };
+  }
+  if (block.kind === "display") return none;
+  if (block.kind === "sensor" && block.metric === "hum") {
+    if (block.source === "dht11") {
+      return { mode: "number", unit: "%", min: 20, max: 90, step: 1, def: 50, def2: 70, ops: "number", label: "Vlhkost" };
+    }
+    return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 70, ops: "number", label: "Vlhkost" };
+  }
+  if (block.kind === "sensor") {
+    switch (block.source) {
+      case "ph":
+        return { mode: "number", unit: "pH", min: 0, max: 14, step: 0.01, def: 7, def2: 7.5, ops: "number", label: "pH" };
+      case "tds":
+        return { mode: "number", unit: "ppm", min: 0, max: 1000, step: 1, def: 400, def2: 700, ops: "number", label: "TDS" };
+      case "bh1750":
+        return { mode: "number", unit: "lx", min: 0, max: 65535, step: 1, def: 300, def2: 1000, ops: "number", label: "Osvětlení" };
+      case "veml7700":
+        return { mode: "number", unit: "lx", min: 0, max: 140000, step: 1, def: 300, def2: 1000, ops: "number", label: "Osvětlení" };
+      case "vl53l0x":
+        return { mode: "number", unit: "cm", min: 2, max: 200, step: 0.1, def: 30, def2: 100, ops: "number", label: "Vzdálenost" };
+      case "vl53l1x":
+        return { mode: "number", unit: "cm", min: 2, max: 400, step: 0.1, def: 50, def2: 200, ops: "number", label: "Vzdálenost" };
+      case "as7341":
+        return { mode: "number", unit: "µmol", min: 0, max: 4000, step: 1, def: 100, def2: 500, ops: "number", label: "PAR" };
+      case "dht11":
+        return { mode: "number", unit: "°C", min: 0, max: 50, step: 0.1, def: 25, def2: 28, ops: "number", label: "Teplota" };
+      case "dht22":
+        return { mode: "number", unit: "°C", min: -40, max: 80, step: 0.1, def: 25, def2: 28, ops: "number", label: "Teplota" };
+      case "sht31":
+        return { mode: "number", unit: "°C", min: -40, max: 125, step: 0.1, def: 25, def2: 28, ops: "number", label: "Teplota" };
+      case "ntc":
+        return { mode: "number", unit: "°C", min: -20, max: 80, step: 0.1, def: 25, def2: 28, ops: "number", label: "Teplota" };
+      default:
+        break;
+    }
+  }
+  if (block.kind === "temperature" || isTempSource(block)) {
+    if (block.source === "ds18b20") {
+      return { mode: "number", unit: "°C", min: -55, max: 125, step: 0.1, def: 25, def2: 28, ops: "number", label: "Teplota" };
+    }
+    return { mode: "number", unit: "°C", min: -40, max: 125, step: 0.1, def: 25, def2: 28, ops: "number", label: "Teplota" };
+  }
+  return none;
+}
+
+export function canWatchNumeric(block) {
+  if (!block) return false;
+  const p = watchProfile(block);
+  return p.mode === "number";
 }
 
 export function sourceLabel(block) {
@@ -616,7 +797,8 @@ export function curvePath(points) {
 export function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
-  const kinds = new Set(["pwm_curve", "pwm_map", "digital_out", "digital_schedule", "temperature", "thermostat", "sensor", "display", "rule"]);
+  const kinds = new Set(["pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "temperature", "thermostat", "sensor", "display", "rule"]);
+  let boardRgbCount = 0;
   const sensorSources = new Set(["dht11", "dht22", "sht31", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"]);
   const ids = new Set();
   const exclusive = new Map();
@@ -627,12 +809,28 @@ export function validate(config) {
     ids.add(b.id);
     if (!b.name || !String(b.name).trim()) return "Prvek nemá název.";
     if (!kinds.has(b.kind)) return "Neznámý typ prvku.";
+    if (b.kind === "board_rgb") {
+      boardRgbCount += 1;
+      if (boardRgbCount > 1) return "Vestavěnou RGB LED lze mít jen jednou.";
+      b.pin = BOARD_RGB_PIN;
+      b.r = Math.round(clamp(Number(b.r) || 0, 0, 255));
+      b.g = Math.round(clamp(Number(b.g) || 0, 0, 255));
+      b.b = Math.round(clamp(Number(b.b) || 0, 0, 255));
+      b.brightness = Math.round(clamp(Number(b.brightness != null ? b.brightness : 100), 0, 100));
+      b.rgbEffect = BOARD_RGB_FX.has(b.rgbEffect) ? b.rgbEffect : "solid";
+      b.rgbBlinkMs = Math.round(clamp(Number(b.rgbBlinkMs) || 500, 100, 10000));
+      b.manual = true;
+    }
+    if ((b.kind === "pwm_curve" || b.kind === "pwm_map") && Number(b.pin) === BOARD_RGB_PIN) {
+      return "GPIO 48 je jen pro prvek Signalní LED desky (katalog Signál) — ne pro PWM.";
+    }
     if (b.kind === "sensor" && !sensorSources.has(b.source)) return "Neznámé čidlo u „" + b.name + "“.";
     if (b.kind === "display" && b.source && b.source !== "ssd1306") return "Neznámý displej u „" + b.name + "“.";
     const role = pinRole(b);
     if (role !== "none") {
       const pin = Number(b.pin);
-      if (!USABLE.includes(pin)) return "GPIO " + b.pin + " u „" + b.name + "“ nelze použít.";
+      const pinOk = b.kind === "board_rgb" ? pin === BOARD_RGB_PIN : USABLE.includes(pin);
+      if (!pinOk) return "GPIO " + b.pin + " u „" + b.name + "“ nelze použít.";
       if (role === "i2c") {
         const scl = Number(b.pin2);
         if (!USABLE.includes(scl)) return "SCL u „" + b.name + "“ nelze použít.";
@@ -658,6 +856,25 @@ export function validate(config) {
     }
     if (b.kind === "pwm_curve" && (b.points || []).length > 48) return "Příliš mnoho bodů křivky.";
     if (b.kind === "digital_schedule" && (b.windows || []).length > 24) return "Příliš mnoho intervalů.";
+    if (b.kind === "pwm_group") {
+      const members = Array.isArray(b.members) ? b.members : [];
+      if (members.length > 12) return "„" + b.name + "“ má příliš mnoho kanálů.";
+      for (const mid of members) {
+        const m = config.blocks.find((x) => x.id === mid);
+        if (!m || (m.kind !== "pwm_curve" && m.kind !== "pwm_map")) {
+          return "„" + b.name + "“ má neplatný kanál.";
+        }
+      }
+    }
+    if (b.kind === "display") {
+      const members = Array.isArray(b.members) ? b.members : [];
+      if (members.length > 7) return "OLED má nejvýše 7 řádků.";
+      const ok = new Set(["temperature", "sensor", "pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "thermostat"]);
+      for (const mid of members) {
+        const m = config.blocks.find((x) => x.id === mid);
+        if (!m || !ok.has(m.kind)) return "OLED má neplatný řádek.";
+      }
+    }
   }
   if (bus && (exclusive.has(bus.sda) || exclusive.has(bus.scl) || dhtPins.has(bus.sda) || dhtPins.has(bus.scl))) {
     return "GPIO sběrnice I2C je už použité jiným prvkem.";
@@ -667,16 +884,59 @@ export function validate(config) {
   }
   const ops = new Set(["gt", "lt", "gte", "lte", "eq", "on", "off"]);
   const acts = new Set(["pwm", "on", "off", "own"]);
+  const fns = new Set([
+    "and", "or", "xor", "nand", "nor", "not", "rs", "interlock",
+    "toggle", "rtrig", "ftrig",
+    "ton", "tof", "tp", "cycle", "sched", "astro", "ramp",
+    "hyst", "window", "calib", "smooth", "lut",
+    "seq", "ctu", "timeout", "failsafe", "hoa", "hours"
+  ]);
   for (const b of config.blocks) {
     if (b.kind !== "rule") continue;
-    if ((b.when || []).length > 8 || (b.reset || []).length > 8 || (b.then || []).length > 8 || (b.else || []).length > 8) return "„" + b.name + "“ má příliš mnoho řádků.";
-    const fns = new Set(["and", "or", "xor", "nand", "nor", "not", "rs"]);
     if (b.join && !fns.has(b.join)) return "„" + b.name + "“ má neznámou funkci.";
-    for (const row of [...(b.when || []), ...(b.reset || [])]) {
+    const graph = b.graph && Array.isArray(b.graph.nodes) ? b.graph : null;
+    if (graph) {
+      if (graph.nodes.length > 24) return "„" + b.name + "“ má příliš mnoho bloků.";
+      if ((graph.edges || []).length > 40) return "„" + b.name + "“ má příliš mnoho propojek.";
+      const nodeIds = new Set(graph.nodes.map((n) => n.id));
+      for (const n of graph.nodes) {
+        if (n.kind === "gate" && n.join && !fns.has(n.join)) return "„" + b.name + "“ má neznámou funkci.";
+        if (n.kind === "cond") {
+          if (n.cardId && !ids.has(n.cardId)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
+          if (n.op && !ops.has(n.op)) return "„" + b.name + "“ má neznámou podmínku.";
+        }
+        if (n.kind === "act") {
+          if (!n.cardId) continue;
+          if (!ids.has(n.cardId)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
+          const target = config.blocks.find((x) => x.id === n.cardId);
+          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule");
+          if (!writable) return "„" + b.name + "“ může nastavit jen světlo nebo spínač.";
+          if (n.act && !acts.has(n.act)) return "„" + b.name + "“ má neznámou akci.";
+        }
+      }
+      for (const e of graph.edges || []) {
+        if (!nodeIds.has(e.from) || !nodeIds.has(e.to)) return "„" + b.name + "“ má přerušenou propojku.";
+      }
+      continue;
+    }
+    const steps = Array.isArray(b.steps) && b.steps.length ? b.steps : [{ when: b.when, then: b.then, else: b.else }];
+    if (steps.length > 8) return "„" + b.name + "“ má příliš dlouhý řetěz.";
+    if ((b.reset || []).length > 8) return "„" + b.name + "“ má příliš mnoho řádků.";
+    for (const step of steps) {
+      if ((step.when || []).length > 8 || (step.reset || []).length > 8 || (step.then || []).length > 8 || (step.else || []).length > 8) return "„" + b.name + "“ má příliš mnoho řádků.";
+      if (step.join && !fns.has(step.join)) return "„" + b.name + "“ má neznámou funkci.";
+    }
+    const conds = [...(b.reset || [])];
+    const actions = [];
+    for (const step of steps) {
+      conds.push(...(step.when || []), ...(step.reset || []));
+      actions.push(...(step.then || []), ...(step.else || []));
+    }
+    for (const row of conds) {
       if (row.id && !ids.has(row.id)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
       if (row.op && !ops.has(row.op)) return "„" + b.name + "“ má neznámou podmínku.";
     }
-    for (const row of [...(b.then || []), ...(b.else || [])]) {
+    for (const row of actions) {
       if (!row.id) continue;
       if (!ids.has(row.id)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
       const target = config.blocks.find((x) => x.id === row.id);
@@ -688,8 +948,11 @@ export function validate(config) {
   return "";
 }
 
-export function evaluate(config, secondOfDay, simSeconds, memory) {
+export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
   const minute = secondOfDay / 60;
+  const pwmSim = opts && opts.pwmSim && opts.pwmSim.active ? opts.pwmSim : null;
+  const simIds = pwmSim && Array.isArray(pwmSim.ids) ? new Set(pwmSim.ids) : null;
+  const simMinute = pwmSim ? clamp(Number(pwmSim.minute) || 0, 0, 1439) : minute;
   const values = {};
   for (const b of config.blocks) {
     if (b.kind === "temperature") {
@@ -703,9 +966,24 @@ export function evaluate(config, secondOfDay, simSeconds, memory) {
   for (const b of config.blocks) {
     if (b.kind === "temperature" || b.kind === "sensor") {
       out[b.id] = values[b.id];
+    } else if (b.kind === "pwm_group") {
+      out[b.id] = { ready: true };
+    } else if (b.kind === "board_rgb") {
+      const c = boardRgbEffective(b, simSeconds);
+      out[b.id] = {
+        r: c.r,
+        g: c.g,
+        b: c.b,
+        brightness: c.brightness,
+        hex: rgbToHex(c.r, c.g, c.b),
+        manual: true,
+        rgbEffect: b.rgbEffect || "solid"
+      };
     } else if (b.kind === "pwm_curve") {
-      const manual = !!b.manual;
-      const value = clamp(manual ? Number(b.manualValue) || 0 : curveValue(b.points, minute), 0, 100);
+      const inSim = !!(simIds && simIds.has(b.id));
+      const useMinute = inSim ? simMinute : minute;
+      const manual = !!b.manual && !inSim;
+      const value = clamp(manual ? Number(b.manualValue) || 0 : curveValue(b.points, useMinute), 0, 100);
       out[b.id] = { out: value, manual };
     } else if (b.kind === "pwm_map") {
       const src = values[b.input];
@@ -735,13 +1013,20 @@ export function evaluate(config, secondOfDay, simSeconds, memory) {
       out[b.id] = { output: false, valid: false };
     }
   }
-  applyRules(config, out, memory);
+  applyRules(config, out, memory, secondOfDay, simSeconds);
   return out;
 }
 
 function ruleFn(rule) {
   const fn = rule && rule.join;
-  if (fn === "or" || fn === "xor" || fn === "nand" || fn === "nor" || fn === "not" || fn === "rs") return fn;
+  const ok = [
+    "or", "xor", "nand", "nor", "not", "rs", "interlock",
+    "toggle", "rtrig", "ftrig",
+    "ton", "tof", "tp", "cycle", "sched", "astro", "ramp",
+    "hyst", "window", "calib", "smooth", "lut",
+    "seq", "ctu", "timeout", "failsafe", "hoa", "hours"
+  ];
+  if (ok.includes(fn)) return fn;
   return "and";
 }
 
@@ -751,6 +1036,12 @@ function gateLevel(fn, bits) {
   if (fn === "xor") {
     if (bits.length < 2 || bits.some((b) => b === null)) return null;
     return bits.filter(Boolean).length % 2 === 1;
+  }
+  if (fn === "interlock") {
+    if (bits.some((b) => b === null)) return null;
+    const on = bits.filter(Boolean).length;
+    if (on >= 2) return false;
+    return on === 1;
   }
   if (fn === "or" || fn === "nor") {
     const or = combineHits("or", bits);
@@ -762,11 +1053,159 @@ function gateLevel(fn, bits) {
   return fn === "nand" ? !and : and;
 }
 
+function memState(memory, key) {
+  if (!memory[key] || typeof memory[key] !== "object") memory[key] = {};
+  return memory[key];
+}
+
+function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config, out) {
+  const sec = Math.max(0.05, Number(g.value) > 0 ? Number(g.value) : 5);
+  const sec2 = Math.max(0.05, Number(g.value2) > 0 ? Number(g.value2) : sec);
+  const key = join + ":" + rule.id + ":" + g.id;
+  const st = memState(memory, key);
+  const inp = bits.length ? bits[0] : null;
+
+  if (join === "toggle") {
+    if (inp === null) return null;
+    if (st.prev === undefined) st.prev = !!inp;
+    if (inp && !st.prev) st.q = !st.q;
+    st.prev = !!inp;
+    return !!st.q;
+  }
+  if (join === "rtrig") {
+    if (inp === null) return null;
+    const rise = inp && !st.prev;
+    st.prev = !!inp;
+    return rise;
+  }
+  if (join === "ftrig") {
+    if (inp === null) return null;
+    const fall = !inp && !!st.prev;
+    st.prev = !!inp;
+    return fall;
+  }
+  if (join === "ton") {
+    if (inp === null) return null;
+    if (!inp) { st.t0 = null; st.q = false; return false; }
+    if (st.t0 == null) st.t0 = nowSec;
+    st.q = (nowSec - st.t0) >= sec;
+    return !!st.q;
+  }
+  if (join === "tof") {
+    if (inp === null) return null;
+    if (inp) { st.q = true; st.t0 = null; return true; }
+    if (st.q) {
+      if (st.t0 == null) st.t0 = nowSec;
+      if ((nowSec - st.t0) >= sec) { st.q = false; st.t0 = null; return false; }
+      return true;
+    }
+    return false;
+  }
+  if (join === "tp") {
+    if (inp === null) return null;
+    if (st.t0 != null) {
+      if ((nowSec - st.t0) >= sec) { st.t0 = null; st.q = false; }
+      else st.q = true;
+    } else if (inp && !st.prev) {
+      st.t0 = nowSec;
+      st.q = true;
+    }
+    st.prev = !!inp;
+    return !!st.q;
+  }
+  if (join === "cycle") {
+    if (inp === false) { st.t0 = null; st.phase = 0; return false; }
+    if (inp === null && st.t0 == null) return null;
+    if (st.t0 == null) { st.t0 = nowSec; st.phase = 1; }
+    const span = st.phase ? sec : sec2;
+    if ((nowSec - st.t0) >= span) {
+      st.t0 = nowSec;
+      st.phase = st.phase ? 0 : 1;
+    }
+    return !!st.phase;
+  }
+  if (join === "sched") {
+    const start = Math.max(0, Math.min(1439, Math.round(Number(g.value) || 0)));
+    const end = Math.max(0, Math.min(1439, Math.round(Number(g.value2) || 0)));
+    const minute = Math.floor((Number(secondOfDay) || 0) / 60) % 1440;
+    if (start === end) return true;
+    if (start < end) return minute >= start && minute < end;
+    return minute >= start || minute < end;
+  }
+  if (join === "astro") {
+    const minute = Math.floor((Number(secondOfDay) || 0) / 60) % 1440;
+    const offset = Math.round(Number(g.value) || 0);
+    const dawn = (6 * 60 + offset + 1440) % 1440;
+    const dusk = (20 * 60 + offset + 1440) % 1440;
+    const day = dawn < dusk ? (minute >= dawn && minute < dusk) : (minute >= dawn || minute < dusk);
+    return !day;
+  }
+  if (join === "ramp") {
+    if (inp === null) return null;
+    if (!inp) { st.t0 = null; return false; }
+    if (st.t0 == null) st.t0 = nowSec;
+    return (nowSec - st.t0) >= sec;
+  }
+  if (join === "window" || join === "hyst") {
+    const src = config.blocks.find((b) => b.id === g.cardId);
+    const n = blockReading(src, out[g.cardId]);
+    if (n == null) return null;
+    const lo = Number(g.value);
+    const hi = Number(g.value2);
+    if (join === "window") {
+      const min = Math.min(lo, hi);
+      const max = Math.max(lo, hi);
+      return n >= min && n <= max;
+    }
+    const onBelow = lo;
+    const offAbove = hi || (lo + 1);
+    if (st.q === undefined) st.q = false;
+    if (!st.q && n <= onBelow) st.q = true;
+    if (st.q && n >= offAbove) st.q = false;
+    return !!st.q;
+  }
+  if (join === "timeout") {
+    if (inp === null) return null;
+    if (!inp) { st.t0 = null; return false; }
+    if (st.t0 == null) st.t0 = nowSec;
+    return (nowSec - st.t0) >= sec;
+  }
+  if (join === "ctu") {
+    if (inp === null) return null;
+    if (st.count == null) st.count = 0;
+    if (inp && !st.prev) st.count += 1;
+    st.prev = !!inp;
+    const target = Math.max(1, Math.round(Number(g.value) || 5));
+    if (st.count >= target) { st.count = 0; return true; }
+    return false;
+  }
+  if (join === "hours") {
+    if (inp === true) {
+      if (st.t0 == null) st.t0 = nowSec;
+      st.acc = (Number(st.acc) || 0) + Math.max(0, nowSec - (st.last || nowSec));
+      st.last = nowSec;
+    } else {
+      st.t0 = null;
+      st.last = nowSec;
+    }
+    const limitH = Math.max(0.01, Number(g.value) || 100);
+    return (Number(st.acc) || 0) >= limitH * 3600;
+  }
+  if (join === "failsafe" || join === "hoa" || join === "seq" || join === "calib" || join === "smooth" || join === "lut") {
+    return gateLevel("and", bits);
+  }
+  return gateLevel(join, bits);
+}
+
 function blockReading(block, live) {
   if (!block || !live) return null;
   if (block.kind === "temperature" || block.kind === "sensor") {
     if (!live.valid || live.temp == null) return null;
     return Number(live.temp);
+  }
+  if (block.kind === "board_rgb") {
+    const c = scaleBoardRgb(block);
+    return (c.r + c.g + c.b) / 3;
   }
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") return Number(live.out) || 0;
   if (block.kind === "rule") {
@@ -818,21 +1257,109 @@ function applyAction(act, blocks, out) {
   if (target.manual && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_schedule")) return;
   if (act.act === "own") return;
   const live = out[target.id] || (out[target.id] = {});
+  const dig = target.kind === "digital_out" || target.kind === "digital_schedule";
   if (act.act === "pwm" && (target.kind === "pwm_curve" || target.kind === "pwm_map")) {
     live.out = clamp(act.value, 0, 100);
+  } else if (act.act === "pwm" && dig) {
+    live.output = Number(act.value) > 0;
   } else if (act.act === "on" || act.act === "off") {
-    if (target.kind === "digital_out" || target.kind === "digital_schedule") live.output = act.act === "on";
+    if (dig) live.output = act.act === "on";
   }
 }
 
-function applyRules(config, out, memory) {
+function edgeSignal(values, fromId, fromPort) {
+  const v = values[fromId];
+  if (!v) return null;
+  if (fromPort === "yes") return v.yes;
+  if (fromPort === "no") return v.no;
+  return v.out;
+}
+
+function applyRuleGraph(rule, config, out, memory, secondOfDay, nowSec) {
+  const nodes = rule.graph.nodes || [];
+  const edges = rule.graph.edges || [];
+  const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+  const values = {};
+  const t = Number(nowSec) || 0;
+  const sod = Number(secondOfDay) || 0;
+  const sourceReady = (e) => {
+    const src = byId[e.from];
+    if (!src) return false;
+    if (src.kind === "cond") return true;
+    return !!values[e.from];
+  };
+  for (const n of nodes) {
+    if (n.kind !== "cond") continue;
+    const hit = conditionHit({ id: n.cardId, op: n.op || "gt", value: n.value, not: !!n.not }, config.blocks, out);
+    values[n.id] = { out: hit };
+  }
+  const gates = nodes.filter((n) => n.kind === "gate");
+  const incoming = (nid, port) => edges.filter((e) => e.to === nid && (!port || e.toPort === port || (!e.toPort && port === "in")));
+  const timed = new Set(["toggle", "rtrig", "ftrig", "ton", "tof", "tp", "cycle", "sched", "astro", "ramp", "window", "hyst", "timeout", "ctu", "hours", "failsafe", "hoa", "seq", "calib", "smooth", "lut", "interlock"]);
+  let guard = gates.length + 3;
+  while (guard-- > 0) {
+    let progressed = false;
+    for (const g of gates) {
+      if (values[g.id]) continue;
+      const join = ruleFn({ join: g.join || "and" });
+      if (join === "rs") {
+        const setE = incoming(g.id, "set");
+        const resetE = incoming(g.id, "reset");
+        if ([...setE, ...resetE].some((e) => !sourceReady(e))) continue;
+        const set = gateLevel("and", setE.map((e) => edgeSignal(values, e.from, e.fromPort || "out")));
+        const reset = gateLevel("and", resetE.map((e) => edgeSignal(values, e.from, e.fromPort || "out")));
+        const key = "rs:" + rule.id + ":" + g.id;
+        let q = !!memory[key];
+        if (reset === true) q = false;
+        else if (set === true) q = true;
+        memory[key] = q;
+        values[g.id] = { yes: q, no: !q, out: q };
+        progressed = true;
+        continue;
+      }
+      const ins = incoming(g.id, "in");
+      if (join !== "sched" && join !== "astro" && join !== "window" && join !== "hyst" && ins.some((e) => !sourceReady(e))) continue;
+      const bits = ins.map((e) => edgeSignal(values, e.from, e.fromPort || "out"));
+      const hit = timed.has(join)
+        ? evalSmartGate(join, bits, g, rule, memory, t, sod, config, out)
+        : gateLevel(join, bits);
+      values[g.id] = hit === null ? { yes: null, no: null, out: null } : { yes: !!hit, no: !hit, out: !!hit };
+      progressed = true;
+    }
+    if (!progressed) break;
+  }
+  for (const n of nodes) {
+    if (n.kind !== "act") continue;
+    const ins = edges.filter((e) => e.to === n.id);
+    let fire = false;
+    let known = false;
+    for (const e of ins) {
+      const sig = edgeSignal(values, e.from, e.fromPort || "yes");
+      if (sig === null || sig === undefined) continue;
+      known = true;
+      if (sig) fire = true;
+    }
+    if (fire) applyAction({ id: n.cardId, act: n.act || "on", value: n.value }, config.blocks, out);
+    values[n.id] = { out: known ? fire : null };
+  }
+  const rootGates = gates.filter((g) => !edges.some((e) => e.to === g.id && byId[e.from] && byId[e.from].kind === "gate"));
+  const first = rootGates[0] || gates[0];
+  const q = first && values[first.id] ? values[first.id].yes : null;
+  out[rule.id] = { output: !!q, valid: q !== null && q !== undefined, _graph: values };
+}
+
+function applyRules(config, out, memory, secondOfDay, nowSec) {
   const mem = memory || {};
   const rules = config.blocks.filter((b) => b.kind === "rule").sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
   for (const rule of rules) {
+    if (rule.graph && Array.isArray(rule.graph.nodes) && rule.graph.nodes.length) {
+      applyRuleGraph(rule, config, out, mem, secondOfDay, nowSec);
+      continue;
+    }
     const bits = (rule.when || []).filter((c) => c && c.id).map((c) => conditionHit(c, config.blocks, out));
     const fn = ruleFn(rule);
     let hit;
-    if (fn === "rs") {
+    if (fn === "rs" && !(Array.isArray(rule.steps) && rule.steps.length)) {
       const set = gateLevel("and", bits);
       const reset = gateLevel("and", (rule.reset || []).filter((c) => c && c.id).map((c) => conditionHit(c, config.blocks, out)));
       const key = "rs:" + rule.id;
@@ -843,9 +1370,52 @@ function applyRules(config, out, memory) {
       hit = q;
       out[rule.id] = { output: q, valid: true };
     } else {
-      hit = gateLevel(fn, bits);
+      const steps = Array.isArray(rule.steps) && rule.steps.length ? rule.steps : [{ when: rule.when, then: rule.then, else: rule.else }];
+      hit = null;
+      for (const step of steps) {
+        const whens = step.when || [];
+        const thens = step.then || [];
+        const elses = step.else || [];
+        const stepFn = ruleFn({ join: step.join || fn });
+        if (stepFn === "rs") {
+          const set = gateLevel("and", whens.filter((c) => c && c.id).map((c) => conditionHit(c, config.blocks, out)));
+          const reset = gateLevel("and", (step.reset || []).filter((c) => c && c.id).map((c) => conditionHit(c, config.blocks, out)));
+          const index = steps.indexOf(step);
+          const key = "rs:" + rule.id + (index ? ":" + index : "");
+          let q = !!mem[key];
+          if (reset === true) q = false;
+          else if (set === true) q = true;
+          mem[key] = q;
+          if (hit === null) hit = q;
+          for (const act of (q ? step.then : step.else) || []) applyAction(act, config.blocks, out);
+          continue;
+        }
+        const paired = whens.length > 1 && whens.length === thens.length && elses.length === 0;
+        if (paired) {
+          let known = 0;
+          let trues = 0;
+          whens.forEach((cond, i) => {
+            if (!cond || !cond.id) return;
+            const bit = conditionHit(cond, config.blocks, out);
+            if (bit === null) return;
+            known += 1;
+            if (bit) {
+              trues += 1;
+              if (thens[i]) applyAction(thens[i], config.blocks, out);
+            } else if (elses[i]) applyAction(elses[i], config.blocks, out);
+          });
+          const stepHit = known === 0 ? null : trues > 0;
+          if (hit === null) hit = stepHit;
+          continue;
+        }
+        const stepBits = whens.filter((c) => c && c.id).map((c) => conditionHit(c, config.blocks, out));
+        const stepHit = gateLevel(stepFn, stepBits);
+        if (hit === null) hit = stepHit;
+        if (stepHit === null) continue;
+        for (const act of (stepHit ? step.then : step.else) || []) applyAction(act, config.blocks, out);
+      }
       out[rule.id] = { output: !!hit, valid: hit !== null };
-      if (hit === null) continue;
+      continue;
     }
     for (const act of (hit ? rule.then : rule.else) || []) applyAction(act, config.blocks, out);
   }

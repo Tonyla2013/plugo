@@ -1,0 +1,7 @@
+Přestavujeme ESP32 na malý „operační systém“ přímo v prohlížeči.
+
+ESP OS ti na ploše ukáže čidla, světla, spínače i OLED — a automatizace skládáš taháním bloků, bez psaní kódu. Stejný návrh si nejdřív vyzkoušíš na počítači a pak nahráš na desku, kde běží dál i po zavření stránky.
+
+Ideální na osvětlení, akvárium nebo domácí automatizaci.
+
+#ESPOS #ESP32 #Automatizace #DIY #IoT

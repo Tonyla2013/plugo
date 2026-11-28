@@ -2,15 +2,35 @@
 
 #include "sensors.h"
 
+#include <Arduino.h>
+#include <esp32-hal-rgb-led.h>
 #include <DallasTemperature.h>
 #include <OneWire.h>
 #include <math.h>
+
+// ESP32-S3 DevKitC: GPIO 48 = jedna WS2812 (adresovatelná RGB), ne klasické PWM.
+static const int kBoardRgbPin = 48;
+static bool boardRgbReady = false;
+static int lastRgbR = -1;
+static int lastRgbG = -1;
+static int lastRgbB = -1;
+
+static bool isBoardRgbPin(int pin) { return pin == kBoardRgbPin; }
+
+static void boardRgbPixel(uint8_t r, uint8_t g, uint8_t b) {
+#ifdef RGB_BUILTIN
+  neopixelWrite(RGB_BUILTIN, r, g, b);
+#else
+  neopixelWrite((uint8_t)kBoardRgbPin, r, g, b);
+#endif
+}
 
 enum LiveFlag : uint8_t {
   HasOut = 1,
   HasTemp = 2,
   HasOutput = 4,
-  HasManual = 8
+  HasManual = 8,
+  HasRgb = 16
 };
 
 struct Live {
@@ -23,6 +43,9 @@ struct Live {
   uint8_t flags;
   float extra;
   bool hasExtra;
+  uint8_t rgbR;
+  uint8_t rgbG;
+  uint8_t rgbB;
 };
 
 struct ThermoMem {
@@ -69,7 +92,60 @@ static ClockSource clockSource = ClockSource::None;
 static int32_t clockBaseSod = 0;
 static uint32_t clockBaseMs = 0;
 
+struct PwmSim {
+  bool active = false;
+  uint32_t startedMs = 0;
+  uint32_t durationMs = 30000;
+  String ids[12];
+  int idCount = 0;
+} pwmSim;
+
 static bool ntpReady() { return time(nullptr) > 1700000000; }
+
+static bool pwmSimIncludes(const String &id) {
+  if (!pwmSim.active) return false;
+  for (int i = 0; i < pwmSim.idCount; i++) {
+    if (pwmSim.ids[i] == id) return true;
+  }
+  return false;
+}
+
+void engineStopPwmSim() {
+  pwmSim.active = false;
+  pwmSim.idCount = 0;
+}
+
+void engineStartPwmSim(const String *ids, int idCount, uint32_t durationMs) {
+  if (!ids || idCount <= 0 || durationMs < 5000) {
+    engineStopPwmSim();
+    return;
+  }
+  pwmSim.active = true;
+  pwmSim.startedMs = millis();
+  pwmSim.durationMs = durationMs;
+  pwmSim.idCount = idCount > 12 ? 12 : idCount;
+  for (int i = 0; i < pwmSim.idCount; i++) pwmSim.ids[i] = ids[i];
+  kick = true;
+}
+
+bool enginePwmSimActive() { return pwmSim.active; }
+
+int enginePwmSimMinute() {
+  if (!pwmSim.active || pwmSim.durationMs == 0) return 0;
+  uint32_t elapsed = millis() - pwmSim.startedMs;
+  if (elapsed >= pwmSim.durationMs) return 1439;
+  int m = (int)(((float)elapsed / (float)pwmSim.durationMs) * 1440.0f);
+  if (m < 0) m = 0;
+  if (m > 1439) m = 1439;
+  return m;
+}
+
+uint32_t enginePwmSimLeftMs() {
+  if (!pwmSim.active) return 0;
+  uint32_t elapsed = millis() - pwmSim.startedMs;
+  if (elapsed >= pwmSim.durationMs) return 0;
+  return pwmSim.durationMs - elapsed;
+}
 
 int engineSecondOfDay() {
   if (clockSource == ClockSource::Manual) {
@@ -117,6 +193,53 @@ static float clampRange(float v, float lo, float hi) {
   if (v < lo) return lo;
   if (v > hi) return hi;
   return v;
+}
+
+static void prepareBoardRgbPin() {
+  ledcDetachPin(kBoardRgbPin);
+  if (!boardRgbReady) boardRgbReady = true;
+}
+
+static void writeBoardRgbChannels(uint8_t r, uint8_t g, uint8_t b) {
+  prepareBoardRgbPin();
+  if (lastRgbR == (int)r && lastRgbG == (int)g && lastRgbB == (int)b) return;
+  lastRgbR = r;
+  lastRgbG = g;
+  lastRgbB = b;
+  boardRgbPixel(r, g, b);
+}
+
+static void boardRgbEffectOut(const Block &b, uint8_t inR, uint8_t inG, uint8_t inB, uint32_t nowMs, uint8_t &outR, uint8_t &outG, uint8_t &outB) {
+  const String &fx = b.rgbEffect.length() ? b.rgbEffect : "solid";
+  if (fx == "off") {
+    outR = outG = outB = 0;
+    return;
+  }
+  if (fx == "blink") {
+    int period = b.rgbBlinkMs < 100 ? 500 : b.rgbBlinkMs;
+    bool on = ((nowMs / (uint32_t)period) % 2) == 0;
+    if (!on) {
+      outR = outG = outB = 0;
+      return;
+    }
+    outR = inR;
+    outG = inG;
+    outB = inB;
+    return;
+  }
+  if (fx == "breathe") {
+    int half = b.rgbBlinkMs < 100 ? 500 : b.rgbBlinkMs;
+    uint32_t period = (uint32_t)half * 2;
+    float phase = period ? (float)(nowMs % period) / (float)period : 0.0f;
+    float scale = 0.5f + 0.5f * sinf(phase * 6.28318530718f);
+    outR = (uint8_t)(inR * scale + 0.5f);
+    outG = (uint8_t)(inG * scale + 0.5f);
+    outB = (uint8_t)(inB * scale + 0.5f);
+    return;
+  }
+  outR = inR;
+  outG = inG;
+  outB = inB;
 }
 
 static float curveAt(const std::vector<Point> &points, float minute) {
@@ -193,8 +316,15 @@ static void clearBuses() {
 }
 
 static void releaseAll() {
-  for (int i = 0; i < boundCount; i++) ledcDetachPin(bound[i].pin);
+  for (int i = 0; i < boundCount; i++) {
+    if (isBoardRgbPin(bound[i].pin)) continue;
+    ledcDetachPin(bound[i].pin);
+  }
   boundCount = 0;
+  lastRgbR = lastRgbG = lastRgbB = -1;
+  if (boardRgbReady) {
+    boardRgbPixel(0, 0, 0);
+  }
   for (int i = 0; i < 64; i++) {
     if (levelKnown[i]) pinMode(i, INPUT);
     levelKnown[i] = false;
@@ -243,10 +373,18 @@ static void setupBuses() {
 
 static void rebind() {
   releaseAll();
+  lastRgbR = lastRgbG = lastRgbB = -1;
   int channel = 0;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind == Kind::BoardRgb && b.pin == kBoardRgbPin && boundCount < 16) {
+      prepareBoardRgbPin();
+      bound[boundCount++] = {b.pin, 0, -1};
+    }
+  }
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::PwmCurve && b.kind != Kind::PwmMap) continue;
     if (boundCount >= 16 || b.pin < 0) continue;
+    if (isBoardRgbPin(b.pin)) continue;
     int freq = b.freq < 100 ? 5000 : b.freq;
     if (ledcSetup(channel, freq, 12) <= 0) {
       Serial.printf("PWM GPIO %d nejde\n", b.pin);
@@ -275,6 +413,7 @@ static int channelOf(int pin) {
 }
 
 static void writePwm(int pin, float percent, bool invert) {
+  if (isBoardRgbPin(pin)) return;
   int channel = channelOf(pin);
   if (channel < 0) return;
   float p = clampRange(percent, 0, 100);
@@ -404,6 +543,10 @@ static void applyAction(const Act &a) {
     lv->out = clampRange(a.value, 0, 100);
     lv->flags = (uint8_t)(lv->flags | HasOut);
     writePwm(target->pin, lv->out, target->invert);
+  } else if (a.act == "pwm" && dig) {
+    lv->output = a.value > 0;
+    lv->flags = (uint8_t)(lv->flags | HasOutput);
+    writeDig(target->pin, lv->output, target->activeLow);
   } else if ((a.act == "on" || a.act == "off") && dig) {
     lv->output = a.act == "on";
     lv->flags = (uint8_t)(lv->flags | HasOutput);
@@ -414,16 +557,33 @@ static void applyAction(const Act &a) {
 struct Latch {
   String id;
   bool q;
+  bool prev;
+  bool hasPrev;
+  uint32_t t0;
+  uint8_t phase;
+  float acc;
+  uint32_t last;
 };
-static Latch latches[32];
+static Latch latches[48];
 static int latchCount = 0;
 
-static bool *latchOf(const String &id) {
-  for (int i = 0; i < latchCount; i++) if (latches[i].id == id) return &latches[i].q;
-  if (latchCount >= 32) return nullptr;
+static Latch *latchState(const String &id) {
+  for (int i = 0; i < latchCount; i++) if (latches[i].id == id) return &latches[i];
+  if (latchCount >= 48) return nullptr;
   latches[latchCount].id = id;
   latches[latchCount].q = false;
-  return &latches[latchCount++].q;
+  latches[latchCount].prev = false;
+  latches[latchCount].hasPrev = false;
+  latches[latchCount].t0 = 0;
+  latches[latchCount].phase = 0;
+  latches[latchCount].acc = 0;
+  latches[latchCount].last = 0;
+  return &latches[latchCount++];
+}
+
+static bool *latchOf(const String &id) {
+  Latch *s = latchState(id);
+  return s ? &s->q : nullptr;
 }
 
 static int collectConds(const std::vector<Cond> &list, int *bits) {
@@ -438,6 +598,15 @@ static int collectConds(const std::vector<Cond> &list, int *bits) {
 static int gateLevel(const String &fn, const int *bits, int n) {
   if (n <= 0) return -1;
   if (fn == "not") return bits[0] < 0 ? -1 : (bits[0] ? 0 : 1);
+  if (fn == "interlock") {
+    int ones = 0;
+    for (int i = 0; i < n; i++) {
+      if (bits[i] < 0) return -1;
+      if (bits[i]) ones++;
+    }
+    if (ones >= 2) return 0;
+    return ones == 1 ? 1 : 0;
+  }
   if (fn == "xor") {
     if (n < 2) return -1;
     int ones = 0;
@@ -470,6 +639,158 @@ static int gateLevel(const String &fn, const int *bits, int n) {
   return result;
 }
 
+static bool knownSmartJoin(const String &join) {
+  return join == "interlock" || join == "toggle" || join == "rtrig" || join == "ftrig"
+    || join == "ton" || join == "tof" || join == "tp" || join == "cycle" || join == "sched" || join == "astro" || join == "ramp"
+    || join == "hyst" || join == "window" || join == "calib" || join == "smooth" || join == "lut"
+    || join == "seq" || join == "ctu" || join == "timeout" || join == "failsafe" || join == "hoa" || join == "hours";
+}
+
+static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &ruleId, int sod) {
+  String join = gn.join;
+  float sec = gn.value > 0 ? gn.value : 5.0f;
+  float sec2 = gn.value2 > 0 ? gn.value2 : sec;
+  uint32_t nowMs = millis();
+  float nowSec = nowMs / 1000.0f;
+  Latch *st = latchState(join + ":" + ruleId + ":" + gn.id);
+  if (!st) return -1;
+  int inp = n > 0 ? bits[0] : -1;
+
+  if (join == "interlock") return gateLevel("interlock", bits, n);
+  if (join == "toggle") {
+    if (inp < 0) return -1;
+    bool in = inp > 0;
+    if (!st->hasPrev) { st->hasPrev = true; st->prev = in; }
+    if (in && !st->prev) st->q = !st->q;
+    st->prev = in;
+    return st->q ? 1 : 0;
+  }
+  if (join == "rtrig") {
+    if (inp < 0) return -1;
+    bool in = inp > 0;
+    bool rise = in && !st->prev;
+    st->prev = in;
+    st->hasPrev = true;
+    return rise ? 1 : 0;
+  }
+  if (join == "ftrig") {
+    if (inp < 0) return -1;
+    bool in = inp > 0;
+    bool fall = !in && st->prev;
+    st->prev = in;
+    st->hasPrev = true;
+    return fall ? 1 : 0;
+  }
+  if (join == "ton") {
+    if (inp < 0) return -1;
+    if (!inp) { st->t0 = 0; st->q = false; return 0; }
+    if (!st->t0) st->t0 = nowMs;
+    st->q = (nowSec - (st->t0 / 1000.0f)) >= sec;
+    return st->q ? 1 : 0;
+  }
+  if (join == "tof") {
+    if (inp < 0) return -1;
+    if (inp) { st->q = true; st->t0 = 0; return 1; }
+    if (st->q) {
+      if (!st->t0) st->t0 = nowMs;
+      if ((nowSec - (st->t0 / 1000.0f)) >= sec) { st->q = false; st->t0 = 0; return 0; }
+      return 1;
+    }
+    return 0;
+  }
+  if (join == "tp") {
+    if (inp < 0) return -1;
+    bool in = inp > 0;
+    if (st->t0) {
+      if ((nowSec - (st->t0 / 1000.0f)) >= sec) { st->t0 = 0; st->q = false; }
+      else st->q = true;
+    } else if (in && !st->prev) {
+      st->t0 = nowMs;
+      st->q = true;
+    }
+    st->prev = in;
+    st->hasPrev = true;
+    return st->q ? 1 : 0;
+  }
+  if (join == "cycle") {
+    if (inp == 0) { st->t0 = 0; st->phase = 0; return 0; }
+    if (inp < 0 && !st->t0) return -1;
+    if (!st->t0) { st->t0 = nowMs; st->phase = 1; }
+    float span = st->phase ? sec : sec2;
+    if ((nowSec - (st->t0 / 1000.0f)) >= span) {
+      st->t0 = nowMs;
+      st->phase = st->phase ? 0 : 1;
+    }
+    return st->phase ? 1 : 0;
+  }
+  if (join == "sched") {
+    if (sod < 0) return -1;
+    int start = (int)gn.value;
+    int end = (int)gn.value2;
+    if (start < 0) start = 0;
+    if (end < 0) end = 0;
+    if (start > 1439) start = 1439;
+    if (end > 1439) end = 1439;
+    int minute = (sod / 60) % 1440;
+    if (start == end) return 1;
+    if (start < end) return (minute >= start && minute < end) ? 1 : 0;
+    return (minute >= start || minute < end) ? 1 : 0;
+  }
+  if (join == "astro") {
+    if (sod < 0) return -1;
+    int minute = (sod / 60) % 1440;
+    int offset = (int)gn.value;
+    int dawn = (6 * 60 + offset + 1440) % 1440;
+    int dusk = (20 * 60 + offset + 1440) % 1440;
+    bool day = dawn < dusk ? (minute >= dawn && minute < dusk) : (minute >= dawn || minute < dusk);
+    return day ? 0 : 1;
+  }
+  if (join == "ramp" || join == "timeout") {
+    if (inp < 0) return -1;
+    if (!inp) { st->t0 = 0; return 0; }
+    if (!st->t0) st->t0 = nowMs;
+    return ((nowSec - (st->t0 / 1000.0f)) >= sec) ? 1 : 0;
+  }
+  if (join == "ctu") {
+    if (inp < 0) return -1;
+    bool in = inp > 0;
+    if (in && !st->prev) st->phase = (uint8_t)(st->phase + 1);
+    st->prev = in;
+    st->hasPrev = true;
+    int target = (int)(gn.value > 0 ? gn.value : 5);
+    if (target < 1) target = 1;
+    if (st->phase >= target) { st->phase = 0; return 1; }
+    return 0;
+  }
+  if (join == "hours") {
+    if (inp == 1) {
+      if (!st->last) st->last = nowMs;
+      st->acc += (nowMs - st->last) / 1000.0f;
+      st->last = nowMs;
+    } else st->last = nowMs;
+    float limitH = gn.value > 0 ? gn.value : 100.0f;
+    return st->acc >= limitH * 3600.0f ? 1 : 0;
+  }
+  if (join == "window" || join == "hyst") {
+    const Block *src = findBlock(gn.cardId);
+    Live *lv = liveById(gn.cardId);
+    if (!src || !lv) return -1;
+    float reading = NAN;
+    if ((src->kind == Kind::Temperature || src->kind == Kind::Sensor) && (lv->flags & HasTemp)) reading = lv->temp;
+    else if ((src->kind == Kind::PwmCurve || src->kind == Kind::PwmMap) && (lv->flags & HasOut)) reading = lv->out;
+    else return -1;
+    if (join == "window") {
+      float lo = gn.value < gn.value2 ? gn.value : gn.value2;
+      float hi = gn.value > gn.value2 ? gn.value : gn.value2;
+      return (reading >= lo && reading <= hi) ? 1 : 0;
+    }
+    if (!st->q && reading <= gn.value) st->q = true;
+    if (st->q && reading >= (gn.value2 != 0 ? gn.value2 : gn.value + 1)) st->q = false;
+    return st->q ? 1 : 0;
+  }
+  return gateLevel(n > 0 ? "and" : "and", bits, n);
+}
+
 static void applyRules() {
   int idx[32];
   int n = 0;
@@ -493,7 +814,131 @@ static void applyRules() {
     int bits[8];
     int nbits = collectConds(rule.when, bits);
     int result = -1;
-    if (fn == "rs") {
+    if (!rule.gNodes.empty()) {
+      const int MAXN = 24;
+      int yesv[MAXN];
+      int nov[MAXN];
+      int outv[MAXN];
+      int kind[MAXN];
+      for (int k = 0; k < MAXN; k++) { yesv[k] = nov[k] = outv[k] = -2; kind[k] = 0; }
+      int ncount = (int)rule.gNodes.size();
+      if (ncount > MAXN) ncount = MAXN;
+      auto findNi = [&](const String &id) -> int {
+        for (int k = 0; k < ncount; k++) if (rule.gNodes[k].id == id) return k;
+        return -1;
+      };
+      for (int k = 0; k < ncount; k++) {
+        const GNode &gn = rule.gNodes[k];
+        if (gn.kind == "cond") {
+          kind[k] = 1;
+          Cond c;
+          c.id = gn.cardId;
+          c.op = gn.op;
+          c.value = gn.value;
+          c.neg = gn.neg;
+          outv[k] = conditionHit(c);
+        } else if (gn.kind == "gate") kind[k] = 2;
+        else if (gn.kind == "act") kind[k] = 3;
+      }
+      auto edgeSig = [&](const GEdge &e) -> int {
+        int fi = findNi(e.from);
+        if (fi < 0) return -1;
+        if (e.fromPort == "yes") return yesv[fi] == -2 ? -1 : yesv[fi];
+        if (e.fromPort == "no") return nov[fi] == -2 ? -1 : nov[fi];
+        return outv[fi] == -2 ? -1 : outv[fi];
+      };
+      auto sourceReady = [&](const GEdge &e) -> bool {
+        int fi = findNi(e.from);
+        if (fi < 0) return false;
+        if (kind[fi] == 1) return true;
+        if (kind[fi] == 2) return yesv[fi] != -2;
+        return false;
+      };
+      int guard = ncount + 3;
+      while (guard-- > 0) {
+        bool progressed = false;
+        for (int k = 0; k < ncount; k++) {
+          if (kind[k] != 2 || yesv[k] != -2) continue;
+          const GNode &gn = rule.gNodes[k];
+          String join = gn.join;
+          if (join != "or" && join != "xor" && join != "nand" && join != "nor" && join != "not" && join != "rs" && !knownSmartJoin(join)) join = "and";
+          if (join == "rs") {
+            int setBits[8]; int nset = 0;
+            int resetBits[8]; int nreset = 0;
+            bool ready = true;
+            for (auto &e : rule.gEdges) {
+              if (e.to != gn.id) continue;
+              if (!sourceReady(e)) { ready = false; break; }
+              int sig = edgeSig(e);
+              if (e.toPort == "reset") { if (nreset < 8) resetBits[nreset++] = sig; }
+              else { if (nset < 8) setBits[nset++] = sig; }
+            }
+            if (!ready) continue;
+            int set = gateLevel("and", setBits, nset);
+            int reset = gateLevel("and", resetBits, nreset);
+            bool *q = latchOf(rule.id + ":" + gn.id);
+            int stepResult = 0;
+            if (q) {
+              if (reset == 1) *q = false;
+              else if (set == 1) *q = true;
+              stepResult = *q ? 1 : 0;
+            }
+            yesv[k] = stepResult;
+            nov[k] = stepResult ? 0 : 1;
+            outv[k] = stepResult;
+            progressed = true;
+            continue;
+          }
+          int inBits[8]; int nin = 0;
+          bool ready = true;
+          bool needsIn = join != "sched" && join != "astro" && join != "window" && join != "hyst";
+          for (auto &e : rule.gEdges) {
+            if (e.to != gn.id) continue;
+            if (e.toPort == "set" || e.toPort == "reset") continue;
+            if (needsIn && !sourceReady(e)) { ready = false; break; }
+            if (nin < 8) inBits[nin++] = edgeSig(e);
+          }
+          if (!ready) continue;
+          int sod = engineSecondOfDay();
+          int hit = knownSmartJoin(join) ? evalTimedGate(gn, inBits, nin, rule.id, sod) : gateLevel(join, inBits, nin);
+          yesv[k] = hit;
+          nov[k] = hit < 0 ? -1 : (hit ? 0 : 1);
+          outv[k] = hit;
+          progressed = true;
+        }
+        if (!progressed) break;
+      }
+      for (int k = 0; k < ncount; k++) {
+        if (kind[k] != 3) continue;
+        const GNode &gn = rule.gNodes[k];
+        bool fire = false;
+        for (auto &e : rule.gEdges) {
+          if (e.to != gn.id) continue;
+          int sig = edgeSig(e);
+          if (sig == 1) fire = true;
+        }
+        if (fire) {
+          Act a;
+          a.id = gn.cardId;
+          a.act = gn.act;
+          a.value = gn.value;
+          applyAction(a);
+        }
+      }
+      int root = -1;
+      for (int k = 0; k < ncount; k++) {
+        if (kind[k] != 2) continue;
+        bool hasGateIn = false;
+        for (auto &e : rule.gEdges) {
+          if (e.to != rule.gNodes[k].id) continue;
+          int fi = findNi(e.from);
+          if (fi >= 0 && kind[fi] == 2) hasGateIn = true;
+        }
+        if (!hasGateIn) { root = k; break; }
+        if (root < 0) root = k;
+      }
+      if (root >= 0) result = yesv[root];
+    } else if (rule.steps.empty() && fn == "rs") {
       int resetBits[8];
       int nreset = collectConds(rule.reset, resetBits);
       int set = gateLevel("and", bits, nbits);
@@ -504,15 +949,74 @@ static void applyRules() {
         else if (set == 1) *q = true;
         result = *q ? 1 : 0;
       }
-    } else result = gateLevel(fn, bits, nbits);
+      if (result >= 0) {
+        const std::vector<Act> &acts = result == 1 ? rule.thenDo : rule.elseDo;
+        for (auto &act : acts) applyAction(act);
+      }
+    } else if (rule.steps.empty()) {
+      result = gateLevel(fn, bits, nbits);
+      if (result >= 0) {
+        const std::vector<Act> &acts = result == 1 ? rule.thenDo : rule.elseDo;
+        for (auto &act : acts) applyAction(act);
+      }
+    } else {
+      for (int s = 0; s < (int)rule.steps.size(); s++) {
+        const Step &step = rule.steps[s];
+        String stepFn = step.join;
+        if (stepFn != "or" && stepFn != "xor" && stepFn != "nand" && stepFn != "nor" && stepFn != "not" && stepFn != "rs") stepFn = fn;
+        if (stepFn == "rs") {
+          int setBits[8];
+          int resetBits[8];
+          int set = gateLevel("and", setBits, collectConds(step.when, setBits));
+          int reset = gateLevel("and", resetBits, collectConds(step.reset, resetBits));
+          bool *q = latchOf(s == 0 ? rule.id : rule.id + ":" + String(s));
+          int stepResult = -1;
+          if (q) {
+            if (reset == 1) *q = false;
+            else if (set == 1) *q = true;
+            stepResult = *q ? 1 : 0;
+          }
+          if (result < 0) result = stepResult;
+          if (stepResult < 0) continue;
+          const std::vector<Act> &acts = stepResult == 1 ? step.thenDo : step.elseDo;
+          for (auto &act : acts) applyAction(act);
+          continue;
+        }
+        bool paired = step.when.size() > 1 && step.when.size() == step.thenDo.size() && step.elseDo.empty();
+        if (paired) {
+          int known = 0;
+          int trues = 0;
+          int rows = (int)step.when.size();
+          if (rows > 8) rows = 8;
+          for (int r = 0; r < rows; r++) {
+            if (!step.when[r].id.length()) continue;
+            int hit = conditionHit(step.when[r]);
+            if (hit < 0) continue;
+            known++;
+            if (hit == 1) {
+              trues++;
+              if (r < (int)step.thenDo.size()) applyAction(step.thenDo[r]);
+            } else if (r < (int)step.elseDo.size()) {
+              applyAction(step.elseDo[r]);
+            }
+          }
+          if (result < 0) result = known == 0 ? -1 : (trues > 0 ? 1 : 0);
+          continue;
+        }
+        int stepBits[8];
+        int stepCount = collectConds(step.when, stepBits);
+        int stepResult = gateLevel(stepFn, stepBits, stepCount);
+        if (result < 0) result = stepResult;
+        if (stepResult < 0) continue;
+        const std::vector<Act> &acts = stepResult == 1 ? step.thenDo : step.elseDo;
+        for (auto &act : acts) applyAction(act);
+      }
+    }
     if (lv) {
       lv->valid = result >= 0;
       lv->output = result == 1;
       lv->flags = (uint8_t)(lv->flags | HasOutput);
     }
-    if (result < 0) continue;
-    const std::vector<Act> &acts = result == 1 ? rule.thenDo : rule.elseDo;
-    for (auto &act : acts) applyAction(act);
   }
 }
 
@@ -608,8 +1112,11 @@ void engineTick() {
       lv.hasExtra = hasExtra;
       lv.flags = HasTemp;
     } else if (b.kind == Kind::PwmCurve) {
-      lv.manual = b.manual;
-      lv.out = clampRange(b.manual ? b.manualValue : (timeOk ? curveAt(b.points, minute) : 0), 0, 100);
+      bool sim = pwmSimIncludes(b.id);
+      float useMinute = sim ? (float)enginePwmSimMinute() : minute;
+      bool haveTime = sim || timeOk;
+      lv.manual = b.manual && !sim;
+      lv.out = clampRange(lv.manual ? b.manualValue : (haveTime ? curveAt(b.points, useMinute) : 0), 0, 100);
       lv.flags = HasOut | HasManual;
       writePwm(b.pin, lv.out, b.invert);
     } else if (b.kind == Kind::PwmMap) {
@@ -628,6 +1135,23 @@ void engineTick() {
         lv.out = valid ? clampRange(mapRange(temp, b.inMin, b.inMax, b.outMin, b.outMax), 0, 100) : 0;
       }
       writePwm(b.pin, lv.out, b.invert);
+    } else if (b.kind == Kind::PwmGroup) {
+      lv.out = 0;
+      lv.valid = false;
+      lv.flags = HasOut;
+    } else if (b.kind == Kind::BoardRgb) {
+      float br = clampRange((float)b.rgbBrightness, 0, 100) / 100.0f;
+      uint8_t inR = (uint8_t)(clampRange((float)b.rgbR, 0, 255) * br + 0.5f);
+      uint8_t inG = (uint8_t)(clampRange((float)b.rgbG, 0, 255) * br + 0.5f);
+      uint8_t inB = (uint8_t)(clampRange((float)b.rgbB, 0, 255) * br + 0.5f);
+      uint8_t outR, outG, outB;
+      boardRgbEffectOut(b, inR, inG, inB, now, outR, outG, outB);
+      lv.rgbR = outR;
+      lv.rgbG = outG;
+      lv.rgbB = outB;
+      lv.manual = true;
+      lv.flags = HasRgb | HasManual;
+      writeBoardRgbChannels(lv.rgbR, lv.rgbG, lv.rgbB);
     } else if (b.kind == Kind::DigitalOut) {
       lv.output = b.on;
       lv.flags = HasOutput;
@@ -664,30 +1188,104 @@ void engineTick() {
     }
   }
   liveCount = n;
+  for (int i = 0; i < liveCount; i++) {
+    const Block *block = findBlock(lives[i].id);
+    if (!block || block->kind != Kind::PwmGroup) continue;
+    float sum = 0;
+    int count = 0;
+    for (auto &mid : block->members) {
+      Live *src = liveById(mid);
+      if (!src || !(src->flags & HasOut)) continue;
+      sum += src->out;
+      count++;
+    }
+    lives[i].out = count ? clampRange(sum / count, 0, 100) : 0;
+    lives[i].valid = count > 0;
+  }
   applyRules();
+
+  if (pwmSim.active && millis() - pwmSim.startedMs >= pwmSim.durationMs) {
+    engineStopPwmSim();
+  }
 
   static uint32_t lastOled = 0;
   if (now - lastOled >= 1000) {
     lastOled = now;
     String lines[8];
     int count = 0;
-    lines[count++] = "ESP OS";
-    for (int i = 0; i < liveCount && count < 8; i++) {
-      const Block *block = findBlock(lives[i].id);
-      if (!block || !block->pinned) continue;
-      if (block->kind != Kind::Temperature && block->kind != Kind::Sensor) continue;
-      String row = block->name;
-      row += " ";
-      if (lives[i].valid) {
-        row += String(lives[i].temp, 1);
-        row += sensorUnit(*block);
-      } else row += "--";
-      lines[count++] = row;
-      if (lives[i].hasExtra && count < 8) {
-        String co2 = "CO2 ";
-        co2 += String(lives[i].extra, 1);
-        lines[count++] = co2;
+    const Block *oled = nullptr;
+    for (auto &b : gCfg.blocks) {
+      if (b.kind == Kind::Display) {
+        oled = &b;
+        break;
       }
+    }
+
+    auto pushOled = [&](const Block &block) {
+      if (count >= 8) return;
+      Live *lv = liveById(block.id);
+      String row = block.name;
+      row += " ";
+      if (block.kind == Kind::Temperature || block.kind == Kind::Sensor) {
+        if (lv && lv->valid) {
+          row += String(lv->temp, 1);
+          row += sensorUnit(block);
+        } else row += "--";
+        lines[count++] = row;
+        if (lv && lv->hasExtra && count < 8) {
+          String co2 = "CO2 ";
+          co2 += String(lv->extra, 1);
+          lines[count++] = co2;
+        }
+        return;
+      }
+      if (block.kind == Kind::BoardRgb) {
+        row += String(lv->rgbR);
+        row += ",";
+        row += String(lv->rgbG);
+        row += ",";
+        row += String(lv->rgbB);
+        lines[count++] = row;
+        return;
+      }
+      if (block.kind == Kind::PwmCurve || block.kind == Kind::PwmMap || block.kind == Kind::PwmGroup) {
+        row += String(lv ? lv->out : 0, 0);
+        row += "%";
+        lines[count++] = row;
+        return;
+      }
+      if (block.kind == Kind::DigitalOut || block.kind == Kind::DigitalSchedule || block.kind == Kind::Thermostat) {
+        row += (lv && lv->output) ? "ON" : "OFF";
+        if (block.kind == Kind::Thermostat && lv && lv->valid) {
+          row += " ";
+          row += String(lv->temp, 1);
+          row += "C";
+        }
+        lines[count++] = row;
+        return;
+      }
+      lines[count++] = row;
+    };
+
+    if (oled && !oled->members.empty()) {
+      for (auto &mid : oled->members) {
+        if (count >= 8) break;
+        const Block *src = findBlock(mid);
+        if (src) pushOled(*src);
+      }
+    } else {
+      lines[count++] = "ESP OS";
+      for (int i = 0; i < liveCount && count < 8; i++) {
+        const Block *block = findBlock(lives[i].id);
+        if (!block || !block->pinned) continue;
+        if (block->kind != Kind::Temperature && block->kind != Kind::Sensor) continue;
+        pushOled(*block);
+      }
+      if (count == 1 && oled) lines[count++] = "Vyberte radky";
+    }
+    if (!count) {
+      lines[count++] = "ESP OS";
+      lines[count++] = "Bez OLED";
     }
     sensorsPaint(lines, count);
   }
@@ -707,5 +1305,14 @@ void engineWriteState(JsonObject blocks) {
     const Block *src = findBlock(lv.id);
     if (src && src->kind == Kind::Rule) o["valid"] = lv.valid;
     if (lv.flags & HasManual) o["manual"] = lv.manual;
+    if (lv.flags & HasRgb) {
+      o["r"] = lv.rgbR;
+      o["g"] = lv.rgbG;
+      o["b"] = lv.rgbB;
+      char hex[16];
+      snprintf(hex, sizeof(hex), "#%02x%02x%02x", lv.rgbR, lv.rgbG, lv.rgbB);
+      o["hex"] = hex;
+      if (src && src->kind == Kind::BoardRgb) o["rgbEffect"] = src->rgbEffect;
+    }
   }
 }

@@ -6,6 +6,8 @@
 enum class Kind : uint8_t {
   PwmCurve,
   PwmMap,
+  PwmGroup,
+  BoardRgb,
   DigitalOut,
   DigitalSchedule,
   Temperature,
@@ -36,6 +38,37 @@ struct Point {
 struct Window {
   int start;
   int end;
+};
+
+struct Step {
+  String join;
+  String layoutJson;
+  std::vector<Cond> when;
+  std::vector<Cond> reset;
+  std::vector<Act> thenDo;
+  std::vector<Act> elseDo;
+};
+
+struct GNode {
+  String id;
+  String kind;
+  String join;
+  String cardId;
+  String op;
+  String act;
+  float value;
+  float value2;
+  bool neg;
+  int x;
+  int y;
+};
+
+struct GEdge {
+  String id;
+  String from;
+  String fromPort;
+  String to;
+  String toPort;
 };
 
 struct Block {
@@ -75,6 +108,12 @@ struct Block {
   float inMax;
   float outMin;
   float outMax;
+  int rgbR;
+  int rgbG;
+  int rgbB;
+  int rgbBrightness;
+  String rgbEffect;
+  int rgbBlinkMs;
   std::vector<Point> points;
   std::vector<Window> windows;
   String join;
@@ -82,12 +121,21 @@ struct Block {
   std::vector<Cond> reset;
   std::vector<Act> thenDo;
   std::vector<Act> elseDo;
+  std::vector<Step> steps;
+  std::vector<GNode> gNodes;
+  std::vector<GEdge> gEdges;
+  std::vector<String> members;
 };
 
 struct AppConfig {
   String bakeId;
   String ssid;
   String pass;
+  bool wifiStatic;
+  String wifiIp;
+  String wifiGateway;
+  String wifiMask;
+  String wifiDns;
   std::vector<Block> blocks;
 };
 

@@ -1,0 +1,29 @@
+---
+description: Always commit after meaningful changes so the user can roll back
+alwaysApply: true
+---
+
+# Git versioning (mandatory)
+
+The user requires local git history for rollback. This is a permanent project mandate.
+
+## After meaningful work
+
+Always create a **local git commit** after meaningful firmware, UI, shared logic, host, or docs changes. Do not leave a finished feature uncommitted.
+
+- Prefer committing when a coherent unit is done (feature, fix, refactor).
+- If a parallel fix is mid-flight, commit the stable state now; another commit can follow.
+- Never commit secrets (`.env`, keys, `credentials.json`, baked secrets).
+- Do not force-push. Do not skip hooks (`--no-verify`).
+- Do not push to remote unless a remote is configured **and** the user asked.
+
+## Messages and version
+
+- Commit message focuses on **why**, not a file list. Czech or English is OK.
+- Mention or bump `ESP_OS_VERSION` in `firmware/src/app.h` when the change warrants a release bump.
+- When `ESP_OS_VERSION` changes, create a matching tag (e.g. `v0.8.3`) if it does not already exist.
+- Prefer annotated tags for releases: `git tag -a vX.Y.Z -m "..."`.
+
+## Scope reminder
+
+Ignore build artifacts (`.pio/`, `node_modules/`, generated `web_page.h` / bake outputs). Commit source, shared logic, templates, and project rules.
