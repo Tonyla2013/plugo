@@ -688,7 +688,7 @@ const ESP_OS_MODE = "__ESP_OS_MODE__";
 const DEMO = ESP_OS_MODE === "demo";
 const HOST = ESP_OS_MODE === "host" || DEMO;
 const DEMO_STORAGE_KEY = "esp-os-demo-config";
-const DEMO_DEFAULT = __DEMO_DEFAULT__;
+const DEMO_DEFAULT = /*__DEMO_DEFAULT__*/null;
 let config = null;
 let state = { secondOfDay: 8 * 3600, timeSource: "demo", blocks: {}, version: "0.1.0" };
 let thermoMem = {};

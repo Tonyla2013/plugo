@@ -11,7 +11,7 @@ html = (root / "web" / "template.html").read_text(encoding="utf-8")
 page = (
     html.replace("/*__LOGIC__*/", logic_js, 1)
     .replace("__ESP_OS_MODE__", "device", 1)
-    .replace("__DEMO_DEFAULT__", "null", 1)
+    .replace("/*__DEMO_DEFAULT__*/null", "null", 1)
 )
 out = root / "src" / "web_page.h"
 out.write_text(

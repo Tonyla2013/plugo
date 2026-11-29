@@ -61,7 +61,7 @@ let html = fs.readFileSync(path.join(root, "firmware", "web", "template.html"), 
 html = html
   .replace("/*__LOGIC__*/", logic)
   .replace("__ESP_OS_MODE__", "demo")
-  .replace("__DEMO_DEFAULT__", JSON.stringify(demo));
+  .replace("/*__DEMO_DEFAULT__*/null", JSON.stringify(demo));
 
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, "index.html"), html, "utf8");
