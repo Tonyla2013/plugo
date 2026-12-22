@@ -149,6 +149,12 @@ import("./logic.mjs").then(async (L) => {
     assert.equal(res.config.blocks.find((b) => b.kind === "notify").target, "moje-tema");
     assert.ok(L.importConfig(mine, { foo: 1 }).error);
   }
+  {
+    const c = { blocks: [] };
+    const res = L.applyRecipe(c, L.RECIPES.find((r) => r.id === "leak"), {});
+    const rule = c.blocks.find((b) => b.id === res.rules[0]);
+    assert.ok(!L.sentenceText(rule.ux.sentence, c).includes("nech to"), "zpráva bez dosvitu");
+  }
   console.log("recepty ok");
 });
 

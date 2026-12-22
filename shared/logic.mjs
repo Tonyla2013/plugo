@@ -2994,7 +2994,7 @@ export function applyRecipe(config, recipe, answers, newId) {
   }
   const rules = [];
   for (const r of plan.rules) {
-    const s = Object.assign(defaultSentence(r.sentence.type), r.sentence);
+    const s = Object.assign(defaultSentence(r.sentence.type), { holdMin: 0 }, r.sentence);
     if (s.src) s.src = refs[s.src] || s.src;
     if (s.target) s.target = refs[s.target] || s.target;
     const rule = { id: mkId(), kind: "rule", name: r.name, appearance: "veta", pin: -1, pinned: true, order: ++order };
