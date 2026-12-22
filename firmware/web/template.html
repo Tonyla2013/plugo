@@ -678,10 +678,52 @@ input[type="range"] { width: 100%; accent-color: #e6a23c; }
   .rport.in, .rport.in-slot { left: -10px; }
   .rport.out, .rport.out-then, .rport.out-else { right: -10px; }
 }
+/* ===== ESP OS v3: vysvětlující bubliny, prohlídka, pomocníci pro laiky ===== */
+.help-dot {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; min-height: 22px; padding: 0; margin: 0 4px;
+  border-radius: 50%; border: 1px solid rgba(76, 195, 255, .55);
+  background: rgba(76, 195, 255, .14); color: #8fd8ff;
+  font-size: 13px; font-weight: 800; line-height: 1; vertical-align: middle; flex: 0 0 auto;
+}
+.help-dot:hover, .help-dot:focus-visible { background: rgba(76, 195, 255, .32); outline: none; }
+body.help-off .help-dot { display: none; }
+#balloon {
+  position: fixed; z-index: 1000; max-width: min(340px, calc(100vw - 24px));
+  background: #f7f3ea; color: #1b2230; border-radius: 16px; padding: 14px 16px 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .55); font-size: 14px; line-height: 1.45;
+  opacity: 0; transform: translateY(6px) scale(.98); pointer-events: none; transition: opacity .15s, transform .15s;
+}
+#balloon.show { opacity: 1; transform: none; pointer-events: auto; }
+#balloon::before {
+  content: ""; position: absolute; left: var(--ax, 24px); width: 14px; height: 14px;
+  background: #f7f3ea; transform: rotate(45deg); margin-left: -7px;
+}
+#balloon.below::before { top: -7px; }
+#balloon.above::before { bottom: -7px; }
+#balloon h4 { margin: 0 0 6px; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+#balloon p { margin: 6px 0; }
+#balloon ul { margin: 6px 0; padding-left: 1.1em; }
+#balloon .b-ex { background: #ebe3d2; border-radius: 10px; padding: 8px 10px; margin: 8px 0; font-size: 13px; }
+#balloon .b-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+#balloon button { min-height: 36px; padding: 6px 14px; background: #fff; border: 1px solid #d5cbb6; color: #1b2230; border-radius: 10px; }
+#balloon button.primary { background: #e6a23c; border-color: #e6a23c; color: #1c1408; }
+#balloon .b-step { color: #7a6a4b; font-size: 12px; font-weight: 700; }
+#tour-dim { position: fixed; inset: 0; z-index: 999; pointer-events: none; display: none; }
+#tour-dim.show { display: block; }
+#tour-dim .hole {
+  position: fixed; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(5, 8, 12, .68);
+  outline: 3px solid #e6a23c; transition: all .2s ease;
+}
+.help-toggle.on { outline: 2px solid #4cc3ff; }
+.explain { background: rgba(76, 195, 255, .08); border: 1px solid rgba(76, 195, 255, .3); border-radius: 14px; padding: 10px 12px; font-size: 14px; line-height: 1.45; }
+.explain b { color: #8fd8ff; }
 </style>
 </head>
 <body>
 <div id="app"></div>
+<div id="balloon" role="dialog" aria-live="polite"></div>
+<div id="tour-dim"><div class="hole"></div></div>
 <script>
 const ESP_OS_MODE = "__ESP_OS_MODE__";
 /*__LOGIC__*/
@@ -1277,8 +1319,8 @@ function dashHtml() {
   if (!list.length) {
     html += '<p class="muted">Plocha je prázdná. Tlačítkem Přidat vybereš předvolbu, nebo znovu připni skrytou kartu.</p>';
   } else {
-    html += '<p class="muted board-hint">Na telefonu je mřížka. Od tabletu nahoru karty táhni a měň velikost úchytem v rohu. „Skrýt“ schová kartu z plochy — v návrhu a automatizaci zůstane.</p>';
-    html += '<div class="board-wrap"><div class="board">' + list.map((b) => cardHtml(b, true)).join("") + "</div></div>";
+    html += '<p class="muted board-hint">Na telefonu je mřížka. Od tabletu nahoru karty táhni a měň velikost úchytem v rohu. „Skrýt“ schová kartu z plochy — v návrhu a automatizaci zůstane.' + helpDot("app.dash") + "</p>";
+    html += '<div class="board-wrap" data-tour="board"><div class="board">' + list.map((b) => cardHtml(b, true)).join("") + "</div></div>";
   }
   if (hidden.length) {
     html += '<div class="hidden-bar"><span class="muted">Skryté z plochy (' + hidden.length + ') — kliknutím znovu připneš:</span><div class="chips">' +
@@ -2744,7 +2786,7 @@ function addHtml() {
       ? (bus ? "<p class=\"muted\">Sběrnice už je na SDA " + bus.pin + " a SCL " + bus.pin2 + ".</p>" : "<p class=\"muted\">Tohle je SDA. SCL se doladí v nastavení, výchozí je GPIO 9.</p>")
       : (draft.source === "ph" || draft.source === "tds" || draft.source === "ntc" ? "<p class=\"muted\">Pro analog je jistý GPIO 1–10.</p>" : "");
     const title = pinRole(draft) === "i2c" ? "Na který pin SDA?" : "Na který pin?";
-    return '<section class="panel">' + wizardStepsHtml(1) + "<h2>" + title + "</h2>" +
+    return '<section class="panel">' + wizardStepsHtml(1) + "<h2>" + title + helpDot(pinRole(draft) === "i2c" ? "i2c" : "wizard.pin") + "</h2>" +
       (preset ? '<p class="muted">' + esc(preset.name) + "</p>" : "") +
       hint + '<div class="pins">' + buttons + '</div><div class="actions"><button type="button" data-act="wizard-back">Zpět</button><button type="button" class="primary" data-act="wizard-next">Pokračovat</button></div></section>';
   }
@@ -2752,7 +2794,7 @@ function addHtml() {
     const preset = PRESETS.find((p) => p.id === w.presetId);
     const looks = LOOKS[preset.block.kind] || [];
     const buttons = looks.map((l) => '<button type="button" data-act="pick-look" data-look="' + l.id + '" class="' + (w.look === l.id ? "on" : "") + '">' + esc(l.name) + "</button>").join("");
-    return '<section class="panel">' + wizardStepsHtml(2) + "<h2>Jak to bude vypadat na ploše?</h2>" +
+    return '<section class="panel">' + wizardStepsHtml(2) + "<h2>Jak to bude vypadat na ploše?" + helpDot("wizard.look") + "</h2>" +
       (preset ? '<p class="muted">' + esc(preset.name) + "</p>" : "") +
       '<div class="choices">' + buttons + '</div><div class="actions"><button type="button" data-act="wizard-back">Zpět</button><button type="button" class="primary" data-act="wizard-finish">Přidat na plochu</button></div></section>';
   }
@@ -2931,7 +2973,7 @@ function guideHtml() {
     g.items.map(([, label, hint]) => "<span><b>" + esc(label) + "</b> — " + esc(hint) + "</span>").join("") +
     "</div>"
   ).join("");
-  return '<section class="panel guide"><div class="inline" style="justify-content:space-between"><h2>Návod · ESP OS 0.7</h2><button type="button" data-act="dash">Plocha</button></div>' +
+  return '<section class="panel guide"><div class="inline" style="justify-content:space-between"><h2>Návod · ESP OS</h2><div class="actions"><button type="button" class="primary" data-act="tour">🧭 Spustit prohlídku</button><button type="button" data-act="dash">Plocha</button></div></div>' +
     "<p><b>Nové rozhraní:</b> plocha se na telefonu a tabletu skládá do mřížky buněk (2×, 3× nebo 4× podle šířky). Na velkém displeji zůstává volná plocha. Automatizaci skládáš na tabuli z bloků a čar — bez anglických zkratek z PLC.</p>" +
     "<h2>Jak postavit automatizaci</h2><ol>" +
     "<li>Přidej karty (čidla, světla, spínače) a pojmenuj je lidsky.</li>" +
@@ -2966,15 +3008,17 @@ function shell() {
   else if (ui.view === "system") main = systemHtml();
   else if (ui.view === "guide") main = guideHtml();
   else if (ui.view === "rules") main = rulesHtml();
-  return banner + '<header><div><button type="button" class="brand" data-act="dash">ESP OS</button><div id="clock">--:--:--</div><div id="clock-note"></div></div><div class="net" id="net"></div>' +
+  return banner + '<header><div><button type="button" class="brand" data-act="dash" data-tour="brand">ESP OS</button><div data-tour="clock"><div id="clock">--:--:--</div><div id="clock-note"></div></div></div><div class="net" id="net"></div>' +
     panelTabsHeader() +
-    '<div class="head-actions"><button type="button" class="primary" data-act="kdyz">Automatizace</button><button type="button" data-act="add">Přidat</button><button type="button" data-act="guide">Návod</button><button type="button" data-act="system">Systém</button></div></header><main>' +
+    '<div class="head-actions"><button type="button" class="primary" data-act="kdyz" data-tour="rules">Automatizace</button><button type="button" data-act="add" data-tour="add">Přidat</button><button type="button" data-act="guide">Návod</button><button type="button" data-act="system">Systém</button>' +
+    '<button type="button" class="help-toggle' + (helpEnabled() ? " on" : "") + '" data-act="help-toggle" data-tour="help" title="Zapnout / vypnout modré otazníky s vysvětlením">💡 Nápověda</button></div></header><main>' +
     main + '</main><div id="toast"' + (ui.toast ? ' class="show"' : "") + ">" + esc(ui.toast) + "</div>";
 }
 function render() {
   document.getElementById("app").innerHTML = shell();
   applyBoard();
   paintLive();
+  balloonAfterRender();
   if (ui.view === "edit") {
     const block = current();
     if (block && block.kind === "rule") {
@@ -3650,6 +3694,15 @@ async function onClick(ev) {
     return;
   }
   const act = el.dataset.act;
+  if (act === "help-toggle") {
+    const on = !helpEnabled();
+    try { localStorage.setItem("espos-help", on ? "on" : "off"); } catch (e) {}
+    applyHelpMode();
+    render();
+    toast(on ? "Nápověda zapnuta — klepni na modrý otazník." : "Nápověda schovaná. Zapneš ji stejným tlačítkem.");
+    return;
+  }
+  if (act === "tour") { tourStart(); return; }
   if (act === "edit" || act === "open") {
     if (act === "edit" && ev.target.closest("input, button, select, textarea, a, label")) return;
     const nextId = el.dataset.id;
@@ -4681,6 +4734,212 @@ async function poll() {
   } catch (e) {}
   setTimeout(poll, 1000);
 }
+/* ===================================================================
+ * ESP OS v3 — VYSVĚTLUJÍCÍ BUBLINY
+ * Každé místo, kterému laik nemusí rozumět, dostane modré „?“.
+ * Klik/ťuk na „?“ otevře bublinu s lidským vysvětlením a příkladem.
+ * Texty jsou v HELP — klíč = co se vysvětluje.
+ * =================================================================== */
+const HELP = {
+  "app.rules": { t: "Automatizace", b: "<p>Automatizace je <b>pravidlo, které deska hlídá sama</b> — i když máš prohlížeč zavřený.</p><p>Skládá se ze tří částí: <b>Když</b> (co se hlídá), <b>funkce</b> (jak se rozhoduje) a <b>Tak</b> (co se má stát).</p>", ex: "Když teplota vody klesne pod 24 °C, zapni topení." },
+  "app.add": { t: "Přidat", b: "<p>Tady přidáš na plochu novou věc: čidlo (teploměr, vlhkoměr…), světlo, zásuvku přes relé nebo displej.</p><p>Nebo zvolíš <b>recept</b> — hotové řešení, které přidá všechno potřebné najednou.</p>" },
+  "app.guide": { t: "Návod", b: "<p>Podrobný návod k celé aplikaci. Najdeš tam i tlačítko, které znovu spustí <b>prohlídku</b> pro nováčky.</p>" },
+  "app.system": { t: "Systém", b: "<p>Nastavení samotné desky: připojení k domácí Wi-Fi, čas, aktualizace, záloha a obnovení návrhu.</p>" },
+  "app.help": { t: "Nápověda zapnuta / vypnuta", b: "<p>Tímto tlačítkem schováš nebo ukážeš modré otazníky <span class=\"help-dot\" style=\"pointer-events:none\">?</span> po celé aplikaci.</p><p>Až se v aplikaci vyznáš, můžeš je vypnout, ať tě neruší.</p>" },
+  "app.dash": { t: "Plocha", b: "<p>Plocha je tvoje „nástěnka“. Každá karta je jedna věc: teploměr, světlo, spínač…</p><ul><li>Kartu přesuneš <b>tažením za horní okraj</b>.</li><li>Velikost změníš <b>tažením za roh</b>.</li><li><b>Skrýt</b> kartu jen schová z plochy — v návrhu zůstane.</li></ul>" },
+  "card.live": { t: "Živá hodnota", b: "<p>Číslo se obnovuje samo každou chvíli. Když je tu napsáno <b>„čidlo na desce“</b>, jsi v náhledu na počítači — skutečnou hodnotu uvidíš, až návrh nahraješ do desky.</p>" },
+  "pin": { t: "Co je pin (GPIO)?", b: "<p>Pin je <b>jedna nožička na desce</b>, ke které připojíš drátek od čidla nebo relé. Každá má číslo, např. <b>GPIO 4</b> — to číslo je natištěné vedle nožičky na desce.</p><p>Na jeden pin patří jen jedna věc (výjimkou jsou sběrnice I²C a 1-Wire, ty se sdílí).</p>", ex: "Nevíš, který vybrat? Nech ten, co aplikace nabídla — je volný a vhodný." },
+  "i2c": { t: "Sběrnice I²C (SDA + SCL)", b: "<p>I²C jsou <b>dva sdílené drátky</b>: SDA (data) a SCL (takt). Na ně můžeš připojit <b>více čidel najednou</b> — teploměr, luxmetr, displej… každé má svou „adresu“, takže si nepřekáží.</p><p>Stačí všechna čidla připojit paralelně na stejné dva piny.</p>", ex: "Displej i vlhkoměr: oba SDA → GPIO 8, oba SCL → GPIO 9." },
+  "analog": { t: "Analogový pin", b: "<p>Některá čidla neposílají číslo, ale <b>napětí</b> (třeba 0–3,3 V). Deska ho umí změřit jen na některých pinech — na ESP32-S3 spolehlivě na <b>GPIO 1 až 10</b>.</p>" },
+  "pwm": { t: "PWM — plynulá regulace", b: "<p>PWM umí výstup <b>ztlumit</b>, ne jen zapnout/vypnout. Používá se pro LED světla a ventilátory: 0 % = vypnuto, 100 % = naplno.</p>" },
+  "relay": { t: "Spínač / relé", b: "<p>Spínač umí jen <b>zapnout nebo vypnout</b>. Na desku se připojuje přes <b>relé modul</b>, který sepne třeba zásuvku, čerpadlo nebo topení.</p><p>⚠️ Síťové napětí 230 V zapojuj jen pokud víš, co děláš.</p>" },
+  "activeLow": { t: "Obrácená logika (aktivní v nule)", b: "<p>Většina levných relé modulů z e-shopů <b>sepne, když dostane 0</b> — tedy obráceně. Když ti relé cvaká přesně naopak, než chceš, zaškrtni tuhle volbu.</p>" },
+  "look": { t: "Podoba karty", b: "<p>Jen vzhled na ploše — <b>na funkci nemá vliv</b>. Můžeš ho kdykoli změnit v nastavení karty.</p>" },
+  "offset": { t: "Korekce (posun)", b: "<p>Když čidlo ukazuje o kousek víc nebo míň než skutečnost, tady to srovnáš. Hodnota se k měření přičte.</p>", ex: "Teploměr ukazuje 23,5 °C, ale v místnosti je 22,5 °C → korekce −1." },
+  "hysteresis": { t: "Hystereze (pásmo klidu)", b: "<p>Aby topení necvakalo každou vteřinu, zapne se až o kousek pod cílem a vypne o kousek nad ním. Tomu rozpětí se říká hystereze.</p>", ex: "Cíl 25 °C, hystereze 0,5 → topí pod 24,5 °C, vypne nad 25,5 °C." },
+  "sim": { t: "Simulace", b: "<p>Simulace si <b>vymýšlí hodnoty</b>, abys mohl vyzkoušet automatizace bez skutečného čidla. Až čidlo připojíš, přepni zdroj na skutečné čidlo.</p>" },
+  "rule.when": { t: "KDYŽ — co se hlídá", b: "<p>Vyber, <b>na co má deska dávat pozor</b>: čidlo, čas, tlačítko nebo jinou automatizaci.</p>" },
+  "rule.fn": { t: "FUNKCE — jak se rozhoduje", b: "<p>Funkce říká, <b>jak z hlídaných věcí vznikne rozhodnutí</b>: porovnání s hodnotou, časový plán, zpoždění, „všechno najednou“, „aspoň jedno“…</p>" },
+  "rule.then": { t: "TAK — co se stane", b: "<p>Co deska udělá, když pravidlo platí: zapne/vypne spínač, nastaví jas světla, pošle zprávu na mobil…</p>" },
+  "rule.state": { t: "Platí / Neplatí / Čekám", b: "<ul><li><b>Platí</b> — podmínka je teď splněná, akce běží.</li><li><b>Neplatí</b> — podmínka splněná není.</li><li><b>Čekám</b> — čidlo ještě neposlalo hodnotu (třeba se teprve probouzí).</li></ul>" },
+  "wifi": { t: "Wi-Fi", b: "<p>Deska se připojí k tvé domácí Wi-Fi, aby měla přesný čas a dala se ovládat z telefonu. Napiš název sítě a heslo stejně jako na mobilu.</p><p>Deska umí jen <b>2,4 GHz</b> síť (ne 5 GHz).</p>" },
+  "mqtt": { t: "MQTT / Home Assistant", b: "<p>Volitelné. Pokud doma používáš Home Assistant, deska se do něj přes MQTT <b>sama ohlásí</b> se všemi čidly. Když nevíš, co to je, nech vypnuté.</p>" },
+  "ota": { t: "Aktualizace vzduchem (OTA)", b: "<p>Nový firmware nahraješ přes Wi-Fi, <b>bez kabelu</b>. Deska se po nahrání sama restartuje.</p>" },
+  "panels": { t: "Panely (záložky plochy)", b: "<p>Když máš karet hodně, rozděl je do panelů — třeba „Akvárium“, „Skleník“, „Obývák“.</p>" },
+  "wizard.pin": { t: "Proč vybírám pin?", b: "<p>Deska potřebuje vědět, <b>kam jsi drátek připojil</b>. Šedé piny už jsou obsazené nebo se na tuhle věc nehodí.</p>" },
+  "wizard.look": { t: "Jak to bude vypadat", b: "<p>Vyber podobu karty na ploše. Je to jen vzhled, kdykoli ho změníš.</p>" }
+};
+function helpEnabled() {
+  try { return localStorage.getItem("espos-help") !== "off"; } catch (e) { return true; }
+}
+function applyHelpMode() {
+  document.body.classList.toggle("help-off", !helpEnabled());
+}
+/** Modrý otazník. key = klíč z HELP, nebo vlastní {t,b,ex}. */
+function helpDot(key) {
+  return '<button type="button" class="help-dot" data-help="' + esc(key) + '" aria-label="Vysvětlit">?</button>';
+}
+let balloonAnchor = null;
+let balloonOnClose = null;
+function balloonHtml(entry, opts) {
+  const o = opts || {};
+  return (o.step ? '<div class="b-step">' + esc(o.step) + "</div>" : "") +
+    "<h4>" + (o.icon || "💡") + " " + esc(entry.t || "") + "</h4>" + (entry.b || "") +
+    (entry.ex ? '<div class="b-ex"><b>Příklad:</b> ' + esc(entry.ex) + "</div>" : "") +
+    '<div class="b-actions">' + (o.actions || '<button type="button" class="primary" data-balloon="close">Rozumím</button>') + "</div>";
+}
+function positionBalloon() {
+  const box = document.getElementById("balloon");
+  if (!box || !balloonAnchor || !box.classList.contains("show")) return;
+  if (!document.body.contains(balloonAnchor)) return;
+  const r = balloonAnchor.getBoundingClientRect();
+  const bw = box.offsetWidth;
+  const bh = box.offsetHeight;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let left = r.left + r.width / 2 - 28;
+  left = Math.max(12, Math.min(left, vw - bw - 12));
+  let top = r.bottom + 12;
+  let below = true;
+  if (top + bh > vh - 8 && r.top - bh - 12 > 8) {
+    top = r.top - bh - 12;
+    below = false;
+  }
+  top = Math.max(8, Math.min(top, vh - bh - 8));
+  box.style.left = left + "px";
+  box.style.top = top + "px";
+  box.style.setProperty("--ax", Math.max(16, Math.min(bw - 16, r.left + r.width / 2 - left)) + "px");
+  box.classList.toggle("below", below);
+  box.classList.toggle("above", !below);
+}
+function showBalloon(anchor, entry, opts) {
+  const box = document.getElementById("balloon");
+  if (!box) return;
+  balloonAnchor = anchor;
+  balloonOnClose = (opts && opts.onClose) || null;
+  box.innerHTML = balloonHtml(entry, opts);
+  box.classList.add("show");
+  positionBalloon();
+}
+function hideBalloon() {
+  const box = document.getElementById("balloon");
+  if (box) box.classList.remove("show");
+  balloonAnchor = null;
+  const cb = balloonOnClose;
+  balloonOnClose = null;
+  if (cb) cb();
+}
+/** Vysvětlení pro libovolný klíč: HELP, nebo dynamické (čidla, recepty…). */
+function helpEntry(key) {
+  if (HELP[key]) return HELP[key];
+  if (typeof dynamicHelp === "function") {
+    const d = dynamicHelp(key);
+    if (d) return d;
+  }
+  return { t: "Nápověda", b: "<p>K tomuhle zatím vysvětlení nemáme.</p>" };
+}
+
+/* ---------- Prohlídka pro nováčky (coach marks) ---------- */
+const TOUR = [
+  { sel: '[data-tour="brand"]', t: "Vítej v ESP OS 👋", b: "<p>Tahle aplikace z malé desky ESP32 udělá <b>chytrého pomocníka</b>: změří teplotu, rozsvítí světlo, zalije kytky nebo ti pošle zprávu na mobil.</p><p>Nemusíš umět programovat ani elektroniku. Ukážu ti, kde co je — zabere to minutu.</p>" },
+  { sel: '[data-tour="clock"]', t: "Čas", b: "<p>Deska zná přesný čas z internetu. Díky tomu umí <b>plány</b> — třeba rozsvítit v 7:00 a zhasnout ve 21:00.</p>" },
+  { sel: '[data-tour="add"]', t: "Krok 1: Přidej věc", b: "<p>Tady přidáš čidlo, světlo nebo spínač. Nejjednodušší je zvolit <b>recept</b> — např. „Hlídat teplotu v akváriu“ — a aplikace přidá všechno sama a ukáže ti, jak to zapojit.</p>" },
+  { sel: '[data-tour="rules"]', t: "Krok 2: Řekni, co má dělat", b: "<p>Automatizace je pravidlo ve tvaru věty: <b>Když</b> se něco stane, <b>tak</b> udělej tohle. Deska ho pak hlídá sama, ve dne v noci.</p>" },
+  { sel: '[data-tour="board"]', t: "Plocha", b: "<p>Tady vidíš všechny své věci a jejich <b>živé hodnoty</b>. Kartu přesuneš tažením, zvětšíš tažením za roh.</p>" },
+  { sel: '[data-tour="help"]', t: "Modré otazníky", b: "<p>Kdekoli uvidíš <span class=\"help-dot\" style=\"pointer-events:none\">?</span>, klepni na něj a já ti danou věc vysvětlím. Tímhle tlačítkem je můžeš schovat.</p><p>Prohlídku spustíš znovu v <b>Návodu</b>. Hodně zdaru! 🚀</p>" }
+];
+let tourIx = -1;
+function tourTarget(step) {
+  const el = document.querySelector(step.sel);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (!r.width && !r.height) return null;
+  return el;
+}
+function tourShow() {
+  const dim = document.getElementById("tour-dim");
+  const hole = dim && dim.querySelector(".hole");
+  while (tourIx < TOUR.length && !tourTarget(TOUR[tourIx])) tourIx++;
+  if (tourIx >= TOUR.length) { tourEnd(); return; }
+  const step = TOUR[tourIx];
+  const el = tourTarget(step);
+  el.scrollIntoView({ block: "nearest" });
+  const r = el.getBoundingClientRect();
+  dim.classList.add("show");
+  hole.style.left = (r.left - 6) + "px";
+  hole.style.top = (r.top - 6) + "px";
+  hole.style.width = (r.width + 12) + "px";
+  hole.style.height = (Math.min(r.height, window.innerHeight * 0.5) + 12) + "px";
+  const last = tourIx === TOUR.length - 1;
+  showBalloon(el, step, {
+    icon: "🧭",
+    step: "Prohlídka " + (tourIx + 1) + " / " + TOUR.length,
+    actions: (last ? "" : '<button type="button" data-balloon="tour-end">Přeskočit</button>') +
+      (tourIx > 0 ? '<button type="button" data-balloon="tour-prev">Zpět</button>' : "") +
+      '<button type="button" class="primary" data-balloon="' + (last ? "tour-end" : "tour-next") + '">' + (last ? "Hotovo" : "Další →") + "</button>"
+  });
+}
+function tourStart() {
+  if (ui.view !== "dash") { ui.view = "dash"; render(); }
+  tourIx = 0;
+  tourShow();
+}
+function tourEnd() {
+  tourIx = -1;
+  const dim = document.getElementById("tour-dim");
+  if (dim) dim.classList.remove("show");
+  hideBalloon();
+  try { localStorage.setItem("espos-tour-done", "1"); } catch (e) {}
+}
+function helpInit() {
+  applyHelpMode();
+  document.addEventListener("click", (ev) => {
+    const dot = ev.target.closest && ev.target.closest("[data-help]");
+    if (dot) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (balloonAnchor === dot) { hideBalloon(); return; }
+      showBalloon(dot, helpEntry(dot.dataset.help));
+      return;
+    }
+    const bb = ev.target.closest && ev.target.closest("[data-balloon]");
+    if (bb) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const a = bb.dataset.balloon;
+      if (a === "close") hideBalloon();
+      else if (a === "tour-next") { tourIx++; tourShow(); }
+      else if (a === "tour-prev") { tourIx = Math.max(0, tourIx - 1); tourShow(); }
+      else if (a === "tour-end") tourEnd();
+      else if (typeof onBalloonAction === "function") onBalloonAction(a, bb);
+      return;
+    }
+    if (tourIx >= 0) return;
+    if (ev.target.closest && ev.target.closest("#balloon")) return;
+    if (balloonAnchor) hideBalloon();
+  }, true);
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    if (tourIx >= 0) tourEnd();
+    else if (balloonAnchor) hideBalloon();
+  });
+  window.addEventListener("resize", () => { if (tourIx >= 0) tourShow(); else positionBalloon(); });
+  window.addEventListener("scroll", () => { if (tourIx >= 0) tourShow(); else positionBalloon(); }, { passive: true });
+  let seen = false;
+  try { seen = localStorage.getItem("espos-tour-done") === "1"; } catch (e) {}
+  if (!seen) setTimeout(tourStart, 700);
+}
+/** Po překreslení plochy: bublina u zmizelého prvku se zavře. */
+function balloonAfterRender() {
+  if (tourIx >= 0) { tourShow(); return; }
+  if (balloonAnchor && !document.body.contains(balloonAnchor)) {
+    const key = balloonAnchor.dataset && balloonAnchor.dataset.help;
+    const again = key ? document.querySelector('[data-help="' + key + '"]') : null;
+    if (again) { balloonAnchor = again; positionBalloon(); }
+    else hideBalloon();
+  }
+}
+
 async function boot() {
   const app = document.getElementById("app");
   try {
@@ -4697,6 +4956,7 @@ async function boot() {
     const err = validate(config);
     if (!err) scheduleSave();
   }
+  helpInit();
   app.addEventListener("click", onClick);
   app.addEventListener("input", onField);
   app.addEventListener("change", onField);

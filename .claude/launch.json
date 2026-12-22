@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "esp-os-host", "runtimeExecutable": "node", "runtimeArgs": ["host/server.js"], "port": 8787, "url": "http://localhost:8787" }
+  ]
+}
