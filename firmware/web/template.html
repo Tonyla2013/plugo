@@ -733,6 +733,37 @@ svg.wiring { width: 100%; max-width: 560px; height: auto; display: block; margin
 .found-list { display: flex; flex-direction: column; gap: 6px; }
 .found { display: flex; align-items: center; gap: 10px; background: #171d27; border: 1px solid #2c3648; border-radius: 12px; padding: 6px 10px; flex-wrap: wrap; }
 .found .addr { font-family: ui-monospace, Consolas, monospace; color: #e6a23c; min-width: 44px; }
+.recipes-head h2 { display: flex; align-items: center; }
+.recipe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.recipe-tile { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 14px; border-radius: 16px; background: linear-gradient(160deg, #1d2636, #161c27); border: 1px solid #2f3b52; }
+.recipe-tile:hover { border-color: #e6a23c; }
+.recipe-tile .r-icon { font-size: 28px; }
+.recipe-tile span:last-child { color: #93a0b4; font-size: 13px; line-height: 1.35; }
+.or-single { margin-top: 18px; color: #93a0b4; font-size: 14px; }
+.questions { display: flex; flex-direction: column; gap: 12px; }
+.q { display: flex; flex-direction: column; gap: 6px; }
+.q-label { font-weight: 650; }
+.q input[type="number"] { max-width: 140px; }
+.q-help { font-size: 13px; }
+.sentences li { margin: 6px 0; }
+.wire-item { margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
+.sentence-box { display: flex; flex-direction: column; gap: 10px; }
+.sentence { font-size: 17px; line-height: 2.3; background: #141b26; border: 1px solid #2c3648; border-radius: 16px; padding: 12px 14px; }
+.sentence select, .sentence input { min-height: 38px; padding: 4px 8px; margin: 0 2px; border-radius: 10px; font-size: 16px; vertical-align: middle; }
+.sentence select { background: #2b2412; border-color: #e6a23c; color: #ffd28a; font-weight: 650; }
+.sentence input.s-num { width: 92px; background: #13324a; border-color: #3e9bff; color: #cfeaff; font-weight: 650; }
+.sentence input[type="time"].s-num { width: auto; }
+.s-opt { font-size: 15px; gap: 6px; }
+.s-extra { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.s-extra input.s-num { width: 92px; }
+.q-label { font-size: 15px; color: #e8edf5; }
+.s-types button { text-align: left; }
+.whatif { background: #1a1730; border: 1px solid #5b4bb7; border-radius: 14px; padding: 10px 12px; }
+.whatif summary { cursor: pointer; font-weight: 700; }
+.whatif input[type="range"] { width: 100%; }
+.adv { margin-top: 6px; }
+[data-act="undo"], [data-act="redo"] { min-width: 44px; font-size: 18px; padding: 6px 10px; }
+button:disabled { opacity: .4; cursor: default; }
 .found button { margin-left: auto; min-height: 36px; padding: 4px 14px; }
 </style>
 </head>
@@ -908,6 +939,7 @@ function pctText(live) {
   return Math.round(live.out) + " %";
 }
 function tempText(live, block) {
+  if (live && live.sim && live.valid) return (Math.round(live.temp * 10) / 10).toFixed(1) + (unitOf(block) ? " " + unitOf(block) : "") + " 🧪";
   if (HOST && block && block.source && block.source !== "sim") return "čidlo na desce";
   if (!live || !live.valid || live.temp == null) return "—";
   const unit = unitOf(block);
@@ -966,6 +998,7 @@ async function save(quiet) {
     try {
       localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(config));
       if (!quiet) toast("Uloženo v prohlížeči");
+      noteSaved();
       return true;
     } catch (e) {
       toast("Uložení v prohlížeči selhalo.");
@@ -981,6 +1014,7 @@ async function save(quiet) {
     const body = await res.json().catch(() => ({}));
     if (!res.ok || body.ok === false) { toast(body.error || "Uložení selhalo."); return false; }
     if (!quiet) toast("Uloženo");
+    noteSaved();
     return true;
   } catch (e) {
     toast("Spojení selhalo.");
@@ -2731,6 +2765,8 @@ function editHtml() {
       expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
       check(block, "activeLow", "Sepnuto je nízká úroveň") +
       '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><span data-live="temp:' + id + '">—</span><span data-live="mode:' + id + '"></span></div>';
+  } else if (block.kind === "rule" && sentenceOf(block)) {
+    return sentenceRuleEditor(block);
   } else if (block.kind === "rule") {
     return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2 id="edit-title">' + esc(block.name) + '</h2><button type="button" data-act="kdyz">Automatizace</button></div>' +
       '<label>Jméno automatizace<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
@@ -2812,6 +2848,7 @@ function wizardStepsHtml(step) {
     "</div>";
 }
 function addHtml() {
+  if (ui.recipe) return recipeHtml();
   const w = ui.wizard || { step: 0 };
   if (w.step === 1) {
     const preset = PRESETS.find((p) => p.id === w.presetId);
@@ -2843,6 +2880,8 @@ function addHtml() {
   }
   return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Přidat prvek</h2><button type="button" data-act="dash">Plocha</button></div>' +
     wizardStepsHtml(0) +
+    recipeTilesHtml() +
+    '<h2 class="or-single">…nebo přidej jednu věc</h2>' +
     discoverHtml() +
     '<p class="muted">Vyber předvolbu. Pak pin a podobu karty — všechno jde později změnit.</p>' + catalogHtml() + "</section>";
 }
@@ -2972,14 +3011,16 @@ function rulesHtml() {
     const status = !live.valid ? "Čekám" : live.output ? "Platí" : "Neplatí";
     return '<button type="button" class="rule-card" data-act="open" data-id="' + esc(b.id) + '">' +
       '<div class="rule-card-top"><strong>' + esc(b.name) + '</strong><span class="meta">' + status + " · " + n + " bloků · " + e + " čar</span></div>" +
-      '<div class="preview">' + esc(ruleListLine(b) || "Prázdná tabule — otevři a poskládej Vstup → funkce → Tak.") + "</div></button>";
+      '<div class="preview">' + esc(sentenceOf(b) ? "📖 " + sentenceText(sentenceOf(b), config) : (ruleListLine(b) || "Prázdná tabule — otevři a poskládej Vstup → funkce → Tak.")) + "</div></button>";
   }).join("");
   return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Automatizace</h2><button type="button" data-act="dash">Plocha</button></div>' +
     "<p class=\"muted\">Každá automatizace = vlastní tabule. Tady je přehled; uvnitř skládáš bloky a propojky.</p>" +
     (items
       ? '<div class="rule-list">' + items + "</div>"
       : '<div class="rule-empty"><b>Zatím žádná automatizace</b><span class="muted">Přidej první a pojmenuj ji podle toho, co má dělat.</span></div>') +
-    '<button type="button" class="primary" data-act="add-rule">Přidat automatizaci</button></section>';
+    '<h3>Nová automatizace' + helpDot("sentence") + '</h3><div class="choices s-types">' + SENTENCE_TYPES.map((t) =>
+      '<button type="button" data-act="add-sentence" data-type="' + t.id + '"><b>' + t.icon + " " + esc(t.name) + '</b><br><small class="muted">' + esc(t.hint) + "</small></button>").join("") + "</div>" +
+    '<button type="button" data-act="add-rule">Prázdná tabule s bloky (pro pokročilé)</button></section>';
 }
 function addRule() {
   const preset = PRESETS.find((p) => p.id === "link");
@@ -3056,6 +3097,7 @@ function shell() {
   return banner + '<header><div><button type="button" class="brand" data-act="dash" data-tour="brand">ESP OS</button><div data-tour="clock"><div id="clock">--:--:--</div><div id="clock-note"></div></div></div><div class="net" id="net"></div>' +
     panelTabsHeader() +
     '<div class="head-actions"><button type="button" class="primary" data-act="kdyz" data-tour="rules">Automatizace</button><button type="button" data-act="add" data-tour="add">Přidat</button><button type="button" data-act="guide">Návod</button><button type="button" data-act="system">Systém</button>' +
+    '<button type="button" data-act="undo" title="Vrátit poslední změnu (Ctrl+Z)"' + (undoStack.length ? "" : " disabled") + '>↶</button><button type="button" data-act="redo" title="Zopakovat (Ctrl+Y)"' + (redoStack.length ? "" : " disabled") + '>↷</button>' +
     '<button type="button" class="help-toggle' + (helpEnabled() ? " on" : "") + '" data-act="help-toggle" data-tour="help" title="Zapnout / vypnout modré otazníky s vysvětlením">💡 Nápověda</button></div></header><main>' +
     main + '</main><div id="toast"' + (ui.toast ? ' class="show"' : "") + ">" + esc(ui.toast) + "</div>";
 }
@@ -3104,8 +3146,13 @@ function paintLive() {
   });
   if (!config) return;
   for (const block of config.blocks) {
-    const live = (state.blocks && state.blocks[block.id]) || {};
+    let live = (state.blocks && state.blocks[block.id]) || {};
+    if (ui.simOut && ui.simOut[block.id] && (block.kind === "rule" || simValues[block.id] != null || ruleCanDrive(block))) live = ui.simOut[block.id];
     const id = block.id;
+    document.querySelectorAll('[data-live="simv:' + id + '"]').forEach((el) => {
+      const v = simValues[id];
+      el.textContent = v == null ? "skutečná hodnota" : (Math.round(v * 10) / 10) + " " + unitOf(block);
+    });
     document.querySelectorAll('[data-live="out:' + id + '"]').forEach((el) => { el.textContent = pctText(live); });
     document.querySelectorAll('[data-live="temp:' + id + '"]').forEach((el) => { el.textContent = tempText(live, block); });
     document.querySelectorAll('[data-live="seg:' + id + '"]').forEach((el) => {
@@ -3246,6 +3293,12 @@ function onField(ev) {
   if (!el || !el.dataset || !el.dataset.field) return;
   const field = el.dataset.field;
   if (!config.wifi) config.wifi = { ssid: "", password: "", static: false, ip: "", gateway: "", mask: "255.255.255.0", dns: "" };
+  if (field === "recipe-q") {
+    const t = el.dataset.type;
+    ui.recipe.answers[el.dataset.key] = t === "time" ? minutesFromTime(el.value) : t === "number" ? Number(el.value) : el.value;
+    if (ev.type === "change") render();
+    return;
+  }
   if (field === "catalog-q") {
     ui.catalogQ = el.value.slice(0, 64);
     const bar = document.querySelector(".catalog-bar");
@@ -3475,6 +3528,8 @@ function onField(ev) {
     return;
   }
   if (field === "place") { block.place = el.value; scheduleSave(); render(); return; }
+  if (field.startsWith("s-") && block.kind === "rule" && sentenceOf(block)) { if (ev.type === "change" || el.type === "checkbox" || el.tagName === "SELECT" || ev.type === "input") onSentenceField(field, el, block); return; }
+  if (field === "sim-val") { simValues[block.id] = Number(el.value); if (HOST) recomputeHost(); else simEvaluate(); paintLive(); return; }
   if (field === "n-service") { block.service = el.value; scheduleSave(); render(); return; }
   if (field === "n-target") { block.target = el.value.trim().slice(0, 160); scheduleSave(); return; }
   if (field === "n-token") { block.token = el.value.trim().slice(0, 64); scheduleSave(); return; }
@@ -3804,6 +3859,43 @@ async function onClick(ev) {
   }
   if (act === "tour") { tourStart(); return; }
   if (act === "discover") { runDiscover(); return; }
+  if (act === "undo") { undo(); return; }
+  if (act === "redo") { redo(); return; }
+  if (act === "recipe") { openRecipe(el.dataset.recipe); return; }
+  if (act === "recipe-cancel") { ui.recipe = null; render(); return; }
+  if (act === "recipe-close") { ui.recipe = null; ui.view = "dash"; render(); return; }
+  if (act === "recipe-set") { ui.recipe.answers[el.dataset.key] = el.dataset.val === "1"; render(); return; }
+  if (act === "recipe-apply") { applyRecipeNow(); return; }
+  if (act === "add-sentence") { addSentenceRule(el.dataset.type); return; }
+  if (act === "s-type") {
+    const rule = blockById(el.dataset.id);
+    const old = sentenceOf(rule) || {};
+    const s = Object.assign(defaultSentence(el.dataset.type), { target: old.target || "", act: old.act || "on" });
+    if (el.dataset.type !== "time" && old.src) {
+      const src = blockById(old.src);
+      const bin = src && (src.kind === "binary_sensor" || watchProfile(src).mode === "binary");
+      if ((el.dataset.type === "state") === !!bin) s.src = old.src;
+    }
+    applySentence(rule, s);
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "s-to-graph") {
+    const rule = blockById(el.dataset.id);
+    if (!rule || !confirm("Převést na bloky? Zpátky na větu to nepůjde (jen přes ↶ Zpět).")) return;
+    delete rule.ux.sentence;
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "sim-set") {
+    const v = el.dataset.val;
+    if (v === "") delete simValues[el.dataset.id];
+    else simValues[el.dataset.id] = Number(v);
+    render();
+    return;
+  }
   if (act === "n-topic") {
     const b = blockById(el.dataset.id);
     if (!b) return;
@@ -4816,17 +4908,20 @@ function recomputeHost() {
   } else {
     state.pwmSim = { active: false };
   }
-  state.blocks = evaluate(config, state.secondOfDay, (Date.now() - hostBoot) / 1000, thermoMem, opts || undefined);
+  state.blocks = evaluate(config, state.secondOfDay, (Date.now() - hostBoot) / 1000, thermoMem, Object.assign({}, opts || {}, { simValues }));
   hostNotifyEdges();
 }
 function frame() {
   if (HOST) recomputeHost();
-  else if (ui.pwmSim && ui.pwmSim.running) {
+  else {
+    simEvaluate();
+    if (ui.pwmSim && ui.pwmSim.running) {
     const elapsed = Date.now() - ui.pwmSim.startedAt;
     if (elapsed >= ui.pwmSim.durationMs) {
       ui.pwmSim = null;
       toast("Simulace denní křivky hotová.");
       if (ui.view === "edit") render();
+    }
     }
   }
   paintLive();
@@ -5122,6 +5217,285 @@ async function runDiscover() {
   }
   render();
 }
+/* ---------- Bod 1: recepty „Co chceš udělat?“ ---------- */
+function recipeTilesHtml() {
+  return '<div class="recipes-head"><h2>✨ Co chceš udělat?' + helpDot("recipes") + "</h2>" +
+    '<p class="muted">Vyber cíl. Zeptám se na pár věcí, přidám všechno potřebné a ukážu ti, jak to zapojit.</p></div>' +
+    '<div class="recipe-grid">' + RECIPES.map((r) =>
+      '<button type="button" class="recipe-tile" data-act="recipe" data-recipe="' + r.id + '"><span class="r-icon">' + r.icon + "</span><strong>" + esc(r.title) + "</strong><span>" + esc(r.text) + "</span></button>"
+    ).join("") + "</div>";
+}
+function recipeQuestionHtml(q, a) {
+  if (q.when && !q.when(a)) return "";
+  const v = a[q.key];
+  const help = q.help ? '<div class="muted q-help">💡 ' + esc(q.help) + "</div>" : "";
+  if (q.type === "bool") {
+    return '<div class="q"><span class="q-label">' + esc(q.label) + '</span><div class="choices">' +
+      '<button type="button" data-act="recipe-set" data-key="' + q.key + '" data-val="1" class="' + (v ? "on" : "") + '">Ano</button>' +
+      '<button type="button" data-act="recipe-set" data-key="' + q.key + '" data-val="0" class="' + (!v ? "on" : "") + '">Ne</button></div>' + help + "</div>";
+  }
+  if (q.type === "time") {
+    return '<label class="q"><span class="q-label">' + esc(q.label) + '</span><input type="time" data-field="recipe-q" data-key="' + q.key + '" data-type="time" value="' + hhmm(v) + '">' + help + "</label>";
+  }
+  if (q.type === "text") {
+    return '<label class="q"><span class="q-label">' + esc(q.label) + '</span><input data-field="recipe-q" data-key="' + q.key + '" data-type="text" maxlength="30" value="' + esc(v || "") + '">' + help + "</label>";
+  }
+  return '<label class="q"><span class="q-label">' + esc(q.label) + '</span><span class="inline"><input type="number" data-field="recipe-q" data-key="' + q.key + '" data-type="number" min="' + q.min + '" max="' + q.max + '" step="' + q.step + '" value="' + v + '"><b>' + esc(q.unit || "") + "</b></span>" + help + "</label>";
+}
+function recipeHtml() {
+  const st = ui.recipe;
+  const r = RECIPES.find((x) => x.id === st.id);
+  if (!r) return "";
+  if (st.done) {
+    const added = st.done.added.map((id) => blockById(id)).filter(Boolean);
+    const reused = st.done.reused.map((id) => blockById(id)).filter(Boolean);
+    const rules = st.done.rules.map((id) => blockById(id)).filter(Boolean);
+    const wiring = added.filter((b) => wiringFor(b));
+    return '<section class="panel"><h2>' + r.icon + " Hotovo! " + esc(r.title) + "</h2>" +
+      '<div class="explain">✅ Přidal jsem ' + added.length + " " + (added.length === 1 ? "věc" : added.length < 5 ? "věci" : "věcí") +
+      (reused.length ? " (a použil, co už jsi měl: " + reused.map((b) => esc(b.name)).join(", ") + ")" : "") +
+      " a " + rules.length + " " + (rules.length === 1 ? "automatizaci" : "automatizace") + ".</div>" +
+      (rules.length ? "<h3>Co to bude dělat</h3><ul class=\"sentences\">" + rules.map((b) => "<li>📖 " + esc(sentenceText(b.ux && b.ux.sentence, config)) + "</li>").join("") + "</ul>" : "") +
+      (wiring.length ? "<h3>Teď to zapoj" + helpDot("pin") + "</h3><p class=\"muted\">Postupně, jednu věc po druhé. Napájení (USB) odpoj.</p>" +
+        wiring.map((b, i) => '<div class="wire-item"><b>' + (i + 1) + ". " + esc(b.name) + "</b>" + wiringBox(b, i === 0) + "</div>").join("") : "") +
+      (added.some((b) => b.kind === "notify") ? '<div class="explain">📱 Nezapomeň nastavit, kam zprávy posílat: otevři kartu <b>' + esc(added.find((b) => b.kind === "notify").name) + "</b> → Nastavení.</div>" : "") +
+      '<p class="muted">Všechno jde kdykoli změnit v nastavení karet a v Automatizacích. V náhledu na počítači si to můžeš vyzkoušet přes „Co kdyby“ v Automatizacích.</p>' +
+      '<div class="actions"><button type="button" class="primary" data-act="recipe-close">Na plochu</button><button type="button" data-act="kdyz">Ukázat automatizace</button></div></section>';
+  }
+  const a = st.answers;
+  const sum = recipeSummary(r, a);
+  return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>' + r.icon + " " + esc(r.title) + '</h2><button type="button" data-act="recipe-cancel">Zpět</button></div>' +
+    '<p>' + esc(r.text) + "</p>" +
+    ((r.ask || []).length ? '<div class="questions">' + r.ask.map((q) => recipeQuestionHtml(q, a)).join("") + "</div>" : "") +
+    '<div class="explain"><b>Přidám:</b> ' + sum.items.map(esc).join(", ") +
+    (sum.rules.length ? "<br><b>Automatizace:</b> " + sum.rules.map(esc).join(", ") : "") + "</div>" +
+    '<div class="actions"><button type="button" class="primary" data-act="recipe-apply">✨ Přidat vše</button></div></section>';
+}
+function openRecipe(id) {
+  const r = RECIPES.find((x) => x.id === id);
+  if (!r) return;
+  ui.recipe = { id, answers: recipeDefaults(r) };
+  ui.view = "add";
+  ui.wizard = null;
+  render();
+  window.scrollTo(0, 0);
+}
+function applyRecipeNow() {
+  const r = RECIPES.find((x) => x.id === ui.recipe.id);
+  const res = applyRecipe(config, r, ui.recipe.answers, nid);
+  if (res.error) { toast(res.error); return; }
+  for (const id of res.added.concat(res.rules)) addBlockToActivePanel(id);
+  ui.recipe.done = res;
+  save(false);
+  render();
+  window.scrollTo(0, 0);
+}
+
+/* ---------- Bod 5: automatizace jako věta ---------- */
+function sentenceOf(rule) { return rule && rule.ux && rule.ux.sentence ? rule.ux.sentence : null; }
+function sentSelect(rule, key, options, value) {
+  return '<select class="s-pick" data-field="s-' + key + '" data-id="' + esc(rule.id) + '">' + options.map(([v, t]) =>
+    '<option value="' + esc(v) + '"' + (String(value) === String(v) ? " selected" : "") + ">" + esc(t) + "</option>").join("") + "</select>";
+}
+function sentNumber(rule, key, value, step) {
+  return '<input class="s-num" type="number" step="' + (step || "any") + '" data-field="s-' + key + '" data-id="' + esc(rule.id) + '" value="' + (Number(value) || 0) + '">';
+}
+function sentenceEditor(rule) {
+  const s = sentenceOf(rule);
+  const id = esc(rule.id);
+  const types = '<div class="choices s-types">' + SENTENCE_TYPES.map((t) =>
+    '<button type="button" data-act="s-type" data-id="' + id + '" data-type="' + t.id + '" class="' + (s.type === t.id ? "on" : "") + '" title="' + esc(t.hint) + '">' + t.icon + " " + esc(t.name) + "</button>").join("") + "</div>";
+  const numeric = config.blocks.filter((b) => canWatchNumeric(b) && b.kind !== "pwm_curve" && b.kind !== "pwm_map");
+  const binaries = config.blocks.filter((b) => b.kind === "binary_sensor" || b.kind === "digital_out" || b.kind === "schedule" || b.kind === "thermostat" || b.kind === "rule" && b.id !== rule.id);
+  const targets = config.blocks.filter((b) => ruleCanDrive(b) && b.kind !== "board_rgb");
+  const src = blockById(s.src);
+  const unit = src ? unitOf(src) : "";
+  const pickSrc = (list) => sentSelect(rule, "src", [["", "— vyber —"]].concat(list.map((b) => [b.id, b.name])), s.src);
+  const tgt = blockById(s.target);
+  const actOpts = tgt && tgt.kind === "notify" ? [["on", "pošli zprávu"]]
+    : tgt && (tgt.kind === "pwm_curve" || tgt.kind === "pwm_map") ? [["on", "zapni"], ["pwm", "nastav na"], ["off", "vypni"]]
+    : [["on", "zapni"], ["off", "vypni"]];
+  const doPart = sentSelect(rule, "act", actOpts, s.act) + " " + sentSelect(rule, "target", [["", "— vyber —"]].concat(targets.map((b) => [b.id, b.name])), s.target) +
+    (s.act === "pwm" ? " " + sentNumber(rule, "level", s.level, 1) + " %" : "");
+  let line = "";
+  if (s.type === "time") {
+    line = "Každý den od " + '<input type="time" class="s-num" data-field="s-start" data-id="' + id + '" value="' + hhmm(s.start) + '">' +
+      " do " + '<input type="time" class="s-num" data-field="s-end" data-id="' + id + '" value="' + hhmm(s.end) + '">' + " " + doPart;
+  } else if (s.type === "range") {
+    const lo = Math.min(Number(s.value), Number(s.value2));
+    const hi = Math.max(Number(s.value), Number(s.value2));
+    line = "Když " + pickSrc(numeric) + " " + sentSelect(rule, "dir", [["low", "klesne pod"], ["high", "stoupne nad"]], s.dir) + " " +
+      sentNumber(rule, s.dir === "high" ? "value2" : "value", s.dir === "high" ? hi : lo) + " " + esc(unit) + ", " + doPart +
+      ". Přestaň, až " + (s.dir === "high" ? "klesne pod " : "stoupne nad ") + sentNumber(rule, s.dir === "high" ? "value" : "value2", s.dir === "high" ? lo : hi) + " " + esc(unit) + ".";
+  } else if (s.type === "state") {
+    let onT = "je zapnuto";
+    let offT = "je vypnuto";
+    if (src && src.kind === "binary_sensor") {
+      const k = BINARY_KINDS[src.source] || BINARY_KINDS.generic;
+      onT = "hlásí „" + k.on + "“";
+      offT = "hlásí „" + k.off + "“";
+    }
+    line = "Když " + pickSrc(binaries) + " " + sentSelect(rule, "state", [["on", onT], ["off", offT]], s.state) + ", " + doPart +
+      ' <label class="inline s-opt"><input type="checkbox" data-field="s-hold-on" data-id="' + id + '"' + (Number(s.holdMin) > 0 ? " checked" : "") + "> a nech to ještě</label>" +
+      (Number(s.holdMin) > 0 ? " " + sentNumber(rule, "holdMin", s.holdMin, 0.5) + " min" : "");
+  } else {
+    line = "Když " + pickSrc(numeric) + " je " + sentSelect(rule, "op", [["gt", "nad"], ["lt", "pod"]], s.op) + " " + sentNumber(rule, "value", s.value) + " " + esc(unit) + ", " + doPart;
+  }
+  const maxOpt = tgt && tgt.kind !== "notify"
+    ? '<label class="inline s-opt"><input type="checkbox" data-field="s-max-on" data-id="' + id + '"' + (Number(s.maxMin) > 0 ? " checked" : "") + "> pojistka: nejdéle na</label>" +
+      (Number(s.maxMin) > 0 ? " " + sentNumber(rule, "maxMin", s.maxMin, 0.5) + " min" : "") + helpDot("s.max")
+    : "";
+  const problem = sentenceProblem(s, config);
+  const live = (state.blocks && state.blocks[rule.id]) || {};
+  return '<div class="sentence-box">' + types +
+    '<div class="sentence">' + line + "</div>" +
+    (maxOpt ? '<div class="s-extra">' + maxOpt + "</div>" : "") +
+    (problem ? '<p class="warn">✋ ' + esc(problem) + "</p>"
+      : '<div class="explain">📖 <b>Čte se to takhle:</b> ' + esc(sentenceText(s, config)) + '<br><span class="muted">Teď: </span><b data-live="rule:' + id + '">' + (!live.valid ? "Čekám" : live.output ? "Platí" : "Neplatí") + "</b>" + helpDot("rule.state") + "</div>") +
+    whatIfHtml(rule) +
+    "</div>";
+}
+function sentenceRuleEditor(rule) {
+  const id = esc(rule.id);
+  return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2 id="edit-title">' + esc(rule.name) + '</h2><button type="button" data-act="kdyz">Automatizace</button></div>' +
+    '<label>Jméno automatizace<input data-field="name" data-id="' + id + '" value="' + esc(rule.name) + '" maxlength="40"></label>' +
+    '<p class="muted">Poskládej větu — vyber z nabídek. Deska ji pak hlídá sama.' + helpDot("sentence") + "</p>" +
+    sentenceEditor(rule) +
+    check(rule, "pinned", "Zobrazit na ploše") +
+    '<details class="adv"><summary class="muted">Pro pokročilé</summary><p class="muted">Větu můžeš převést na tabuli s bloky a čarami (víc možností — paměť, čítače, víc podmínek). Zpátky na větu to pak nepůjde.</p>' +
+    '<button type="button" data-act="s-to-graph" data-id="' + id + '">Upravit jako bloky</button></details>' +
+    '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat automatizaci</button></section>';
+}
+function addSentenceRule(type) {
+  const names = new Set(config.blocks.map((b) => b.name));
+  let name = "Nová automatizace";
+  let n = 2;
+  while (names.has(name)) name = "Nová automatizace " + (n++);
+  const rule = { id: nid(), kind: "rule", name, appearance: "veta", pin: -1, pinned: true, order: nextOrder() };
+  applySentence(rule, defaultSentence(type || "threshold"));
+  config.blocks.push(rule);
+  const err = validate(config);
+  if (err) { config.blocks = config.blocks.filter((b) => b.id !== rule.id); toast(err); return; }
+  addBlockToActivePanel(rule.id);
+  ui.view = "edit";
+  ui.editId = rule.id;
+  save(false);
+  render();
+}
+function onSentenceField(field, el, rule) {
+  const s = Object.assign({}, sentenceOf(rule));
+  const key = field.slice(2);
+  if (key === "start" || key === "end") s[key] = minutesFromTime(el.value);
+  else if (key === "hold-on") s.holdMin = el.checked ? 2 : 0;
+  else if (key === "max-on") s.maxMin = el.checked ? 5 : 0;
+  else if (["value", "value2", "level", "holdMin", "maxMin"].includes(key)) s[key] = Number(el.value);
+  else s[key] = el.value;
+  if (key === "src") {
+    const b = blockById(s.src);
+    const p = b ? watchProfile(b) : null;
+    if (p && p.mode === "number") { s.value = p.def2; s.value2 = p.def; if (s.type === "range") { s.value = Math.min(p.def, p.def2); s.value2 = Math.max(p.def, p.def2); } }
+  }
+  if (key === "target") {
+    const b = blockById(s.target);
+    if (b && b.kind === "notify") { s.act = "on"; s.maxMin = 0; }
+  }
+  applySentence(rule, s);
+  scheduleSave();
+  const typing = el.tagName === "INPUT" && el.type !== "checkbox";
+  if (!typing) render();
+  else document.querySelectorAll(".sentence-box .explain").forEach((box) => {
+    const p = sentenceProblem(s, config);
+    if (!p) box.innerHTML = '📖 <b>Čte se to takhle:</b> ' + esc(sentenceText(s, config));
+  });
+}
+
+/* ---------- Bod 9: „Co kdyby“ — vyzkoušej hodnoty bez čidla ---------- */
+const simValues = {};
+function whatIfHtml(rule) {
+  const s = sentenceOf(rule);
+  if (!s || !s.src) return "";
+  const src = blockById(s.src);
+  if (!src) return "";
+  const id = esc(src.id);
+  const cur = simValues[src.id];
+  let ctl;
+  if (src.kind === "binary_sensor" || watchProfile(src).mode === "binary") {
+    ctl = '<div class="choices"><button type="button" data-act="sim-set" data-id="' + id + '" data-val="1" class="' + (cur === 1 ? "on" : "") + '">Zapnuto</button>' +
+      '<button type="button" data-act="sim-set" data-id="' + id + '" data-val="0" class="' + (cur === 0 ? "on" : "") + '">Vypnuto</button>' +
+      '<button type="button" data-act="sim-set" data-id="' + id + '" data-val="" class="' + (cur == null ? "on" : "") + '">Skutečnost</button></div>';
+  } else {
+    const p = watchProfile(src);
+    const v = cur != null ? cur : (Number(s.value) || p.def);
+    const span = Math.max(Math.abs(Number(s.value) - Number(s.value2)) * 4, (p.max - p.min) / 10, 1);
+    const lo = Math.max(p.min, Math.min(Number(s.value), Number(s.value2 != null ? s.value2 : s.value)) - span);
+    const hi = Math.min(p.max, Math.max(Number(s.value), Number(s.value2 != null ? s.value2 : s.value)) + span);
+    ctl = '<input type="range" data-field="sim-val" data-id="' + id + '" min="' + lo + '" max="' + hi + '" step="' + (p.step || 0.1) + '" value="' + v + '">' +
+      '<div class="inline"><b data-live="simv:' + id + '">' + (cur != null ? (Math.round(cur * 10) / 10) + " " + p.unit : "skutečná hodnota") + "</b>" +
+      (cur != null ? '<button type="button" data-act="sim-set" data-id="' + id + '" data-val="">Vrátit skutečnost</button>' : "") + "</div>";
+  }
+  return '<details class="whatif"' + (cur != null ? " open" : "") + '><summary>🧪 Co kdyby…? <span class="muted">vyzkoušej bez čidla</span>' + helpDot("whatif") + "</summary>" +
+    '<p class="muted">Posuň hodnotu „' + esc(src.name) + "“ a hned uvidíš, jestli automatizace platí. " + (HOST ? "Jen v náhledu." : "Deska dál měří skutečnost — tohle je jen zkouška v prohlížeči.") + "</p>" +
+    ctl + "</details>";
+}
+
+/* ---------- Bod 9: Zpět / Znovu — každá uložená změna návrhu ---------- */
+const undoStack = [];
+const redoStack = [];
+let lastSnap = null;
+function snapConfig() { return JSON.stringify({ blocks: config.blocks, panels: config.panels, activePanel: config.activePanel }); }
+function noteSaved() {
+  const now = snapConfig();
+  if (lastSnap !== null && now !== lastSnap) {
+    undoStack.push(lastSnap);
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack.length = 0;
+  }
+  lastSnap = now;
+  paintUndo();
+}
+function restoreSnap(snap) {
+  const d = JSON.parse(snap);
+  config.blocks = d.blocks;
+  config.panels = d.panels;
+  config.activePanel = d.activePanel;
+  lastSnap = snap;
+  if (ui.editId && !blockById(ui.editId)) { ui.view = "dash"; ui.editId = null; }
+  ui.rulePick = null;
+  save(true);
+  render();
+}
+function undo() {
+  if (!undoStack.length) { toast("Není co vrátit."); return; }
+  redoStack.push(snapConfig());
+  restoreSnap(undoStack.pop());
+  toast("↶ Vráceno o krok zpět.");
+}
+function redo() {
+  if (!redoStack.length) { toast("Není co zopakovat."); return; }
+  undoStack.push(snapConfig());
+  restoreSnap(redoStack.pop());
+  toast("↷ Zopakováno.");
+}
+function paintUndo() {
+  document.querySelectorAll('[data-act="undo"]').forEach((b) => { b.disabled = !undoStack.length; });
+  document.querySelectorAll('[data-act="redo"]').forEach((b) => { b.disabled = !redoStack.length; });
+}
+/** Při zkoušce „co kdyby“ na desce spočítá automatizace v prohlížeči. */
+let simMem = {};
+function simActive() { return Object.keys(simValues).length > 0; }
+function simEvaluate() {
+  if (HOST || !simActive()) { ui.simOut = null; return; }
+  const merged = {};
+  for (const b of config.blocks) {
+    const lv = state.blocks && state.blocks[b.id];
+    if (!lv) continue;
+    if (b.kind === "binary_sensor" && lv.output != null) merged[b.id] = lv.output ? 1 : 0;
+    else if ((b.kind === "sensor" || b.kind === "temperature" || b.kind === "analog_channel") && lv.valid) merged[b.id] = lv.temp;
+  }
+  Object.assign(merged, simValues);
+  ui.simOut = evaluate(config, Number(state.secondOfDay) || 0, Date.now() / 1000, simMem, { simValues: merged });
+}
+
 /* ---------- Bod 6: zprávy na mobil ---------- */
 const hostNotify = {};
 function notifyServiceName(b) {
@@ -5249,6 +5623,11 @@ Object.assign(HELP, {
   "n.topic": { t: "Téma (topic)", b: "<p>Téma je jako název „kanálu“. Deska do něj píše, telefon ho poslouchá. Musí být v obou stejné.</p><p>Vymysli něco, co nikdo neuhodne — kdo téma zná, zprávy uvidí.</p>" },
   "n.text": { t: "Text zprávy", b: "<p>Napiš, co ti má přijít. Do textu můžeš vložit:</p><ul><li><b>{hodnota}</b> — aktuální hodnotu čidla (vyber níže z jakého)</li><li><b>{cas}</b> — kolik je hodin</li><li><b>{nazev}</b> — název této karty</li></ul>", ex: "Akvárium má {hodnota}! → Akvárium má 31,2 °C!" },
   "n.cooldown": { t: "Pauza mezi zprávami", b: "<p>Ochrana, aby ti telefon nepípal pořád dokola, když hodnota „poskakuje“ kolem hranice. Další zpráva přijde nejdřív po téhle pauze.</p>", ex: "10 minut: teplota přeskočí hranici 5× za minutu, ale přijde jen jedna zpráva." },
+  "recipes": { t: "Recepty", b: "<p>Recept je <b>hotové řešení</b> běžného úkolu. Vybereš, co chceš (třeba zalévat květinu), odpovíš na 2–3 otázky a aplikace přidá čidla, výstupy i automatizace sama.</p><p>Pak ti ukáže obrázek, jak to zapojit. Všechno jde potom upravit.</p>" },
+  "sentence": { t: "Automatizace jako věta", b: "<p>Automatizaci napíšeš jako obyčejnou větu — jen vybíráš z nabídek (oranžové) a píšeš čísla (modré).</p><ul><li><b>Když hodnota přeleze mez</b> — jednorázový stav (teplo → zpráva).</li><li><b>Udržuj v rozmezí</b> — zapni pod jednou hranicí, vypni nad druhou. Ideální pro topení, zalévání, větrák.</li><li><b>Když se něco stane</b> — pohyb, otevřené dveře, voda.</li><li><b>Podle hodin</b> — každý den od–do.</li></ul>" },
+  "s.max": { t: "Pojistka „nejdéle na“", b: "<p>Když by se něco pokazilo (čidlo vypadne z hlíny, odpojí se teploměr), výstup by mohl běžet pořád. Pojistka ho po zadané době vypne, i když podmínka dál platí.</p><p>Znovu se zapne, až podmínka jednou přestane platit a pak zase začne.</p>", ex: "Čerpadlo nejdéle 1 min — i kdyby čidlo hlásilo sucho, nevyčerpá celou nádrž." },
+  "whatif": { t: "Co kdyby…?", b: "<p>Vyzkoušíš automatizaci bez skutečného čidla: posuneš hodnotu a hned vidíš, jestli by se něco zapnulo.</p><p>Hodnota s 🧪 je jen naoko. Tlačítkem <b>Vrátit skutečnost</b> se vrátíš k měření.</p>" },
+  "undo": { t: "Zpět a Znovu", b: "<p><b>↶</b> vrátí poslední změnu návrhu (třeba omylem smazanou kartu). <b>↷</b> ji zase vrátí. Funguje i Ctrl+Z / Ctrl+Y.</p>" },
   "binkind": { t: "Co je připojené", b: "<p>Vyber, co za čidlo to je. Mění se jen texty na kartě (třeba „Pohyb!“ místo „Zapnuto“) a obrázek zapojení.</p>" }
 });
 
@@ -5378,6 +5757,11 @@ async function boot() {
   app.addEventListener("pointerup", onPointerUp);
   app.addEventListener("pointercancel", onPointerUp);
   window.addEventListener("keydown", (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && !ev.target.closest("input, textarea, select")) {
+      const k = ev.key.toLowerCase();
+      if (k === "z" && !ev.shiftKey) { ev.preventDefault(); undo(); return; }
+      if (k === "y" || (k === "z" && ev.shiftKey)) { ev.preventDefault(); redo(); return; }
+    }
     if (ev.key !== "Escape") return;
     if (ui.wireFrom || wireDrag) {
       ui.wireFrom = null;
@@ -5402,6 +5786,7 @@ async function boot() {
   if (config.wifi.mask == null) config.wifi.mask = "255.255.255.0";
   if (config.wifi.dns == null) config.wifi.dns = "";
   if (HOST) recomputeHost();
+  lastSnap = snapConfig();
   render();
   setInterval(frame, 250);
   if (!HOST) {

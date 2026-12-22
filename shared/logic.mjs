@@ -1953,7 +1953,14 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
   const simIds = pwmSim && Array.isArray(pwmSim.ids) ? new Set(pwmSim.ids) : null;
   const simMinute = pwmSim ? clamp(Number(pwmSim.minute) || 0, 0, 1439) : minute;
   const values = {};
+  // v3 „co kdyby“: ručně nastavené hodnoty čidel (náhled / simulace)
+  const simVals = opts && opts.simValues ? opts.simValues : null;
   for (const b of config.blocks) {
+    if (simVals && Object.prototype.hasOwnProperty.call(simVals, b.id) && simVals[b.id] != null) {
+      const v = simVals[b.id];
+      if (b.kind === "binary_sensor") { values[b.id] = { output: !!v, valid: true, sim: true }; continue; }
+      if (b.kind === "temperature" || b.kind === "sensor" || b.kind === "analog_channel") { values[b.id] = { temp: Number(v), valid: true, sim: true }; continue; }
+    }
     if (b.kind === "temperature") {
       if (b.source === "sim") values[b.id] = { temp: simTemp(simSeconds) + (Number(b.offset) || 0), valid: true };
       else values[b.id] = { temp: null, valid: false };
@@ -2506,4 +2513,497 @@ function applyRules(config, out, memory, secondOfDay, nowSec) {
     }
     for (const act of (hit ? rule.then : rule.else) || []) applyAction(act, config.blocks, out);
   }
+}
+
+/* ===================================================================
+ * ESP OS v3 — BOD 5: AUTOMATIZACE JAKO VĚTA
+ * Laik vyplní větu, aplikace z ní postaví bloky (graf), které umí
+ * firmware i náhled. Věta se ukládá do rule.ux.sentence, aby šla
+ * příště zase upravit jako věta.
+ *
+ * Druhy vět:
+ *  threshold  Když [čidlo] je nad/pod [hodnota], [udělej] [výstup] (nejdéle N min)
+ *  range      Když [čidlo] klesne pod [A], zapni [výstup]; vypni až nad [B]   (dir "low")
+ *             Když [čidlo] stoupne nad [B], zapni [výstup]; vypni až pod [A]  (dir "high")
+ *  state      Když [vstup] je zapnutý/vypnutý, [udělej] [výstup] (a drž ještě N min)
+ *  time       Každý den od [čas] do [čas] [udělej] [výstup]
+ * =================================================================== */
+
+export const SENTENCE_TYPES = [
+  { id: "threshold", name: "Když hodnota přeleze mez", icon: "📈", hint: "Teplota nad 30 °C → pošli zprávu" },
+  { id: "range", name: "Udržuj v rozmezí", icon: "🎯", hint: "Pod 24 °C zapni topení, nad 25 °C vypni" },
+  { id: "state", name: "Když se něco stane", icon: "🔔", hint: "Pohyb → rozsviť na 2 minuty" },
+  { id: "time", name: "Podle hodin", icon: "⏰", hint: "Od 7:00 do 21:00 zapni světlo" }
+];
+
+let sentSeq = 0;
+function sid(prefix) {
+  sentSeq = (sentSeq + 1) % 100000;
+  return prefix + Date.now().toString(36).slice(-4) + sentSeq.toString(36);
+}
+
+/** Výchozí věta pro daný druh. */
+export function defaultSentence(type) {
+  const base = { v: 1, type: type || "threshold", src: "", op: "gt", value: 30, value2: 25, dir: "low", state: "on", start: 420, end: 1260, target: "", act: "on", level: 100, holdMin: 0, maxMin: 0 };
+  if (type === "range") Object.assign(base, { value: 24, value2: 25 });
+  if (type === "state") Object.assign(base, { holdMin: 2 });
+  return base;
+}
+
+/** Převod věty na graf (nodes + edges), který vyhodnocuje engine. */
+export function sentenceToGraph(s) {
+  const nodes = [];
+  const edges = [];
+  const edge = (from, fromPort, to, toPort) => edges.push({ id: sid("e"), from, fromPort, to, toPort: toPort || "in" });
+  const actNode = (x, y) => {
+    const isPwm = s.act === "pwm";
+    const n = { id: sid("a"), kind: "act", cardId: s.target || "", act: isPwm ? "pwm" : (s.act === "off" ? "off" : "on"), value: isPwm ? Number(s.level) || 0 : 0, x, y };
+    nodes.push(n);
+    return n;
+  };
+  // pojistka „nejdéle N minut“: main → timeout → AND(main, NOT timeout) → akce
+  const withMax = (main, port, x, y) => {
+    const maxSec = Math.round((Number(s.maxMin) || 0) * 60);
+    if (maxSec <= 0) {
+      const a = actNode(x + 260, y);
+      edge(main.id, port, a.id);
+      return;
+    }
+    const tm = { id: sid("g"), kind: "gate", join: "timeout", value: maxSec, x: x + 240, y: y + 110 };
+    const and = { id: sid("g"), kind: "gate", join: "and", x: x + 480, y };
+    nodes.push(tm, and);
+    edge(main.id, port, tm.id);
+    edge(main.id, port, and.id);
+    edge(tm.id, "no", and.id);
+    const a = actNode(x + 720, y);
+    edge(and.id, "yes", a.id);
+  };
+  if (s.type === "time") {
+    const g = { id: sid("g"), kind: "gate", join: "sched", value: Math.round(Number(s.start) || 0), value2: Math.round(Number(s.end) || 0), x: 300, y: 60 };
+    nodes.push(g);
+    withMax(g, "yes", 300, 60);
+    return { nodes, edges };
+  }
+  if (s.type === "range") {
+    const lo = Math.min(Number(s.value), Number(s.value2));
+    const hi = Math.max(Number(s.value), Number(s.value2));
+    const g = { id: sid("g"), kind: "gate", join: "hyst", cardId: s.src || "", value: lo, value2: hi, x: 300, y: 60 };
+    nodes.push(g);
+    withMax(g, s.dir === "high" ? "no" : "yes", 300, 60);
+    return { nodes, edges };
+  }
+  if (s.type === "state") {
+    const c = { id: sid("c"), kind: "cond", cardId: s.src || "", op: s.state === "off" ? "off" : "on", value: 0, not: false, x: 24, y: 60 };
+    nodes.push(c);
+    const hold = Math.round((Number(s.holdMin) || 0) * 60);
+    const g = { id: sid("g"), kind: "gate", join: hold > 0 ? "tof" : "and", value: hold > 0 ? hold : undefined, x: 300, y: 60 };
+    nodes.push(g);
+    edge(c.id, "out", g.id);
+    withMax(g, "yes", 300, 60);
+    return { nodes, edges };
+  }
+  // threshold
+  const c = { id: sid("c"), kind: "cond", cardId: s.src || "", op: s.op === "lt" ? "lt" : "gt", value: Number(s.value) || 0, not: false, x: 24, y: 60 };
+  const g = { id: sid("g"), kind: "gate", join: "and", x: 300, y: 60 };
+  nodes.push(c, g);
+  edge(c.id, "out", g.id);
+  withMax(g, "yes", 300, 60);
+  return { nodes, edges };
+}
+
+function fmtNum(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return "?";
+  return (Math.round(v * 10) / 10).toString().replace(".", ",");
+}
+
+/** Lidská věta z věty-dat (pro kartu a náhled). */
+export function sentenceText(s, config) {
+  if (!s) return "";
+  const byId = (id) => (config && config.blocks || []).find((b) => b.id === id);
+  const src = byId(s.src);
+  const tgt = byId(s.target);
+  const srcName = src ? src.name : "(vyber čidlo)";
+  const tgtName = tgt ? tgt.name : "(vyber, co ovládat)";
+  const unit = src ? unitOf(src) : "";
+  const u = unit ? " " + unit : "";
+  let doIt;
+  if (tgt && tgt.kind === "notify") doIt = "pošli zprávu „" + tgtName + "“";
+  else if (s.act === "off") doIt = "vypni " + tgtName;
+  else if (s.act === "pwm") doIt = "nastav " + tgtName + " na " + fmtNum(s.level) + " %";
+  else doIt = "zapni " + tgtName;
+  const maxPart = Number(s.maxMin) > 0 ? ", ale nejdéle na " + fmtNum(s.maxMin) + " min" : "";
+  if (s.type === "time") return "Každý den od " + hhmm(s.start) + " do " + hhmm(s.end) + " " + doIt + maxPart + ".";
+  if (s.type === "range") {
+    const lo = Math.min(Number(s.value), Number(s.value2));
+    const hi = Math.max(Number(s.value), Number(s.value2));
+    if (s.dir === "high") return "Když " + srcName + " stoupne nad " + fmtNum(hi) + u + ", " + doIt + maxPart + ". Přestaň, až klesne pod " + fmtNum(lo) + u + ".";
+    return "Když " + srcName + " klesne pod " + fmtNum(lo) + u + ", " + doIt + maxPart + ". Přestaň, až stoupne nad " + fmtNum(hi) + u + ".";
+  }
+  if (s.type === "state") {
+    let what = s.state === "off" ? "je vypnuto" : "je zapnuto";
+    if (src && src.kind === "binary_sensor") {
+      const k = BINARY_KINDS[src.source] || BINARY_KINDS.generic;
+      what = "hlásí „" + (s.state === "off" ? k.off : k.on) + "“";
+    }
+    const hold = Number(s.holdMin) > 0 ? " a nech to ještě " + fmtNum(s.holdMin) + " min" : "";
+    return "Když " + srcName + " " + what + ", " + doIt + hold + maxPart + ".";
+  }
+  return "Když " + srcName + " je " + (s.op === "lt" ? "pod " : "nad ") + fmtNum(s.value) + u + ", " + doIt + maxPart + ".";
+}
+
+/** Je věta úplná (má čidlo i cíl)? Vrací "" nebo lidskou chybu. */
+export function sentenceProblem(s, config) {
+  if (!s) return "Chybí věta.";
+  const ids = new Set((config && config.blocks || []).map((b) => b.id));
+  if (s.type !== "time" && !ids.has(s.src)) return "Vyber, co se má hlídat.";
+  if (!ids.has(s.target)) return "Vyber, co se má stát.";
+  if (s.type === "time" && Number(s.start) === Number(s.end)) return "Začátek a konec nesmí být stejný.";
+  if (s.type === "range" && Number(s.value) === Number(s.value2)) return "Spodní a horní hranice musí být různé.";
+  return "";
+}
+
+/** Vytvoří / přepíše automatizaci z věty. */
+export function applySentence(rule, s) {
+  rule.ux = Object.assign({}, rule.ux || {}, { sentence: JSON.parse(JSON.stringify(s)) });
+  rule.graph = sentenceToGraph(s);
+  // starší pole nechat prázdná, ať se nepletou s grafem
+  rule.join = "and";
+  rule.when = [];
+  rule.reset = [];
+  rule.then = [];
+  rule.else = [];
+  rule.steps = [];
+  return rule;
+}
+
+/* ===================================================================
+ * ESP OS v3 — BOD 1: RECEPTY „CO CHCEŠ UDĚLAT?“
+ * Recept = hotové řešení. Zeptá se jen na lidské věci („jaká teplota
+ * je moc?“), pak přidá čidla, výstupy i automatizace najednou.
+ *
+ * need:  { ref, preset, patch }       — co přidat (ref = jméno pro věty)
+ *        reuse: true → když už stejné čidlo v návrhu je, použije se
+ * rules: [{ name, sentence }]         — src/target jsou ref z need
+ * ask:   otázky; když: (a) => bool    — podmíněné části
+ * =================================================================== */
+
+export const RECIPES = [
+  {
+    id: "aquarium", icon: "🐠", title: "Hlídat teplotu v akváriu",
+    text: "Teploměr ve vodě drží topení na zvolené teplotě a když je voda moc teplá, pošle ti zprávu.",
+    ask: [
+      { key: "target", label: "Jakou teplotu chceš ve vodě držet?", type: "number", unit: "°C", def: 25, min: 15, max: 32, step: 0.5, help: "Pro většinu tropických rybek 24–26 °C." },
+      { key: "alarm", label: "Při jaké teplotě tě varovat?", type: "number", unit: "°C", def: 30, min: 20, max: 40, step: 0.5 },
+      { key: "notify", label: "Posílat zprávu na mobil?", type: "bool", def: true }
+    ],
+    plan: (a) => ({
+      need: [
+        { ref: "temp", preset: "ds-temp", patch: { name: "Teplota vody", place: "aquarium" } },
+        { ref: "heat", preset: "switch", patch: { name: "Topení" } },
+        a.notify && { ref: "msg", preset: "notify", reuse: true, patch: { name: "Akvárium", text: "Voda má {hodnota}!" }, link: "temp" }
+      ],
+      rules: [
+        { name: "Topení akvária", sentence: { type: "range", dir: "low", src: "temp", value: a.target - 0.3, value2: a.target + 0.3, target: "heat", act: "on" } },
+        a.notify && { name: "Akvárium je moc teplé", sentence: { type: "threshold", src: "temp", op: "gt", value: a.alarm, target: "msg", act: "on" } }
+      ]
+    })
+  },
+  {
+    id: "watering", icon: "🌱", title: "Zalévat květinu",
+    text: "Čidlo v hlíně pozná sucho a pustí čerpadlo. Pojistka hlídá, aby čerpadlo nikdy neběželo moc dlouho.",
+    ask: [
+      { key: "dry", label: "Pod kolik % vlhkosti zalít?", type: "number", unit: "%", def: 30, min: 5, max: 80, step: 1, help: "Většině pokojovek stačí zalít pod 30 %." },
+      { key: "wet", label: "Do kolika % zalévat?", type: "number", unit: "%", def: 55, min: 10, max: 95, step: 1 },
+      { key: "max", label: "Nejdéle kolik minut může čerpadlo běžet?", type: "number", unit: "min", def: 1, min: 0.2, max: 30, step: 0.1, help: "Pojistka: kdyby čidlo vypadlo z hlíny, čerpadlo nevyteče celou nádrž." },
+      { key: "notify", label: "Dát vědět, když se zalévalo?", type: "bool", def: false }
+    ],
+    plan: (a) => ({
+      need: [
+        { ref: "soil", preset: "soil", patch: { name: "Vlhkost hlíny" } },
+        { ref: "pump", preset: "switch", patch: { name: "Čerpadlo" } },
+        a.notify && { ref: "msg", preset: "notify", reuse: true, patch: { name: "Květina", text: "Zalévám, hlína měla {hodnota}." }, link: "soil" }
+      ],
+      rules: [
+        { name: "Zalévání", sentence: { type: "range", dir: "low", src: "soil", value: a.dry, value2: a.wet, target: "pump", act: "on", maxMin: a.max } },
+        a.notify && { name: "Zpráva o zalití", sentence: { type: "threshold", src: "soil", op: "lt", value: a.dry, target: "msg", act: "on" } }
+      ]
+    })
+  },
+  {
+    id: "motion", icon: "💡", title: "Rozsvítit při pohybu",
+    text: "Pohybové čidlo rozsvítí světlo a po chvíli klidu ho samo zhasne.",
+    ask: [
+      { key: "hold", label: "Jak dlouho nechat svítit po posledním pohybu?", type: "number", unit: "min", def: 2, min: 0.1, max: 120, step: 0.5 }
+    ],
+    plan: (a) => ({
+      need: [
+        { ref: "pir", preset: "pir", patch: { name: "Pohyb" } },
+        { ref: "light", preset: "switch", patch: { name: "Světlo" } }
+      ],
+      rules: [{ name: "Světlo při pohybu", sentence: { type: "state", src: "pir", state: "on", holdMin: a.hold, target: "light", act: "on" } }]
+    })
+  },
+  {
+    id: "leak", icon: "💧", title: "Upozornit na únik vody",
+    text: "Destička na podlaze pozná vodu a hned ti pošle zprávu — pod pračku, bojler, do sklepa.",
+    ask: [],
+    plan: () => ({
+      need: [
+        { ref: "leak", preset: "leak", patch: { name: "Únik vody" } },
+        { ref: "msg", preset: "notify", reuse: true, patch: { name: "Únik vody!", text: "Na podlaze je voda! ({cas})" } }
+      ],
+      rules: [{ name: "Hlídání vody", sentence: { type: "state", src: "leak", state: "on", target: "msg", act: "on" } }]
+    })
+  },
+  {
+    id: "co2", icon: "🌬️", title: "Hlídat vzduch (CO₂)",
+    text: "Změří CO₂ a řekne ti, kdy vyvětrat. Volitelně sám zapne větrák.",
+    ask: [
+      { key: "alarm", label: "Od kolika ppm tě upozornit?", type: "number", unit: "ppm", def: 1200, min: 600, max: 5000, step: 50, help: "Venku je ~420 ppm. Nad 1000 ppm se hůř soustředí, nad 1500 bolí hlava." },
+      { key: "fan", label: "Mám zapínat větrák?", type: "bool", def: false }
+    ],
+    plan: (a) => ({
+      need: [
+        { ref: "co2", preset: "scd40-co2", reuse: true, patch: { name: "CO₂" } },
+        { ref: "msg", preset: "notify", reuse: true, patch: { name: "Vyvětrej", text: "CO₂ je {hodnota} — otevři okno." }, link: "co2" },
+        a.fan && { ref: "fan", preset: "switch", patch: { name: "Větrák" } }
+      ],
+      rules: [
+        { name: "Upozornění na CO₂", sentence: { type: "threshold", src: "co2", op: "gt", value: a.alarm, target: "msg", act: "on" } },
+        a.fan && { name: "Větrák podle CO₂", sentence: { type: "range", dir: "high", src: "co2", value: Math.max(500, a.alarm - 400), value2: a.alarm - 200, target: "fan", act: "on" } }
+      ]
+    })
+  },
+  {
+    id: "room", icon: "🌡️", title: "Teplota a vlhkost v místnosti",
+    text: "Malá meteostanice: teplota, vlhkost a tlak. Barevně ukáže, jestli je to v pořádku.",
+    ask: [
+      { key: "notify", label: "Varovat před vlhkem (plísní)?", type: "bool", def: false },
+      { key: "hum", label: "Od kolika % vlhkosti varovat?", type: "number", unit: "%", def: 70, min: 40, max: 95, step: 1, when: (a) => a.notify }
+    ],
+    plan: (a) => ({
+      need: [
+        { ref: "t", preset: "bme280-temp", reuse: true, patch: { name: "Teplota", place: "room" } },
+        { ref: "h", preset: "bme280-hum", reuse: true, patch: { name: "Vlhkost", place: "room" } },
+        { ref: "p", preset: "bme280-press", reuse: true, patch: { name: "Tlak vzduchu" } },
+        a.notify && { ref: "msg", preset: "notify", reuse: true, patch: { name: "Vlhko v místnosti", text: "Vlhkost je {hodnota} — vyvětrej." }, link: "h" }
+      ],
+      rules: [a.notify && { name: "Hlídání vlhkosti", sentence: { type: "threshold", src: "h", op: "gt", value: a.hum, target: "msg", act: "on" } }]
+    })
+  },
+  {
+    id: "timer", icon: "⏰", title: "Zapínat podle hodin",
+    text: "Zásuvka, světlo nebo čerpadlo se samo zapne a vypne v nastavený čas. Každý den.",
+    ask: [
+      { key: "name", label: "Co budeš zapínat?", type: "text", def: "Světlo" },
+      { key: "start", label: "Zapnout v", type: "time", def: 420 },
+      { key: "end", label: "Vypnout v", type: "time", def: 1260 }
+    ],
+    plan: (a) => ({
+      need: [{ ref: "out", preset: "switch", patch: { name: a.name || "Zásuvka" } }],
+      rules: [{ name: "Plán: " + (a.name || "zásuvka"), sentence: { type: "time", start: a.start, end: a.end, target: "out", act: "on" } }]
+    })
+  },
+  {
+    id: "fan", icon: "🔥", title: "Větrák podle teploty",
+    text: "Když je moc teplo, zapne větrák (nebo chlazení). Když se ochladí, vypne ho.",
+    ask: [
+      { key: "on", label: "Od kolika °C větrat?", type: "number", unit: "°C", def: 28, min: 10, max: 60, step: 0.5 },
+      { key: "off", label: "Pod kolik °C vypnout?", type: "number", unit: "°C", def: 26, min: 5, max: 59, step: 0.5 }
+    ],
+    plan: (a) => ({
+      need: [
+        { ref: "temp", preset: "dht22-temp", reuse: true, patch: { name: "Teplota" } },
+        { ref: "fan", preset: "switch", patch: { name: "Větrák" } }
+      ],
+      rules: [{ name: "Větrání", sentence: { type: "range", dir: "high", src: "temp", value: a.off, value2: a.on, target: "fan", act: "on" } }]
+    })
+  },
+  {
+    id: "door", icon: "🚪", title: "Hlídat dveře nebo okno",
+    text: "Magnetický kontakt pozná otevření a pošle ti zprávu.",
+    ask: [],
+    plan: () => ({
+      need: [
+        { ref: "door", preset: "door", patch: { name: "Dveře" } },
+        { ref: "msg", preset: "notify", reuse: true, patch: { name: "Dveře", text: "Dveře se otevřely ({cas})." } }
+      ],
+      rules: [{ name: "Hlídání dveří", sentence: { type: "state", src: "door", state: "on", target: "msg", act: "on" } }]
+    })
+  },
+  {
+    id: "frost", icon: "🥶", title: "Varování před mrazem",
+    text: "Teploměr venku nebo ve skleníku. Když hrozí mráz, přijde zpráva — stihneš přikrýt rostliny.",
+    ask: [{ key: "limit", label: "Pod kolik °C varovat?", type: "number", unit: "°C", def: 2, min: -20, max: 15, step: 0.5 }],
+    plan: (a) => ({
+      need: [
+        { ref: "temp", preset: "ds-temp", patch: { name: "Teplota venku", place: "outdoor" } },
+        { ref: "msg", preset: "notify", reuse: true, patch: { name: "Mráz", text: "Venku je {hodnota} — hrozí mráz!" }, link: "temp" }
+      ],
+      rules: [{ name: "Hlídání mrazu", sentence: { type: "threshold", src: "temp", op: "lt", value: a.limit, target: "msg", act: "on" } }]
+    })
+  },
+  {
+    id: "stock", icon: "⚖️", title: "Hlídat zásobu na váze",
+    text: "Váha pod krmivem, peletami nebo kanystrem. Když dochází, pošle zprávu.",
+    ask: [{ key: "limit", label: "Pod kolik gramů upozornit?", type: "number", unit: "g", def: 500, min: 1, max: 100000, step: 10 }],
+    plan: (a) => ({
+      need: [
+        { ref: "w", preset: "hx711", patch: { name: "Zásoba" } },
+        { ref: "msg", preset: "notify", reuse: true, patch: { name: "Dochází zásoba", text: "Zbývá jen {hodnota}." }, link: "w" }
+      ],
+      rules: [{ name: "Hlídání zásoby", sentence: { type: "threshold", src: "w", op: "lt", value: a.limit, target: "msg", act: "on" } }]
+    })
+  },
+  {
+    id: "tank", icon: "🚰", title: "Hlídat vodu v nádrži",
+    text: "Plovák v nádrži nebo sudu. Když voda dochází, dá vědět.",
+    ask: [],
+    plan: () => ({
+      need: [
+        { ref: "fl", preset: "float", patch: { name: "Hladina" } },
+        { ref: "msg", preset: "notify", reuse: true, patch: { name: "Nádrž", text: "V nádrži dochází voda." } }
+      ],
+      rules: [{ name: "Hlídání nádrže", sentence: { type: "state", src: "fl", state: "off", target: "msg", act: "on" } }]
+    })
+  }
+];
+
+/** Výchozí odpovědi receptu. */
+export function recipeDefaults(recipe) {
+  const a = {};
+  for (const q of recipe.ask || []) a[q.key] = q.def;
+  return a;
+}
+
+/** Plán receptu bez prázdných (podmíněných) položek. */
+export function recipePlan(recipe, answers) {
+  const a = Object.assign(recipeDefaults(recipe), answers || {});
+  for (const q of recipe.ask || []) if (q.type === "number") a[q.key] = Number(a[q.key]);
+  const p = recipe.plan(a);
+  return { need: (p.need || []).filter(Boolean), rules: (p.rules || []).filter(Boolean), answers: a };
+}
+
+/** Lidský popis, co recept přidá — ukazuje se před potvrzením. */
+export function recipeSummary(recipe, answers) {
+  const p = recipePlan(recipe, answers);
+  const items = p.need.map((n) => {
+    const pr = PRESETS.find((x) => x.id === n.preset);
+    return (n.patch && n.patch.name) || (pr ? pr.name : n.preset);
+  });
+  return { items, rules: p.rules.map((r) => r.name) };
+}
+
+/* ---------- přidělování pinů (stejná pravidla jako průvodce) ---------- */
+function usedPins(config, exceptId) {
+  const used = new Set();
+  for (const b of config.blocks) {
+    if (b.id === exceptId) continue;
+    const role = pinRole(b);
+    if (role === "none") continue;
+    if (Number(b.pin) >= 0) used.add(Number(b.pin));
+    if ((role === "i2c" || role === "dual") && Number(b.pin2) >= 0) used.add(Number(b.pin2));
+  }
+  return used;
+}
+const ANALOG_OK = [1, 2, 4, 5, 6, 7, 8, 9, 10];
+/** Najde piny pro nový blok. Vrací "" nebo lidskou chybu. */
+export function assignPins(config, block) {
+  const role = pinRole(block);
+  if (role === "none") { block.pin = -1; return ""; }
+  const used = usedPins(config, block.id);
+  if (role === "i2c") {
+    const bus = config.blocks.find((b) => b.id !== block.id && pinRole(b) === "i2c");
+    if (bus) { block.pin = Number(bus.pin); block.pin2 = Number(bus.pin2); return ""; }
+    const pref = [[8, 9], ...USABLE.map((p, i) => [p, USABLE[i + 1]])];
+    for (const [a, b] of pref) {
+      if (a == null || b == null || used.has(a) || used.has(b)) continue;
+      block.pin = a; block.pin2 = b; return "";
+    }
+    return "Nezbývají dva volné piny pro I²C.";
+  }
+  const spec = sensorSpec(block);
+  const analog = spec && spec.bus === "analog";
+  const pool = analog ? ANALOG_OK.filter((p) => USABLE.includes(p)) : USABLE;
+  const dhtShare = role === "dht" ? config.blocks.find((b) => b.id !== block.id && b.kind === "sensor" && b.source === block.source && pinRole(b) === "dht") : null;
+  if (dhtShare) { block.pin = Number(dhtShare.pin); return ""; }
+  const prefer = Number(block.pin);
+  const first = pool.includes(prefer) && !used.has(prefer) ? prefer : pool.find((p) => !used.has(p));
+  if (first == null) return analog ? "Nezbývá volný analogový pin (GPIO 1–10)." : "Nezbývá volný pin.";
+  block.pin = first;
+  if (role === "dual") {
+    used.add(first);
+    const p2pref = Number(block.pin2);
+    const second = USABLE.includes(p2pref) && !used.has(p2pref) ? p2pref : USABLE.find((p) => !used.has(p));
+    if (second == null) return "Nezbývá druhý volný pin.";
+    block.pin2 = second;
+  }
+  return "";
+}
+
+let recipeSeq = 0;
+function recipeId() {
+  recipeSeq = (recipeSeq + 1) % 1000;
+  return "r" + Date.now().toString(36).slice(-6) + recipeSeq.toString(36);
+}
+
+/** Je v návrhu už stejné čidlo (pro reuse)? */
+function findReusable(config, preset) {
+  const b = preset.block;
+  return config.blocks.find((x) => x.kind === b.kind && (x.source || "") === (b.source || "") && (x.metric || "") === (b.metric || ""));
+}
+
+/**
+ * Použije recept na návrh. Mění config; při chybě vše vrátí zpět.
+ * Vrací { error, added: [id], rules: [id], reused: [id] }.
+ */
+export function applyRecipe(config, recipe, answers, newId) {
+  const mkId = newId || recipeId;
+  const before = JSON.stringify(config.blocks);
+  const plan = recipePlan(recipe, answers);
+  const refs = {};
+  const added = [];
+  const reused = [];
+  const fail = (error) => { config.blocks = JSON.parse(before); return { error, added: [], rules: [], reused: [] }; };
+  let order = config.blocks.reduce((m, b) => Math.max(m, Number(b.order) || 0), 0);
+  for (const n of plan.need) {
+    const preset = PRESETS.find((p) => p.id === n.preset);
+    if (!preset) return fail("Recept zná neznámou předvolbu " + n.preset + ".");
+    const existing = n.reuse ? findReusable(config, preset) : null;
+    if (existing) {
+      refs[n.ref] = existing.id;
+      reused.push(existing.id);
+      continue;
+    }
+    const block = Object.assign(JSON.parse(JSON.stringify(preset.block)), n.patch || {});
+    block.id = mkId();
+    block.pinned = true;
+    block.order = ++order;
+    const err = assignPins(config, block);
+    if (err) return fail(err);
+    config.blocks.push(block);
+    refs[n.ref] = block.id;
+    added.push(block.id);
+  }
+  // zpráva si vezme hodnotu z odkazovaného čidla
+  for (const n of plan.need) {
+    if (!n.link) continue;
+    const b = config.blocks.find((x) => x.id === refs[n.ref]);
+    if (b && b.kind === "notify" && !b.input) b.input = refs[n.link] || "";
+  }
+  const rules = [];
+  for (const r of plan.rules) {
+    const s = Object.assign(defaultSentence(r.sentence.type), r.sentence);
+    if (s.src) s.src = refs[s.src] || s.src;
+    if (s.target) s.target = refs[s.target] || s.target;
+    const rule = { id: mkId(), kind: "rule", name: r.name, appearance: "veta", pin: -1, pinned: true, order: ++order };
+    applySentence(rule, s);
+    config.blocks.push(rule);
+    rules.push(rule.id);
+  }
+  if (config.blocks.length > 32) return fail("Návrh by měl víc než 32 prvků — něco nejdřív odeber.");
+  const err = validate(config);
+  if (err) return fail(err);
+  return { error: "", added, rules, reused };
 }

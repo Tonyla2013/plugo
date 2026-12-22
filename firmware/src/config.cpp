@@ -564,6 +564,11 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     b.lat = clampRange(item["lat"] | 0.0f, -90.0f, 90.0f);
     b.lon = clampRange(item["lon"] | 0.0f, -180.0f, 180.0f);
     b.daylight = item["daylight"] | false;
+    if (item["ux"].is<JsonObject>()) {
+      String tmp;
+      serializeJson(item["ux"], tmp);
+      if (tmp.length() <= 700) b.uxJson = tmp;
+    }
     if (!item["layout"].isNull()) {
       String tmp;
       serializeJson(item["layout"], tmp);
@@ -1229,6 +1234,10 @@ String configToJson(const AppConfig &cfg) {
     if (b.kind == Kind::Doser) {
       o["scale"] = b.scale;
       o["kh"] = b.kh;
+    }
+    if (b.uxJson.length()) {
+      JsonDocument ux;
+      if (!deserializeJson(ux, b.uxJson)) o["ux"] = ux.as<JsonObject>();
     }
     if (b.layoutJson.length()) {
       JsonDocument lay;

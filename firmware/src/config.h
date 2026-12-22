@@ -180,6 +180,7 @@ struct Block {
   float lon;
   bool daylight;
   String layoutJson;
+  String uxJson;  // v3: data jen pro UI (věta automatizace…), deska je jen uloží a vrátí
 };
 
 struct AppConfig {

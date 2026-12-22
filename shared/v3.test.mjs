@@ -68,4 +68,64 @@ for (const [k, s] of Object.entries(SENSOR_SPECS)) {
   assert.equal(notifyText(c.blocks[1], "31 °C", "12:00"), "Voda má 31 °C");
 }
 
+// recepty: každý jde použít na prázdný i výchozí návrh a projde validací
+import("./logic.mjs").then(async (L) => {
+  const def = JSON.parse((await import("node:fs")).readFileSync(new URL("./default.json", import.meta.url), "utf8"));
+  for (const r of L.RECIPES) {
+    for (const base of [{ blocks: [] }, JSON.parse(JSON.stringify(def))]) {
+      const c = JSON.parse(JSON.stringify(base));
+      const ans = L.recipeDefaults(r);
+      for (const q of r.ask) if (q.type === "bool") ans[q.key] = true;
+      const res = L.applyRecipe(c, r, ans);
+      assert.equal(res.error, "", r.id + ": " + res.error);
+      assert.ok(res.added.length + res.reused.length >= 1, r.id);
+      assert.equal(L.validate(c), "", r.id);
+      for (const rid of res.rules) {
+        const rule = c.blocks.find((b) => b.id === rid);
+        assert.equal(L.sentenceProblem(rule.ux.sentence, c), "", r.id + " věta");
+        assert.ok(L.sentenceText(rule.ux.sentence, c).length > 10);
+      }
+    }
+  }
+  // chování: zalévání = hystereze + pojistka max. doby běhu
+  {
+    const c = { blocks: [] };
+    const res = L.applyRecipe(c, L.RECIPES.find((r) => r.id === "watering"), { dry: 30, wet: 55, max: 1 });
+    assert.equal(res.error, "");
+    const soil = c.blocks.find((b) => b.source === "soil");
+    const pump = c.blocks.find((b) => b.name === "Čerpadlo");
+    const mem = {};
+    // vlastní mini-smyčka: přepiš blockReading přes simulovanou hodnotu čidla
+    const sim = (val, t) => L.evaluate(c, 3600, t, mem, { simValues: { [soil.id]: val } })[pump.id].output;
+    assert.equal(sim(50, 0), false, "vlhko → nečerpat");
+    assert.equal(sim(20, 1), true, "sucho → čerpat");
+    assert.equal(sim(40, 20), true, "mezi mezemi → čerpat dál");
+    assert.equal(sim(40, 70), false, "po minutě pojistka vypne");
+    assert.equal(sim(60, 80), false, "mokro → nečerpat");
+  }
+  // chování: světlo při pohybu drží ještě 2 minuty
+  {
+    const c = { blocks: [] };
+    L.applyRecipe(c, L.RECIPES.find((r) => r.id === "motion"), { hold: 2 });
+    const pir = c.blocks.find((b) => b.source === "pir");
+    const light = c.blocks.find((b) => b.name === "Světlo");
+    const mem = {};
+    const at = (on, t) => L.evaluate(c, 3600, t, mem, { simValues: { [pir.id]: on } })[light.id].output;
+    assert.equal(at(false, 0), false);
+    assert.equal(at(true, 1), true);
+    assert.equal(at(false, 60), true, "ještě svítí");
+    assert.equal(at(false, 150), true, "1,5 min po pohybu ještě svítí");
+    assert.equal(at(false, 181), false, "2 min po posledním pohybu zhasne");
+  }
+  // věta „podle hodin“
+  {
+    const c = { blocks: [] };
+    L.applyRecipe(c, L.RECIPES.find((r) => r.id === "timer"), { name: "Lampa", start: 420, end: 1260 });
+    const lamp = c.blocks.find((b) => b.name === "Lampa");
+    assert.equal(L.evaluate(c, 8 * 3600, 0, {})[lamp.id].output, true);
+    assert.equal(L.evaluate(c, 22 * 3600, 0, {})[lamp.id].output, false);
+  }
+  console.log("recepty ok");
+});
+
 console.log("v3 ok");
