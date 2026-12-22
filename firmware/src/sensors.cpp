@@ -292,11 +292,17 @@ static void bindOled() {
   Serial.printf("OLED 0x%02X\n", addr);
 }
 
+// v3 čidla (definice v sensors_v3.inc)
+static void v3ScanWants();
+static bool v3Missing();
+static void v3TryInits();
+static void v3Rebind();
+
 static void tryInits(bool force) {
   uint32_t now = millis();
   if (!force && lastInit != 0 && now - lastInit < 10000) return;
   bool missing = (wantBh && !bhOk) || (wantSht && !shtOk) || (wantVeml && !vemlOk) || (wantPar && !parOk) ||
-                 (wantOled && !oledOk) || ((wantL0 || wantL1) && !l0Ok && !l1Ok);
+                 (wantOled && !oledOk) || ((wantL0 || wantL1) && !l0Ok && !l1Ok) || v3Missing();
   if (!force && !missing) return;
   lastInit = now;
   if (wantBh && !bhOk) bindBh();
@@ -305,6 +311,7 @@ static void tryInits(bool force) {
   if ((wantL0 || wantL1) && !l0Ok && !l1Ok) bindTof();
   if (wantPar && !parOk) bindPar();
   if (wantOled && !oledOk) bindOled();
+  v3TryInits();
   if (!announced && missing && ((wantBh && !bhOk) || (wantSht && !shtOk) || (wantVeml && !vemlOk) || (wantPar && !parOk) || (wantOled && !oledOk) || ((wantL0 || wantL1) && !l0Ok && !l1Ok))) {
     announced = true;
     Serial.println("Nektere I2C cidlo neodpovida");
@@ -313,6 +320,7 @@ static void tryInits(bool force) {
 
 void sensorsRebind() {
   scanWants();
+  v3ScanWants();
   for (int i = 0; i < 32; i++) readings[i] = Reading{0, 0, false, false};
   phEma = NAN;
   phPin = -1;
@@ -324,9 +332,10 @@ void sensorsRebind() {
   sclPin = -1;
   wireOk = false;
   bhOk = shtOk = vemlOk = l0Ok = l1Ok = parOk = oledOk = ahtOk = htuOk = rtcOk = false;
+  v3Rebind();
   bindDht();
   for (auto &b : gCfg.blocks) {
-    if ((b.kind == Kind::Sensor && (b.source == "sht31" || b.source == "aht10" || b.source == "htu21" || b.source == "ds3231" || b.source == "bh1750" || b.source == "veml7700" || b.source == "vl53l0x" || b.source == "vl53l1x" || b.source == "as7341")) || b.kind == Kind::Display || b.kind == Kind::I2cExpander) {
+    if ((b.kind == Kind::Sensor && sensorIsI2c(b.source)) || b.kind == Kind::Display || b.kind == Kind::I2cExpander) {
       sdaPin = b.pin;
       sclPin = b.pin2;
       break;
@@ -490,6 +499,8 @@ static int blockIndex(const Block &block) {
 static bool readAht();
 static bool readHtu();
 
+#include "sensors_v3.inc"
+
 void sensorsPoll(uint32_t now) {
   if (lastPoll != 0 && now - lastPoll < 2500) return;
   lastPoll = now;
@@ -507,12 +518,14 @@ void sensorsPoll(uint32_t now) {
       shtOk = false;
     }
   }
+  v3PollShared();
   ntcValid = false;
   for (int i = 0; i < (int)gCfg.blocks.size() && i < 32; i++) {
     Block &b = gCfg.blocks[i];
     Reading &r = readings[i];
     r = Reading{0, 0, false, false};
     if (b.kind != Kind::Sensor) continue;
+    if (v3Read(b, i, r)) continue;
     if (b.source == "dht11" || b.source == "dht22") {
       int ix = dhtIndex(b.pin);
       if (ix >= 0 && dhtValid[ix]) {
@@ -633,6 +646,10 @@ bool sensorsRead(const Block &block, float &value, bool &valid, float &extra, bo
 }
 
 const char *sensorUnit(const Block &block) {
+  if (block.kind == Kind::Sensor) {
+    const char *u = v3Unit(block);
+    if (u) return u;
+  }
   if (block.metric == "hum") return "%";
   if (block.source == "ph") return "pH";
   if (block.source == "tds") return "ppm";

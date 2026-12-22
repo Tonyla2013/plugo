@@ -9,6 +9,7 @@
 #include "config.h"
 #include "engine.h"
 #include "net.h"
+#include "sensors.h"
 
 static WiFiClient wifiClient;
 static PubSubClient mqtt(wifiClient);
@@ -61,7 +62,19 @@ static void publishDiscovery() {
       doc["brightness_state_topic"] = topic("state/" + b.id);
       doc["brightness_command_topic"] = topic("set/" + b.id);
     } else if (!strcmp(comp, "sensor")) {
-      doc["unit_of_measurement"] = b.metric == "hum" ? "%" : "°C";
+      if (b.kind == Kind::Sensor) {
+        String u = sensorUnit(b);
+        if (u == "C") u = "°C";
+        else if (u == "umol") u = "µmol/m²/s";
+        else if (u == "l/min") u = "L/min";
+        if (u.length()) doc["unit_of_measurement"] = u;
+        if (b.metric == "hum") doc["device_class"] = "humidity";
+        else if (u == "°C") doc["device_class"] = "temperature";
+        else if (b.metric == "press") doc["device_class"] = "pressure";
+        else if (b.source == "scd40") doc["device_class"] = "carbon_dioxide";
+      } else {
+        doc["unit_of_measurement"] = b.metric == "hum" ? "%" : "°C";
+      }
     }
     JsonObject dev = doc["device"].to<JsonObject>();
     dev["identifiers"][0] = topic("device");

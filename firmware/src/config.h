@@ -129,6 +129,7 @@ struct Block {
   String source;
   float offset;
   String metric;
+  String place;  // v3: kde čidlo je (room/aquarium/outdoor/plant) — pro verdikt v UI
   float v4;
   float v7;
   float scale;
@@ -206,3 +207,7 @@ void storeLoop();
 bool parseConfig(const String &json, AppConfig &cfg, String &err);
 String configToJson(const AppConfig &cfg);
 const char *kindName(Kind kind);
+
+// v3: pomocníci pro druhy čidel (config.cpp).
+bool sensorIsI2c(const String &s);
+bool sensorIsDual(const String &s);

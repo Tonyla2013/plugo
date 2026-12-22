@@ -402,6 +402,106 @@ export const PRESETS = [
     block: sensorBlock("PAR", "as7341", 8, { pin2: 9, scale: 1 })
   },
   {
+    id: "bme280-temp", group: "Čidla", name: "BME280 teplota",
+    text: "Malá meteostanice na I²C (0x76/0x77). Vlhkost a tlak přidej jako další karty na stejné sběrnici.",
+    block: sensorBlock("Teplota BME280", "bme280", 8, { pin2: 9, metric: "temp" })
+  },
+  {
+    id: "bme280-hum", group: "Čidla", name: "BME280 vlhkost",
+    text: "Vlhkost vzduchu z BME280 (BMP280 vlhkost neumí).",
+    block: sensorBlock("Vlhkost BME280", "bme280", 8, { pin2: 9, metric: "hum" })
+  },
+  {
+    id: "bme280-press", group: "Čidla", name: "BME280 tlak",
+    text: "Tlak vzduchu v hPa — klesá před deštěm.",
+    block: sensorBlock("Tlak vzduchu", "bme280", 8, { pin2: 9, metric: "press" })
+  },
+  {
+    id: "scd40-co2", group: "Čidla", name: "CO₂ (SCD40)",
+    text: "Skutečné CO₂ v ppm. Nad 1000 ppm je čas vyvětrat. I²C 0x62.",
+    block: sensorBlock("CO₂", "scd40", 8, { pin2: 9, metric: "value", place: "room" })
+  },
+  {
+    id: "scd40-temp", group: "Čidla", name: "SCD40 teplota",
+    text: "Teplota ze stejného čidla SCD40.",
+    block: sensorBlock("Teplota SCD40", "scd40", 8, { pin2: 9, metric: "temp" })
+  },
+  {
+    id: "scd40-hum", group: "Čidla", name: "SCD40 vlhkost",
+    text: "Vlhkost ze stejného čidla SCD40.",
+    block: sensorBlock("Vlhkost SCD40", "scd40", 8, { pin2: 9, metric: "hum" })
+  },
+  {
+    id: "ina219-curr", group: "Čidla", name: "INA219 proud",
+    text: "Proud v mA (do ±3,2 A). Napětí a výkon přidej jako další karty.",
+    block: sensorBlock("Proud", "ina219", 8, { pin2: 9, metric: "curr" })
+  },
+  {
+    id: "ina219-volt", group: "Čidla", name: "INA219 napětí",
+    text: "Napětí do 26 V — třeba stav baterie.",
+    block: sensorBlock("Napětí baterie", "ina219", 8, { pin2: 9, metric: "volt" })
+  },
+  {
+    id: "ina219-power", group: "Čidla", name: "INA219 výkon",
+    text: "Okamžitý výkon v mW.",
+    block: sensorBlock("Výkon", "ina219", 8, { pin2: 9, metric: "power" })
+  },
+  {
+    id: "soil", group: "Čidla", name: "Vlhkost půdy",
+    text: "Kapacitní čidlo do květináče. 0 % = sucho, 100 % = ve vodě. Analog GPIO 1–10.",
+    block: sensorBlock("Vlhkost půdy", "soil", 4, { v4: 2.8, v7: 1.3, place: "plant" })
+  },
+  {
+    id: "mq", group: "Čidla", name: "Plyn / kouř (MQ)",
+    text: "MQ-2 / MQ-135: relativní míra plynu nebo kouře v %. Analog GPIO 1–10.",
+    block: sensorBlock("Kvalita vzduchu", "mq", 5, { scale: 1 })
+  },
+  {
+    id: "hx711", group: "Čidla", name: "Váha (HX711)",
+    text: "Tenzometr + převodník HX711. Po zapojení vynuluj (tára) a nastav násobič.",
+    block: sensorBlock("Váha", "hx711", 15, { pin2: 16, scale: 400, kh: 0 })
+  },
+  {
+    id: "hcsr04", group: "Čidla", name: "Ultrazvuk HC-SR04",
+    text: "Vzdálenost 2–400 cm — hladina v nádrži, parkování. Trig + Echo.",
+    block: sensorBlock("Vzdálenost", "hcsr04", 17, { pin2: 18 })
+  },
+  {
+    id: "flow", group: "Čidla", name: "Průtokoměr vody",
+    text: "YF-S201: litry za minutu a kolik vody proteklo.",
+    block: sensorBlock("Průtok vody", "flow", 21, { scale: 450 })
+  },
+  {
+    id: "pir", group: "Vstupy", name: "Pohybové čidlo (PIR)",
+    text: "HC-SR501: pozná pohyb člověka v místnosti.",
+    block: { kind: "binary_sensor", name: "Pohyb", appearance: "kompakt", pin: 38, invert: false, source: "pir" }
+  },
+  {
+    id: "radar", group: "Vstupy", name: "Přítomnost (radar)",
+    text: "LD2410 — pozná i člověka v klidu. Výstup OUT na GPIO.",
+    block: { kind: "binary_sensor", name: "Přítomnost", appearance: "kompakt", pin: 39, invert: false, source: "radar" }
+  },
+  {
+    id: "leak", group: "Vstupy", name: "Únik vody",
+    text: "Destička na podlaze — při kontaktu s vodou zahlásí poplach.",
+    block: { kind: "binary_sensor", name: "Únik vody", appearance: "kompakt", pin: 40, invert: true, source: "leak" }
+  },
+  {
+    id: "door", group: "Vstupy", name: "Dveře / okno",
+    text: "Jazýčkový kontakt s magnetem: otevřeno / zavřeno.",
+    block: { kind: "binary_sensor", name: "Dveře", appearance: "kompakt", pin: 41, invert: false, source: "door" }
+  },
+  {
+    id: "button", group: "Vstupy", name: "Tlačítko",
+    text: "Tlačítko mezi GPIO a GND.",
+    block: { kind: "binary_sensor", name: "Tlačítko", appearance: "kompakt", pin: 42, invert: true, source: "button" }
+  },
+  {
+    id: "float", group: "Vstupy", name: "Plovák (hladina)",
+    text: "Plovákový spínač v nádrži — hlídá dost vody.",
+    block: { kind: "binary_sensor", name: "Hladina", appearance: "kompakt", pin: 47, invert: true, source: "float" }
+  },
+  {
     id: "pcf8574",
     group: "Výstupy",
     name: "I2C expandér PCF8574",
@@ -643,6 +743,358 @@ export const PRESETS = [
     }
   }
 ];
+
+/* ===================================================================
+ * ESP OS v3 — KATALOG ČIDEL PRO LAIKY
+ * Jedno místo s tím, co o každém čidle potřebuje vědět člověk:
+ *  - lidský název a k čemu je,
+ *  - co měří (metriky, jednotky, rozsah z datasheetu),
+ *  - jak se zapojuje (drátky + barvy pro obrázek),
+ *  - na jaké I2C adrese se ozývá (automatické hledání),
+ *  - co je „normální“ hodnota (verdikt na kartě).
+ * =================================================================== */
+
+/** Šablony zapojení: to = "3V3" | "5V" | "GND" | "pin" | "pin2". */
+const W = {
+  i2c: [
+    { label: "VCC", to: "3V3", color: "#e5484d" },
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "SDA", to: "pin", color: "#3e9bff" },
+    { label: "SCL", to: "pin2", color: "#f5c542" }
+  ],
+  digital: [
+    { label: "VCC", to: "3V3", color: "#e5484d" },
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "OUT", to: "pin", color: "#30c48d" }
+  ],
+  digital5: [
+    { label: "VCC", to: "5V", color: "#e5484d" },
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "OUT", to: "pin", color: "#30c48d" }
+  ],
+  analog: [
+    { label: "VCC", to: "3V3", color: "#e5484d" },
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "AOUT", to: "pin", color: "#b57bff" }
+  ],
+  dht: [
+    { label: "VCC (+)", to: "3V3", color: "#e5484d" },
+    { label: "DATA", to: "pin", color: "#30c48d" },
+    { label: "GND (−)", to: "GND", color: "#3b3f46" }
+  ],
+  onewire: [
+    { label: "VDD (červený)", to: "3V3", color: "#e5484d" },
+    { label: "DATA (žlutý)", to: "pin", color: "#f5c542" },
+    { label: "GND (černý)", to: "GND", color: "#3b3f46" }
+  ],
+  relay: [
+    { label: "VCC", to: "5V", color: "#e5484d" },
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "IN", to: "pin", color: "#30c48d" }
+  ],
+  mosfet: [
+    { label: "SIG / PWM", to: "pin", color: "#30c48d" },
+    { label: "GND", to: "GND", color: "#3b3f46" }
+  ],
+  hx711: [
+    { label: "VCC", to: "3V3", color: "#e5484d" },
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "DT (DOUT)", to: "pin", color: "#30c48d" },
+    { label: "SCK", to: "pin2", color: "#f5c542" }
+  ],
+  hcsr04: [
+    { label: "VCC", to: "5V", color: "#e5484d" },
+    { label: "Trig", to: "pin", color: "#30c48d" },
+    { label: "Echo", to: "pin2", color: "#f5c542", note: "přes dělič 1k/2k (5 V → 3,3 V)" },
+    { label: "GND", to: "GND", color: "#3b3f46" }
+  ],
+  flow: [
+    { label: "červený (+)", to: "5V", color: "#e5484d" },
+    { label: "černý (−)", to: "GND", color: "#3b3f46" },
+    { label: "žlutý (signál)", to: "pin", color: "#f5c542", note: "přes dělič 10k/20k" }
+  ],
+  button: [
+    { label: "nožička 1", to: "pin", color: "#30c48d" },
+    { label: "nožička 2", to: "GND", color: "#3b3f46" }
+  ]
+};
+
+const M_TEMP = { unit: "°C", label: "Teplota", min: -40, max: 85, step: 0.1, def: 25, def2: 28 };
+const M_HUM = { unit: "%", label: "Vlhkost", min: 0, max: 100, step: 1, def: 50, def2: 70 };
+
+/**
+ * SENSOR_SPECS[source] — vše, co UI potřebuje o čidle vědět.
+ * bus: "i2c" | "dht" | "analog" | "onewire" | "digital" | "dual" | "pulse"
+ * metrics: klíč = block.metric ("temp", "hum", "value", "press", "volt", "curr", "power")
+ */
+export const SENSOR_SPECS = {
+  ds18b20: { name: "DS18B20 teploměr", what: "Vodotěsný teploměr na kabelu — do akvária, bojleru, země.", bus: "onewire", wires: W.onewire, notes: ["Mezi DATA a 3V3 patří rezistor 4,7 kΩ (často už je na modulu)."], metrics: { value: { ...M_TEMP, min: -55, max: 125 } } },
+  dht11: { name: "DHT11", what: "Levný modrý teploměr + vlhkoměr do místnosti. Méně přesný.", bus: "dht", wires: W.dht, notes: ["Na holém čidle (4 nožičky) dej 10 kΩ mezi DATA a VCC. Modul na destičce ho už má."], metrics: { temp: { ...M_TEMP, min: 0, max: 50 }, hum: { ...M_HUM, min: 20, max: 90 } } },
+  dht22: { name: "DHT22 / AM2302", what: "Bílý teploměr + vlhkoměr, přesnější než DHT11.", bus: "dht", wires: W.dht, notes: ["Na holém čidle dej 10 kΩ mezi DATA a VCC."], metrics: { temp: { ...M_TEMP, max: 80 }, hum: M_HUM } },
+  sht31: { name: "SHT31", what: "Přesný teploměr a vlhkoměr na I²C.", bus: "i2c", addrs: [0x44, 0x45], wires: W.i2c, metrics: { temp: { ...M_TEMP, max: 125 }, hum: M_HUM } },
+  aht10: { name: "AHT10 / AHT20", what: "Malý levný teploměr a vlhkoměr na I²C.", bus: "i2c", addrs: [0x38], wires: W.i2c, metrics: { temp: M_TEMP, hum: M_HUM } },
+  htu21: { name: "HTU21D", what: "Teploměr a vlhkoměr na I²C.", bus: "i2c", addrs: [0x40], wires: W.i2c, metrics: { temp: { ...M_TEMP, max: 125 }, hum: M_HUM } },
+  bme280: { name: "BME280", what: "Teplota, vlhkost i tlak vzduchu v jednom — malá meteostanice.", bus: "i2c", addrs: [0x76, 0x77], wires: W.i2c, notes: ["Levné „BMP280“ vypadá stejně, ale vlhkost neumí."], metrics: { temp: M_TEMP, hum: M_HUM, press: { unit: "hPa", label: "Tlak", min: 300, max: 1100, step: 0.1, def: 1000, def2: 1020 } } },
+  scd40: { name: "SCD40 / SCD41 (CO₂)", what: "Skutečné CO₂ ve vzduchu — pozná, kdy je potřeba vyvětrat.", bus: "i2c", addrs: [0x62], wires: W.i2c, notes: ["První hodnotu pošle asi po 5 sekundách.", "Kalibruje se samo — jednou týdně potřebuje čerstvý vzduch (vyvětrat)."], metrics: { value: { unit: "ppm", label: "CO₂", min: 400, max: 5000, step: 1, def: 1000, def2: 1500 }, temp: M_TEMP, hum: M_HUM } },
+  ds3231: { name: "RTC DS3231 (hodiny)", what: "Přesné hodiny s baterkou — čas drží i bez internetu.", bus: "i2c", addrs: [0x68], wires: W.i2c, metrics: { temp: M_TEMP } },
+  bh1750: { name: "BH1750 (světlo)", what: "Měří, kolik je světla (luxy). Pozná den, noc, zataženo.", bus: "i2c", addrs: [0x23, 0x5c], wires: W.i2c, metrics: { value: { unit: "lx", label: "Osvětlení", min: 0, max: 65535, step: 1, def: 300, def2: 1000 } } },
+  veml7700: { name: "VEML7700 (světlo)", what: "Citlivý luxmetr, zvládne i přímé slunce.", bus: "i2c", addrs: [0x10], wires: W.i2c, metrics: { value: { unit: "lx", label: "Osvětlení", min: 0, max: 140000, step: 1, def: 300, def2: 1000 } } },
+  vl53l0x: { name: "VL53L0X (laserový dálkoměr)", what: "Změří vzdálenost laserem — hladina, přítomnost, otevřené dveře.", bus: "i2c", addrs: [0x29], wires: W.i2c, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 200, step: 0.1, def: 30, def2: 100 } } },
+  vl53l1x: { name: "VL53L1X (laserový dálkoměr)", what: "Laserový dálkoměr s delším dosahem (až 4 m).", bus: "i2c", addrs: [0x29], wires: W.i2c, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 50, def2: 200 } } },
+  as7341: { name: "AS7341 (spektrum/PAR)", what: "Měří světlo pro rostliny (PAR).", bus: "i2c", addrs: [0x39], wires: W.i2c, metrics: { value: { unit: "µmol", label: "PAR", min: 0, max: 4000, step: 1, def: 100, def2: 500 } } },
+  ina219: { name: "INA219 (proud a napětí)", what: "Měří napětí, proud a spotřebu — baterie, solár, čerpadlo.", bus: "i2c", addrs: [0x40, 0x41, 0x44, 0x45], wires: W.i2c, notes: ["Měřený obvod vedeš přes svorky VIN+ a VIN−.", "Měří do 26 V a ±3,2 A (bočník 0,1 Ω)."], metrics: { volt: { unit: "V", label: "Napětí", min: 0, max: 26, step: 0.01, def: 11.5, def2: 12.5 }, curr: { unit: "mA", label: "Proud", min: -3200, max: 3200, step: 1, def: 100, def2: 1000 }, power: { unit: "mW", label: "Výkon", min: 0, max: 83200, step: 1, def: 1000, def2: 5000 } } },
+  ph: { name: "pH sonda (PH-4502C)", what: "Kyselost vody — akvárium, bazén, hydroponie.", bus: "analog", wires: [{ label: "V+", to: "5V", color: "#e5484d" }, { label: "G", to: "GND", color: "#3b3f46" }, { label: "Po", to: "pin", color: "#b57bff", note: "max 3,3 V — trimrem nastav Po" }], metrics: { value: { unit: "pH", label: "pH", min: 0, max: 14, step: 0.01, def: 7, def2: 7.5 } } },
+  tds: { name: "TDS (vodivost vody)", what: "Kolik je ve vodě rozpuštěných látek — čistota vody.", bus: "analog", wires: W.analog, metrics: { value: { unit: "ppm", label: "TDS", min: 0, max: 1000, step: 1, def: 400, def2: 700 } } },
+  ntc: { name: "NTC teploměr", what: "Jednoduchý teploměr (termistor) na analogovém pinu.", bus: "analog", wires: W.analog, metrics: { temp: { ...M_TEMP, min: -20, max: 80 } } },
+  soil: { name: "Vlhkost půdy (kapacitní)", what: "Zapíchneš do květináče a víš, kdy zalít.", bus: "analog", wires: W.analog, notes: ["Kupuj „capacitive soil moisture v1.2“ — nekoroduje.", "Kalibrace: změř napětí na suchu a ve sklenici vody."], metrics: { value: { unit: "%", label: "Vlhkost půdy", min: 0, max: 100, step: 1, def: 30, def2: 60 } } },
+  mq: { name: "Plyn / kouř (MQ-2, MQ-135)", what: "Ucítí kouř, plyn nebo zkažený vzduch. Ukazuje relativní míru.", bus: "analog", wires: [{ label: "VCC", to: "5V", color: "#e5484d" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "AO", to: "pin", color: "#b57bff", note: "přes dělič 10k/20k" }], notes: ["Po zapnutí se 1–2 minuty nahřívá, hodnoty jsou zprvu vyšší.", "Není to certifikovaný detektor — chraň život skutečným hlásičem."], metrics: { value: { unit: "%", label: "Znečištění", min: 0, max: 100, step: 1, def: 30, def2: 60 } } },
+  hx711: { name: "Váha (HX711 + tenzometr)", what: "Zváží krmivo, pelety, kanystr, včelí úl…", bus: "dual", wires: W.hx711, notes: ["Tenzometr (4 drátky) jde do svorek E+, E−, A+, A− na modulu HX711.", "Po zapojení stiskni „Vynulovat (tára)“ s prázdnou váhou, pak polož známé závaží a nastav násobič."], metrics: { value: { unit: "g", label: "Hmotnost", min: -100000, max: 200000, step: 1, def: 500, def2: 1000 } } },
+  hcsr04: { name: "Ultrazvukový dálkoměr (HC-SR04)", what: "Levně změří vzdálenost — např. hladinu v nádrži.", bus: "dual", wires: W.hcsr04, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 30, def2: 100 } } },
+  flow: { name: "Průtokoměr vody (YF-S201)", what: "Kolik vody teče (litry za minutu) a kolik už proteklo.", bus: "pulse", wires: W.flow, notes: ["YF-S201 dává asi 450 pulzů na litr (nastav v „Pulzů na litr“)."], metrics: { value: { unit: "l/min", label: "Průtok", min: 0, max: 60, step: 0.1, def: 1, def2: 5 } } }
+};
+
+/** Binární „ano/ne“ čidla — všechna jsou kind binary_sensor, liší se jen textem a zapojením. */
+export const BINARY_KINDS = {
+  generic: { name: "Obecný vstup", what: "Cokoli, co je buď zapnuté, nebo vypnuté.", wires: W.digital, on: "Zapnuto", off: "Vypnuto" },
+  pir: { name: "Pohybové čidlo (PIR)", what: "Pozná, že se v místnosti někdo pohnul.", wires: W.digital5, on: "Pohyb!", off: "Klid", notes: ["Na modulu HC-SR501 jsou dva trimry: citlivost a jak dlouho drží signál.", "Po zapnutí se asi minutu „učí“ — zprvu může hlásit pohyb."] },
+  radar: { name: "Přítomnost (radar LD2410)", what: "Pozná i člověka, který sedí v klidu — lepší než PIR.", wires: W.digital5, on: "Někdo je tu", off: "Nikdo" },
+  leak: { name: "Únik vody (zaplavení)", what: "Zahlásí, že na podlaze je voda — pračka, bojler, sklep.", wires: W.digital, on: "VODA!", off: "Sucho", invert: true, notes: ["Destičku polož na zem tam, kde by voda tekla jako první."] },
+  door: { name: "Dveře / okno (jazýčkový kontakt)", what: "Magnetický kontakt — pozná, že jsou dveře nebo okno otevřené.", wires: W.button, on: "Otevřeno", off: "Zavřeno", notes: ["Jednu část nalep na rám, magnet na křídlo. Když se oddálí, kontakt se rozpojí."] },
+  button: { name: "Tlačítko", what: "Obyčejné tlačítko — třeba „zapni světlo“.", wires: W.button, on: "Stisknuto", off: "Puštěno", invert: true },
+  float: { name: "Plovák (hladina)", what: "Plovákový spínač — hlídá, jestli je v nádrži dost vody.", wires: W.button, on: "Plno", off: "Málo vody", invert: true },
+  vibration: { name: "Otřesy (SW-420)", what: "Pozná otřes nebo vibrace — pračka dopere, někdo bouchá.", wires: W.digital, on: "Otřes", off: "Klid" }
+};
+
+/** Kde vzít specifikaci čidla pro blok (nebo null). */
+export function sensorSpec(block) {
+  if (!block) return null;
+  if (block.kind === "temperature" && block.source === "ds18b20") return SENSOR_SPECS.ds18b20;
+  if (block.kind === "sensor") return SENSOR_SPECS[block.source] || null;
+  return null;
+}
+
+/** Metrika bloku podle specifikace — vrací {unit,label,min,max,...} nebo null. */
+export function specMetric(block) {
+  const spec = sensorSpec(block);
+  if (!spec) return null;
+  const m = block.metric || "value";
+  return spec.metrics[m] || spec.metrics.value || spec.metrics[Object.keys(spec.metrics)[0]] || null;
+}
+
+/** Zdroje, které jsou nové ve v3 — staré mají vlastní větve ve watchProfile. */
+export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow"]);
+
+/** Seznam metrik čidla pro výběr v nastavení: [{id,label,unit}]. */
+export function metricChoices(block) {
+  const spec = sensorSpec(block);
+  if (!spec) return [];
+  return Object.entries(spec.metrics).map(([id, m]) => ({ id, label: m.label, unit: m.unit }));
+}
+
+/* ---------- Zapojení (obrázek drátků) ---------- */
+
+/** Vrátí drátky pro blok: [{label, to, toText, color, note}] + poznámky. */
+export function wiringFor(block) {
+  if (!block) return null;
+  let wires = null;
+  let notes = [];
+  let title = "";
+  const spec = sensorSpec(block);
+  if (spec) {
+    wires = spec.wires;
+    notes = spec.notes || [];
+    title = spec.name;
+  } else if (block.kind === "binary_sensor") {
+    const bk = BINARY_KINDS[block.source] || BINARY_KINDS.generic;
+    wires = bk.wires;
+    notes = bk.notes || [];
+    title = bk.name;
+  } else if (block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat") {
+    wires = W.relay;
+    title = "Relé modul";
+    notes = ["Na druhou stranu relé (svorky COM a NO) zapojíš spotřebič. 230 V jen pokud víš, co děláš!", "Když relé spíná obráceně, zaškrtni „Obrácená logika“."];
+  } else if (block.kind === "pwm_curve" || block.kind === "pwm_map") {
+    wires = W.mosfet;
+    title = "LED pásek přes MOSFET modul";
+    notes = ["Deska neutáhne LED přímo — dej mezi ně MOSFET modul (např. IRF520 / „PWM driver“).", "Napájení pásku (12/24 V) jde do MOSFET modulu, ne do desky. GND propoj."];
+  } else if (block.kind === "display" && (block.source === "ssd1306" || block.source === "lcd1602" || block.source === "lcd2004")) {
+    wires = W.i2c;
+    title = block.source === "ssd1306" ? "OLED displej" : "LCD displej";
+    if (block.source !== "ssd1306") wires = [{ label: "VCC", to: "5V", color: "#e5484d" }, ...W.i2c.slice(1)];
+  } else if (block.kind === "i2c_expander" || block.kind === "ads1115") {
+    wires = W.i2c;
+    title = block.kind === "ads1115" ? "ADS1115" : "Expandér";
+  } else if (block.kind === "doser") {
+    wires = W.mosfet;
+    title = "Peristaltické čerpadlo přes MOSFET";
+  }
+  if (!wires) return null;
+  const pin = Number(block.pin);
+  const pin2 = Number(block.pin2);
+  const out = wires.map((w) => {
+    let toText = w.to;
+    if (w.to === "pin") toText = pin >= 0 ? "GPIO " + pin : "pin";
+    else if (w.to === "pin2") toText = pin2 >= 0 ? "GPIO " + pin2 : "druhý pin";
+    return { ...w, toText };
+  });
+  return { title, wires: out, notes };
+}
+
+/* ---------- Automatické hledání čidel na I²C ---------- */
+
+/** Co může být na dané I2C adrese — pro „Našel jsem…“. */
+export const I2C_KNOWN = {
+  0x10: [{ preset: "veml7700", name: "VEML7700 — luxmetr" }],
+  0x23: [{ preset: "bh1750", name: "BH1750 — luxmetr" }],
+  0x5c: [{ preset: "bh1750", name: "BH1750 — luxmetr" }],
+  0x29: [{ preset: "vl53l0x", name: "VL53L0X/L1X — laserový dálkoměr" }],
+  0x38: [{ preset: "aht10", name: "AHT10/AHT20 — teplota a vlhkost" }],
+  0x39: [{ preset: "as7341", name: "AS7341 — spektrum (PAR)" }],
+  0x3c: [{ preset: "oled", name: "OLED displej 128×64" }],
+  0x3d: [{ preset: "oled", name: "OLED displej 128×64" }],
+  0x40: [{ preset: "htu21", name: "HTU21D — teplota a vlhkost" }, { preset: "ina219-curr", name: "INA219 — proud a napětí" }],
+  0x41: [{ preset: "ina219-curr", name: "INA219 — proud a napětí" }],
+  0x44: [{ preset: "sht31-temp", name: "SHT31 — teplota a vlhkost" }, { preset: "ina219-curr", name: "INA219 — proud a napětí" }],
+  0x45: [{ preset: "sht31-temp", name: "SHT31 — teplota a vlhkost" }, { preset: "ina219-curr", name: "INA219 — proud a napětí" }],
+  0x48: [{ preset: "ads1115", name: "ADS1115 — převodník analogu" }],
+  0x62: [{ preset: "scd40-co2", name: "SCD40 — CO₂ ve vzduchu" }],
+  0x68: [{ preset: "ds3231", name: "DS3231 — přesné hodiny" }],
+  0x76: [{ preset: "bme280-temp", name: "BME280 — teplota, vlhkost, tlak" }],
+  0x77: [{ preset: "bme280-temp", name: "BME280 — teplota, vlhkost, tlak" }]
+};
+for (let a = 0x20; a <= 0x27; a++) I2C_KNOWN[a] = [{ preset: "pcf8574", name: "PCF8574 — expandér / LCD převodník" }];
+
+/** Ze seznamu nalezených adres udělá návrhy, vynechá co už v návrhu je. */
+export function i2cSuggestions(addrs, config) {
+  const have = new Set((config && config.blocks || []).map((b) => b.source).filter(Boolean));
+  const out = [];
+  for (const raw of addrs || []) {
+    const a = Number(raw);
+    const hits = I2C_KNOWN[a];
+    const hex = "0x" + a.toString(16).padStart(2, "0");
+    if (!hits) {
+      out.push({ addr: a, hex, preset: null, name: "Neznámé zařízení", known: false });
+      continue;
+    }
+    for (const h of hits) {
+      const src = h.preset.split("-")[0];
+      out.push({ addr: a, hex, preset: h.preset, name: h.name, known: true, already: have.has(src) || have.has(h.preset) });
+    }
+  }
+  return out;
+}
+
+/* ---------- Je to normální? (verdikt pro laika) ---------- */
+
+/** Pásma pro verdikt: seřazená podle hodnoty, každé {upTo, level, text}. level: ok | warn | bad | info */
+const COMFORT = {
+  "temp:room": [
+    { upTo: 16, level: "bad", text: "Zima" }, { upTo: 19, level: "warn", text: "Chladno" },
+    { upTo: 25, level: "ok", text: "Příjemně" }, { upTo: 28, level: "warn", text: "Teplo" },
+    { upTo: Infinity, level: "bad", text: "Horko" }
+  ],
+  "temp:aquarium": [
+    { upTo: 22, level: "bad", text: "Pro rybky zima" }, { upTo: 24, level: "warn", text: "Na spodní hraně" },
+    { upTo: 28, level: "ok", text: "Pro rybky ideál" }, { upTo: 30, level: "warn", text: "Teplá voda" },
+    { upTo: Infinity, level: "bad", text: "Pro rybky horko!" }
+  ],
+  "hum:room": [
+    { upTo: 30, level: "bad", text: "Velmi suchý vzduch" }, { upTo: 40, level: "warn", text: "Sušší vzduch" },
+    { upTo: 60, level: "ok", text: "Vlhkost v pořádku" }, { upTo: 70, level: "warn", text: "Vlhčí — větrej" },
+    { upTo: Infinity, level: "bad", text: "Riziko plísně" }
+  ],
+  "co2": [
+    { upTo: 800, level: "ok", text: "Čerstvý vzduch" }, { upTo: 1200, level: "warn", text: "Bylo by dobré vyvětrat" },
+    { upTo: 2000, level: "bad", text: "Vyvětrej!" }, { upTo: Infinity, level: "bad", text: "Špatný vzduch — hned větrat" }
+  ],
+  "soil": [
+    { upTo: 25, level: "bad", text: "Sucho — zalij" }, { upTo: 40, level: "warn", text: "Brzy zalít" },
+    { upTo: 80, level: "ok", text: "Zalito" }, { upTo: Infinity, level: "warn", text: "Hodně mokro" }
+  ],
+  "ph:aquarium": [
+    { upTo: 6, level: "bad", text: "Moc kyselé" }, { upTo: 6.5, level: "warn", text: "Kyselejší" },
+    { upTo: 7.8, level: "ok", text: "pH v pořádku" }, { upTo: 8.3, level: "warn", text: "Zásaditější" },
+    { upTo: Infinity, level: "bad", text: "Moc zásadité" }
+  ],
+  "mq": [
+    { upTo: 25, level: "ok", text: "Vzduch čistý" }, { upTo: 50, level: "warn", text: "Něco je ve vzduchu" },
+    { upTo: Infinity, level: "bad", text: "Plyn nebo kouř!" }
+  ],
+  "lux": [
+    { upTo: 10, level: "info", text: "Tma" }, { upTo: 200, level: "info", text: "Šero" },
+    { upTo: 1000, level: "info", text: "Světlo jako v místnosti" }, { upTo: 10000, level: "info", text: "Venku zataženo" },
+    { upTo: Infinity, level: "info", text: "Slunce" }
+  ],
+  "press": [
+    { upTo: 1000, level: "info", text: "Nízký tlak — spíš déšť" }, { upTo: 1020, level: "info", text: "Normální tlak" },
+    { upTo: Infinity, level: "info", text: "Vysoký tlak — spíš jasno" }
+  ]
+};
+
+/** Prostředí čidla: block.place = "room" | "aquarium" | "outdoor" | "" (auto). */
+export const PLACES = [
+  { id: "", name: "Neřeším" },
+  { id: "room", name: "Místnost" },
+  { id: "aquarium", name: "Akvárium / voda" },
+  { id: "outdoor", name: "Venku" },
+  { id: "plant", name: "Květina / skleník" }
+];
+
+/** Verdikt pro hodnotu: {level, text} nebo null, když se hodnotit nedá. */
+export function verdictFor(block, value) {
+  if (!block || value == null || !Number.isFinite(Number(value))) return null;
+  const v = Number(value);
+  const src = block.source;
+  const place = block.place || "";
+  let key = null;
+  if (block.kind === "sensor" || block.kind === "temperature") {
+    const metric = block.kind === "temperature" ? "temp" : (block.metric || "value");
+    if (src === "scd40" && metric === "value") key = "co2";
+    else if (src === "soil") key = "soil";
+    else if (src === "mq") key = "mq";
+    else if (src === "ph" && (place === "aquarium" || place === "")) key = "ph:aquarium";
+    else if (src === "bh1750" || src === "veml7700") key = "lux";
+    else if (src === "bme280" && metric === "press") key = "press";
+    else if (metric === "hum" && place !== "outdoor") key = "hum:room";
+    else if (metric === "temp" || block.kind === "temperature" || src === "ntc" || src === "ds18b20") {
+      if (place === "aquarium") key = "temp:aquarium";
+      else if (place === "room" || place === "plant") key = "temp:room";
+      else if (place === "" && block.kind === "temperature" && src === "ds18b20") key = null;
+      else if (place === "") key = "temp:room";
+    }
+  }
+  if (!key || !COMFORT[key]) return null;
+  for (const band of COMFORT[key]) if (v <= band.upTo) return { level: band.level, text: band.text, key };
+  return null;
+}
+
+/* ---------- Lidské chyby čidel (zdraví) ---------- */
+
+/** Vysvětlení, proč čidlo nic neposílá — podle typu zapojení. */
+export function sensorTrouble(block) {
+  const spec = sensorSpec(block);
+  const pin = Number(block && block.pin);
+  const pin2 = Number(block && block.pin2);
+  const bus = spec ? spec.bus : (block && block.kind === "binary_sensor" ? "digital" : "");
+  const tips = [];
+  if (bus === "i2c") {
+    tips.push("Zkontroluj, že SDA je na GPIO " + pin + " a SCL na GPIO " + pin2 + " (nejsou prohozené?).");
+    tips.push("Napájení: VCC na 3V3 a GND na GND.");
+    tips.push("V Systému spusť „Hledat čidla“ — uvidíš, jestli se čidlo na sběrnici vůbec ozve.");
+  } else if (bus === "dht" || bus === "onewire") {
+    tips.push("Datový drátek má být na GPIO " + pin + ".");
+    tips.push(bus === "onewire" ? "Chybí rezistor 4,7 kΩ mezi DATA a 3V3?" : "U holého čidla chybí rezistor 10 kΩ mezi DATA a VCC?");
+    tips.push("DHT čidla potřebují 2 sekundy po zapnutí — chvíli počkej.");
+  } else if (bus === "analog") {
+    tips.push("Signál (AOUT) musí být na GPIO 1–10 — teď je na GPIO " + pin + ".");
+    tips.push("Napětí na pinu nesmí přesáhnout 3,3 V.");
+  } else if (bus === "dual") {
+    tips.push("Dva datové drátky: GPIO " + pin + " a GPIO " + pin2 + " — nejsou prohozené?");
+  } else {
+    tips.push("Drátek se signálem má být na GPIO " + pin + ".");
+  }
+  return tips;
+}
 
 function sensorBlock(name, source, pin, extra) {
   return Object.assign({
@@ -1036,6 +1488,9 @@ export function pinRole(block) {
     if (source === "dht11" || source === "dht22") return "dht";
     if (source === "sht31" || source === "aht10" || source === "htu21" || source === "ds3231" || source === "bh1750" || source === "veml7700" || source === "vl53l0x" || source === "vl53l1x" || source === "as7341") return "i2c";
     if (source === "ph" || source === "tds" || source === "ntc") return "exclusive";
+    if (source === "bme280" || source === "scd40" || source === "ina219") return "i2c";
+    if (source === "hx711" || source === "hcsr04") return "dual";
+    if (source === "soil" || source === "mq" || source === "flow") return "exclusive";
     return "none";
   }
   return "exclusive";
@@ -1049,6 +1504,7 @@ export function isTempSource(block) {
   if (!block) return false;
   if (block.kind === "temperature") return true;
   if (block.kind !== "sensor" || block.metric === "hum") return false;
+  if (block.source === "bme280" || block.source === "scd40") return block.metric === "temp";
   return block.source === "dht11" || block.source === "dht22" || block.source === "sht31" || block.source === "aht10" || block.source === "htu21" || block.source === "ntc";
 }
 
@@ -1074,6 +1530,10 @@ export function watchProfile(block) {
     return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Jas" };
   }
   if (block.kind === "display") return none;
+  if (block.kind === "sensor" && V3_SOURCES.has(block.source)) {
+    const m = specMetric(block);
+    if (m) return { mode: "number", unit: m.unit, min: m.min, max: m.max, step: m.step, def: m.def, def2: m.def2, ops: "number", label: m.label };
+  }
   if (block.kind === "sensor" && block.metric === "hum") {
     if (block.source === "dht11") {
       return { mode: "number", unit: "%", min: 20, max: 90, step: 1, def: 50, def2: 70, ops: "number", label: "Vlhkost" };
@@ -1138,6 +1598,14 @@ export function sourceLabel(block) {
     vl53l0x: "VL53L0X",
     vl53l1x: "VL53L1X",
     as7341: "AS7341",
+    bme280: "BME280",
+    scd40: "SCD40",
+    ina219: "INA219",
+    soil: "Půda",
+    mq: "MQ plyn",
+    hx711: "HX711",
+    hcsr04: "HC-SR04",
+    flow: "Průtok",
     ssd1306: "OLED"
   };
   return names[block && block.source] || "Čidlo";
@@ -1272,7 +1740,7 @@ export function validate(config) {
     "display", "rule", "i2c_expander", "i2c_bus", "onewire_bus", "spi_bus", "doser"
   ]);
   let boardRgbCount = 0;
-  const sensorSources = new Set(["dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"]);
+  const sensorSources = new Set(["dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341", ...V3_SOURCES]);
   const displaySources = new Set(["ssd1306", "tm1637", "lcd1602", "lcd2004", "lcd1602_pin", "lcd2004_pin", "st7735"]);
   const expanderIds = new Set(config.blocks.filter((b) => b.kind === "i2c_expander").map((b) => b.id));
   const ids = new Set();
@@ -1333,6 +1801,14 @@ export function validate(config) {
         if (scl === pin) return "SDA a SCL u „" + b.name + "“ musí být různé.";
         if (bus && (bus.sda !== pin || bus.scl !== scl)) return "I2C může být jen jedna sběrnice. „" + bus.name + "“ a „" + b.name + "“ se liší.";
         bus = { sda: pin, scl, name: b.name };
+      } else if (role === "dual") {
+        const p2 = Number(b.pin2);
+        if (!USABLE.includes(p2)) return "Druhý pin u „" + b.name + "“ nelze použít.";
+        if (p2 === pin) return "„" + b.name + "“ potřebuje dva různé piny.";
+        for (const p of [pin, p2]) {
+          if (exclusive.has(p)) return "GPIO " + p + " je u „" + exclusive.get(p) + "“ i u „" + b.name + "“.";
+          exclusive.set(p, b.name);
+        }
       } else if (role === "dht") {
         const prev = dhtPins.get(pin);
         if (prev && prev.source !== b.source) return "GPIO " + pin + " je u „" + prev.name + "“ i u „" + b.name + "“.";

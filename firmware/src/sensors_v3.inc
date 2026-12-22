@@ -1,0 +1,421 @@
+// ===================================================================
+// ESP OS v3 — nová čidla (vkládá se do sensors.cpp).
+// BME280/BMP280, SCD40/41, INA219, HX711, HC-SR04, průtokoměr,
+// kapacitní vlhkost půdy, plynové čidlo MQ.
+// Ovladače jsou napsané přímo přes Wire / GPIO — bez dalších knihoven.
+// ===================================================================
+
+static bool wantBme = false, wantScd = false, wantIna = false, wantFlow = false;
+
+// ---------- BME280 / BMP280 (I2C 0x76 / 0x77) ----------
+static bool bmeOk = false, bmeHasHum = false;
+static uint8_t bmeAddr = 0x76;
+static float bmeT = 0, bmeH = 0, bmeP = 0;
+static bool bmeValid = false;
+static struct {
+  uint16_t T1; int16_t T2, T3;
+  uint16_t P1; int16_t P2, P3, P4, P5, P6, P7, P8, P9;
+  uint8_t H1; int16_t H2; uint8_t H3; int16_t H4, H5; int8_t H6;
+} bc;
+
+static bool i2cReadRegs(uint8_t addr, uint8_t reg, uint8_t *buf, int n) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom((int)addr, n) != n) return false;
+  for (int i = 0; i < n; i++) buf[i] = Wire.read();
+  return true;
+}
+
+static bool i2cWriteReg(uint8_t addr, uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  Wire.write(val);
+  return Wire.endTransmission() == 0;
+}
+
+static void bindBme() {
+  bmeOk = false;
+  bmeValid = false;
+  if (!wireOk || !wantBme) return;
+  const uint8_t addrs[] = {0x76, 0x77};
+  for (uint8_t a : addrs) {
+    uint8_t id = 0;
+    if (!i2cReadRegs(a, 0xD0, &id, 1)) continue;
+    if (id != 0x60 && id != 0x58) continue;
+    uint8_t c[26];
+    if (!i2cReadRegs(a, 0x88, c, 26)) continue;
+    bc.T1 = c[0] | (c[1] << 8); bc.T2 = c[2] | (c[3] << 8); bc.T3 = c[4] | (c[5] << 8);
+    bc.P1 = c[6] | (c[7] << 8); bc.P2 = c[8] | (c[9] << 8); bc.P3 = c[10] | (c[11] << 8);
+    bc.P4 = c[12] | (c[13] << 8); bc.P5 = c[14] | (c[15] << 8); bc.P6 = c[16] | (c[17] << 8);
+    bc.P7 = c[18] | (c[19] << 8); bc.P8 = c[20] | (c[21] << 8); bc.P9 = c[22] | (c[23] << 8);
+    bc.H1 = c[25];
+    bmeHasHum = id == 0x60;
+    if (bmeHasHum) {
+      uint8_t h[7];
+      if (!i2cReadRegs(a, 0xE1, h, 7)) continue;
+      bc.H2 = h[0] | (h[1] << 8);
+      bc.H3 = h[2];
+      bc.H4 = (int16_t)((h[3] << 4) | (h[4] & 0x0F));
+      bc.H5 = (int16_t)((h[5] << 4) | (h[4] >> 4));
+      bc.H6 = (int8_t)h[6];
+      i2cWriteReg(a, 0xF2, 0x01);  // vlhkost ×1
+    }
+    i2cWriteReg(a, 0xF5, 0xA0);  // standby 1 s, bez filtru
+    i2cWriteReg(a, 0xF4, 0x27);  // teplota ×1, tlak ×1, normální režim
+    bmeAddr = a;
+    bmeOk = true;
+    Serial.printf("%s 0x%02X\n", bmeHasHum ? "BME280" : "BMP280", a);
+    return;
+  }
+}
+
+static bool readBme() {
+  if (!bmeOk) return false;
+  uint8_t d[8];
+  if (!i2cReadRegs(bmeAddr, 0xF7, d, 8)) return false;
+  int32_t adcP = ((int32_t)d[0] << 12) | ((int32_t)d[1] << 4) | (d[2] >> 4);
+  int32_t adcT = ((int32_t)d[3] << 12) | ((int32_t)d[4] << 4) | (d[5] >> 4);
+  int32_t adcH = ((int32_t)d[6] << 8) | d[7];
+  if (adcT == 0x80000) return false;
+  double v1 = (adcT / 16384.0 - bc.T1 / 1024.0) * bc.T2;
+  double v2 = (adcT / 131072.0 - bc.T1 / 8192.0);
+  v2 = v2 * v2 * bc.T3;
+  double tFine = v1 + v2;
+  bmeT = (float)(tFine / 5120.0);
+  // tlak (Bosch, plovoucí verze z datasheetu)
+  v1 = tFine / 2.0 - 64000.0;
+  v2 = v1 * v1 * bc.P6 / 32768.0;
+  v2 = v2 + v1 * bc.P5 * 2.0;
+  v2 = v2 / 4.0 + bc.P4 * 65536.0;
+  v1 = (bc.P3 * v1 * v1 / 524288.0 + bc.P2 * v1) / 524288.0;
+  v1 = (1.0 + v1 / 32768.0) * bc.P1;
+  if (v1 != 0.0) {
+    double p = 1048576.0 - adcP;
+    p = (p - v2 / 4096.0) * 6250.0 / v1;
+    v1 = bc.P9 * p * p / 2147483648.0;
+    v2 = p * bc.P8 / 32768.0;
+    p = p + (v1 + v2 + bc.P7) / 16.0;
+    bmeP = (float)(p / 100.0);
+  }
+  if (bmeHasHum && adcH != 0x8000) {
+    double h = tFine - 76800.0;
+    h = (adcH - (bc.H4 * 64.0 + bc.H5 / 16384.0 * h)) *
+        (bc.H2 / 65536.0 * (1.0 + bc.H6 / 67108864.0 * h * (1.0 + bc.H3 / 67108864.0 * h)));
+    h = h * (1.0 - bc.H1 * h / 524288.0);
+    if (h < 0) h = 0;
+    if (h > 100) h = 100;
+    bmeH = (float)h;
+  }
+  return bmeT > -40 && bmeT < 85;
+}
+
+// ---------- SCD40 / SCD41 — CO2 (I2C 0x62) ----------
+static bool scdOk = false;
+static float scdCo2 = 0, scdT = 0, scdH = 0;
+static bool scdValid = false;
+static uint32_t scdLast = 0;
+
+static bool scdCmd(uint16_t cmd) {
+  Wire.beginTransmission(0x62);
+  Wire.write(cmd >> 8);
+  Wire.write(cmd & 0xFF);
+  return Wire.endTransmission() == 0;
+}
+
+static void bindScd() {
+  scdOk = false;
+  scdValid = false;
+  if (!wireOk || !wantScd) return;
+  if (!i2cPresent(0x62)) return;
+  scdCmd(0x3F86);  // stop_periodic_measurement (kdyby běželo z minula)
+  delay(500);
+  if (!scdCmd(0x21B1)) return;  // start_periodic_measurement — nová hodnota každých 5 s
+  scdOk = true;
+  scdLast = millis();
+  Serial.println("SCD40 0x62");
+}
+
+static void readScd() {
+  if (!scdOk) return;
+  if (millis() - scdLast < 5000) return;
+  if (!scdCmd(0xE4B8)) { scdOk = false; return; }  // get_data_ready_status
+  delay(1);
+  if (Wire.requestFrom(0x62, 3) != 3) return;
+  uint16_t st = ((uint16_t)Wire.read() << 8) | Wire.read();
+  Wire.read();
+  if ((st & 0x07FF) == 0) return;
+  if (!scdCmd(0xEC05)) return;  // read_measurement
+  delay(1);
+  if (Wire.requestFrom(0x62, 9) != 9) return;
+  uint8_t b[9];
+  for (int i = 0; i < 9; i++) b[i] = Wire.read();
+  if (crc8(b, 2) != b[2] || crc8(b + 3, 2) != b[5] || crc8(b + 6, 2) != b[8]) return;
+  scdLast = millis();
+  scdCo2 = (float)(((uint16_t)b[0] << 8) | b[1]);
+  scdT = -45.0f + 175.0f * ((((uint16_t)b[3] << 8) | b[4]) / 65535.0f);
+  scdH = 100.0f * ((((uint16_t)b[6] << 8) | b[7]) / 65535.0f);
+  scdValid = scdCo2 > 0;
+}
+
+// ---------- INA219 — napětí, proud, výkon (I2C 0x40/41/44/45) ----------
+static bool inaOk = false;
+static uint8_t inaAddr = 0x40;
+
+static void bindIna() {
+  inaOk = false;
+  if (!wireOk || !wantIna) return;
+  const uint8_t addrs[] = {0x40, 0x41, 0x44, 0x45};
+  for (uint8_t a : addrs) {
+    if ((a == 0x40 && wantHtu) || ((a == 0x44 || a == 0x45) && wantSht)) continue;  // sdílené adresy
+    uint8_t r[2];
+    if (!i2cReadRegs(a, 0x00, r, 2)) continue;
+    // 0x399F = výchozí konfigurace po zapnutí (32 V, ±320 mV, 12 bit, nepřetržitě)
+    Wire.beginTransmission(a);
+    Wire.write(0x00);
+    Wire.write(0x39);
+    Wire.write(0x9F);
+    if (Wire.endTransmission() != 0) continue;
+    inaAddr = a;
+    inaOk = true;
+    Serial.printf("INA219 0x%02X\n", a);
+    return;
+  }
+}
+
+static bool readIna(float &volts, float &mA) {
+  if (!inaOk) return false;
+  uint8_t s[2], v[2];
+  if (!i2cReadRegs(inaAddr, 0x01, s, 2) || !i2cReadRegs(inaAddr, 0x02, v, 2)) return false;
+  int16_t shunt = (int16_t)((s[0] << 8) | s[1]);  // 10 µV na dílek
+  uint16_t bus = (uint16_t)((v[0] << 8) | v[1]);
+  volts = (bus >> 3) * 0.004f;
+  mA = shunt * 0.1f;  // bočník 0,1 Ω
+  return true;
+}
+
+// ---------- HX711 — váha (DT = pin, SCK = pin2) ----------
+static float hxEma[32];
+
+static bool readHx711(int dt, int sck, long &raw) {
+  pinMode(dt, INPUT);
+  pinMode(sck, OUTPUT);
+  uint32_t t0 = millis();
+  while (digitalRead(dt) == HIGH) {  // převodník je hotový, když DT spadne do 0
+    if (millis() - t0 > 150) return false;
+    delay(1);
+  }
+  uint32_t v = 0;
+  noInterrupts();
+  for (int i = 0; i < 24; i++) {
+    digitalWrite(sck, HIGH);
+    delayMicroseconds(1);
+    v = (v << 1) | (digitalRead(dt) ? 1u : 0u);
+    digitalWrite(sck, LOW);
+    delayMicroseconds(1);
+  }
+  digitalWrite(sck, HIGH);  // 25. pulz = kanál A, zisk 128
+  delayMicroseconds(1);
+  digitalWrite(sck, LOW);
+  interrupts();
+  if (v & 0x800000) v |= 0xFF000000;  // znaménko
+  raw = (long)(int32_t)v;
+  return raw != -1 && raw != 0x7FFFFF;
+}
+
+// ---------- HC-SR04 — ultrazvuk (Trig = pin, Echo = pin2) ----------
+static float readSonar(int trig, int echo) {
+  pinMode(trig, OUTPUT);
+  pinMode(echo, INPUT);
+  digitalWrite(trig, LOW);
+  delayMicroseconds(3);
+  digitalWrite(trig, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trig, LOW);
+  unsigned long us = pulseIn(echo, HIGH, 26000);
+  if (us == 0) return NAN;
+  float cm = us / 58.0f;
+  if (cm < 2 || cm > 400) return NAN;
+  return cm;
+}
+
+// ---------- Průtokoměr — pulzy na přerušení ----------
+static volatile uint32_t flowCount[4];
+static int flowPins[4] = {-1, -1, -1, -1};
+static uint32_t flowSeen[4];
+static uint32_t flowAt[4];
+static float flowTotal[4];
+static float flowRate[4];
+
+static void IRAM_ATTR flowIsr(void *arg) { (*(volatile uint32_t *)arg)++; }
+
+static void bindFlow() {
+  for (int i = 0; i < 4; i++) {
+    if (flowPins[i] >= 0) detachInterrupt(digitalPinToInterrupt(flowPins[i]));
+    flowPins[i] = -1;
+  }
+  if (!wantFlow) return;
+  int n = 0;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Sensor || b.source != "flow" || b.pin < 0 || n >= 4) continue;
+    pinMode(b.pin, INPUT_PULLUP);
+    flowCount[n] = 0;
+    flowSeen[n] = 0;
+    flowAt[n] = millis();
+    flowTotal[n] = 0;
+    flowRate[n] = 0;
+    flowPins[n] = b.pin;
+    attachInterruptArg(digitalPinToInterrupt(b.pin), flowIsr, (void *)&flowCount[n], FALLING);
+    n++;
+  }
+}
+
+static int flowIndex(int pin) {
+  for (int i = 0; i < 4; i++) if (flowPins[i] == pin) return i;
+  return -1;
+}
+
+static void pollFlow(int ix, float pulsesPerLiter) {
+  uint32_t now = millis();
+  uint32_t c = flowCount[ix];
+  uint32_t d = c - flowSeen[ix];
+  uint32_t dt = now - flowAt[ix];
+  if (dt < 500) return;
+  flowSeen[ix] = c;
+  flowAt[ix] = now;
+  float liters = d / pulsesPerLiter;
+  flowTotal[ix] += liters;
+  flowRate[ix] = liters * 60000.0f / dt;
+}
+
+// ---------- společné: wants, bind, čtení ----------
+static void v3ScanWants() {
+  wantBme = wantScd = wantIna = wantFlow = false;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Sensor) continue;
+    if (b.source == "bme280") wantBme = true;
+    else if (b.source == "scd40") wantScd = true;
+    else if (b.source == "ina219") wantIna = true;
+    else if (b.source == "flow") wantFlow = true;
+  }
+}
+
+static bool v3Missing() {
+  return (wantBme && !bmeOk) || (wantScd && !scdOk) || (wantIna && !inaOk);
+}
+
+static void v3TryInits() {
+  if (wantBme && !bmeOk) bindBme();
+  if (wantScd && !scdOk) bindScd();
+  if (wantIna && !inaOk) bindIna();
+}
+
+static void v3Rebind() {
+  bmeOk = scdOk = inaOk = false;
+  bmeValid = scdValid = false;
+  for (int i = 0; i < 32; i++) hxEma[i] = NAN;
+  bindFlow();
+}
+
+static void v3PollShared() {
+  if (wantBme) bmeValid = readBme();
+  if (wantScd) readScd();
+}
+
+static float clampPct(float v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }
+
+/** Přečte nové čidlo do r. Vrací true, když blok patří v3. */
+static bool v3Read(Block &b, int ix, Reading &r) {
+  const String &s = b.source;
+  if (s == "bme280") {
+    if (!bmeValid) return true;
+    if (b.metric == "hum") {
+      if (!bmeHasHum) return true;
+      r.value = clampPct(bmeH + b.offset);
+    } else if (b.metric == "press") r.value = bmeP + b.offset;
+    else r.value = bmeT + b.offset;
+    r.valid = true;
+    return true;
+  }
+  if (s == "scd40") {
+    if (!scdValid) return true;
+    if (b.metric == "hum") r.value = clampPct(scdH + b.offset);
+    else if (b.metric == "temp") r.value = scdT + b.offset;
+    else r.value = scdCo2 + b.offset;
+    r.valid = true;
+    return true;
+  }
+  if (s == "ina219") {
+    float v = 0, mA = 0;
+    if (!readIna(v, mA)) { inaOk = false; return true; }
+    mA *= b.scale;
+    if (b.metric == "volt") r.value = v + b.offset;
+    else if (b.metric == "power") r.value = fabsf(v * mA);
+    else r.value = mA + b.offset;
+    r.valid = true;
+    return true;
+  }
+  if (s == "soil") {
+    // v4 = napětí na suchu, v7 = napětí ve vodě (kapacitní čidlo: víc vody = nižší napětí)
+    float volts = readVolts(b.pin);
+    float span = b.v4 - b.v7;
+    if (span < 0.1f) span = 0.1f;
+    r.value = clampPct((b.v4 - volts) / span * 100.0f + b.offset);
+    r.extra = volts;
+    r.hasExtra = true;
+    r.valid = volts > 0.02f;  // 0 V = odpojeno
+    return true;
+  }
+  if (s == "mq") {
+    float volts = readVolts(b.pin);
+    r.value = clampPct(volts / 3.3f * 100.0f * b.scale + b.offset);
+    r.extra = volts;
+    r.hasExtra = true;
+    r.valid = true;
+    return true;
+  }
+  if (s == "hx711") {
+    long raw = 0;
+    if (b.pin < 0 || b.pin2 < 0 || !readHx711(b.pin, b.pin2, raw)) return true;
+    float g = ((float)raw - b.kh) / (b.scale == 0 ? 1.0f : b.scale) + b.offset;
+    hxEma[ix] = isnan(hxEma[ix]) ? g : 0.3f * g + 0.7f * hxEma[ix];
+    r.value = hxEma[ix];
+    r.extra = (float)raw;  // surová hodnota — UI z ní dělá „táru“
+    r.hasExtra = true;
+    r.valid = true;
+    return true;
+  }
+  if (s == "hcsr04") {
+    if (b.pin < 0 || b.pin2 < 0) return true;
+    float cm = readSonar(b.pin, b.pin2);
+    if (isnan(cm)) return true;
+    r.value = cm + b.offset;
+    r.valid = true;
+    return true;
+  }
+  if (s == "flow") {
+    int fi = flowIndex(b.pin);
+    if (fi < 0) return true;
+    pollFlow(fi, b.scale < 1 ? 450.0f : b.scale);
+    r.value = flowRate[fi];
+    r.extra = flowTotal[fi];  // litrů od spuštění
+    r.hasExtra = true;
+    r.valid = true;
+    return true;
+  }
+  return false;
+}
+
+static const char *v3Unit(const Block &b) {
+  const String &s = b.source;
+  if (b.metric == "hum") return "%";
+  if (b.metric == "temp") return "C";
+  if (s == "bme280") return b.metric == "press" ? "hPa" : "C";
+  if (s == "scd40") return "ppm";
+  if (s == "ina219") return b.metric == "volt" ? "V" : (b.metric == "power" ? "mW" : "mA");
+  if (s == "soil" || s == "mq") return "%";
+  if (s == "hx711") return "g";
+  if (s == "hcsr04") return "cm";
+  if (s == "flow") return "l/min";
+  return nullptr;
+}

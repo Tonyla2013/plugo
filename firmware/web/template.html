@@ -688,6 +688,7 @@ input[type="range"] { width: 100%; accent-color: #e6a23c; }
 }
 .help-dot:hover, .help-dot:focus-visible { background: rgba(76, 195, 255, .32); outline: none; }
 body.help-off .help-dot { display: none; }
+.lbl { display: inline-flex; align-items: center; gap: 2px; }
 #balloon {
   position: fixed; z-index: 1000; max-width: min(340px, calc(100vw - 24px));
   background: #f7f3ea; color: #1b2230; border-radius: 16px; padding: 14px 16px 12px;
@@ -718,6 +719,16 @@ body.help-off .help-dot { display: none; }
 .help-toggle.on { outline: 2px solid #4cc3ff; }
 .explain { background: rgba(76, 195, 255, .08); border: 1px solid rgba(76, 195, 255, .3); border-radius: 14px; padding: 10px 12px; font-size: 14px; line-height: 1.45; }
 .explain b { color: #8fd8ff; }
+.wiring-box { background: #141b26; border: 1px solid #2c3648; border-radius: 14px; padding: 10px 12px; }
+.wiring-box summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+.wiring-box[open] summary { margin-bottom: 8px; }
+svg.wiring { width: 100%; max-width: 560px; height: auto; display: block; margin: 6px 0; }
+.wire-steps, .wire-notes { margin: 6px 0; padding-left: 1.3em; line-height: 1.5; }
+.wire-notes { color: #c7b48d; font-size: 13px; }
+.verdict { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.verdict::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #93a0b4; }
+.verdict.ok::before { background: #30c48d; } .verdict.warn::before { background: #e6a23c; } .verdict.bad::before { background: #ff5d6c; } .verdict.info::before { background: #4cc3ff; }
+.verdict.bad { color: #ff8d98; }
 </style>
 </head>
 <body>
@@ -863,7 +874,7 @@ function pinBusy(block, pin) {
     if (!b || b.id === block.id) return false;
     const role = pinRole(b);
     if (role === "none") return false;
-    const hit = Number(b.pin) === Number(pin) || (role === "i2c" && Number(b.pin2) === Number(pin));
+    const hit = Number(b.pin) === Number(pin) || ((role === "i2c" || role === "dual") && Number(b.pin2) === Number(pin));
     if (!hit) return false;
     if (mine === "i2c" && role === "i2c") return false;
     if (mine === "dht" && role === "dht" && b.source === block.source) return false;
@@ -1236,10 +1247,10 @@ function cardHtml(block, free) {
     body = '<div class="num" data-live="out:' + id + '">—</div><div class="bar"><span data-bar="' + id + '"></span></div>' +
       (block.kind === "pwm_curve" ? '<div class="muted" data-live="seg:' + id + '"></div>' : '<div class="muted">' + block.inMin + "–" + block.inMax + "</div>") + autoButton(block);
   } else if ((block.kind === "temperature" || block.kind === "sensor") && look === "budik") {
-    body = '<div class="inline"><div class="tube"><i data-fill="' + id + '"></i></div><div class="num" data-live="temp:' + id + '">—</div></div>' +
+    body = '<div class="inline"><div class="tube"><i data-fill="' + id + '"></i></div><div class="num" data-live="temp:' + id + '">—</div></div><div class="verdict" data-live="verdict:' + id + '" style="display:none"></div>' +
       (block.source === "ph" && Number(block.kh) > 0 ? '<div class="muted" data-live="extra:' + id + '">CO2 —</div>' : "");
   } else if (block.kind === "temperature" || block.kind === "sensor") {
-    body = '<div class="num" data-live="temp:' + id + '">—</div>' +
+    body = '<div class="num" data-live="temp:' + id + '">—</div><div class="verdict" data-live="verdict:' + id + '" style="display:none"></div>' +
       (block.source === "ph" && Number(block.kh) > 0 ? '<div class="muted" data-live="extra:' + id + '">CO2 —</div>' : "");
   } else if (block.kind === "display") {
     const rows = (block.members || []).map((mid) => blockById(mid)).filter(Boolean);
@@ -1350,8 +1361,9 @@ function sclBusy(block, pin) {
   return config.blocks.some((b) => {
     if (b.id === block.id) return false;
     const role = pinRole(b);
-    if (role === "none" || role === "i2c") return false;
-    return Number(b.pin) === Number(pin);
+    if (role === "none") return false;
+    if (role === "i2c") return pinRole(block) !== "i2c" && (Number(b.pin) === Number(pin) || Number(b.pin2) === Number(pin));
+    return Number(b.pin) === Number(pin) || (role === "dual" && Number(b.pin2) === Number(pin));
   });
 }
 function isBoardRgbBlock(block) { return !!block && (block.kind === "board_rgb" || block.kind === "pixel_strip"); }
@@ -1425,15 +1437,22 @@ function pinSelect(block) {
     const pin = Number(block.pin) === 38 ? 38 : BOARD_RGB_PIN;
     return '<p class="muted">Datový pin WS2812: <b>GPIO ' + pin + "</b> (výchozí 48 pro DevKitC-1 v1.0; změna v Pokročilé).</p>";
   }
-  const label = pinRole(block) === "i2c" ? "SDA" : "Pin";
-  return '<label>' + label + '<select data-field="pin" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin") + "</select></label>";
+  const role = pinRole(block);
+  const spec = sensorSpec(block);
+  const dualLabel = block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
+  const label = role === "i2c" ? "SDA" : role === "dual" ? dualLabel : "Pin";
+  const help = role === "i2c" ? "i2c" : (spec && spec.bus === "analog") ? "analog" : "pin";
+  return '<label>' + lab(label, help) + '<select data-field="pin" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin") + "</select></label>";
 }
 function sclSelect(block) {
-  if (pinRole(block) !== "i2c") return "";
-  return '<label>SCL<select data-field="pin2" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin2") + "</select></label>";
+  const role = pinRole(block);
+  if (role !== "i2c" && role !== "dual") return "";
+  const label = role === "i2c" ? "SCL" : block.source === "hx711" ? "SCK (takt)" : "Echo";
+  return '<label>' + label + '<select data-field="pin2" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin2") + "</select></label>";
 }
 function sensorFields(block) {
   const source = block.source;
+  if (V3_SOURCES.has(source)) return sensorFieldsV3(block);
   if (block.v4 == null) block.v4 = 3;
   if (block.v7 == null) block.v7 = 2.5;
   if (block.scale == null) block.scale = 1;
@@ -2598,9 +2617,9 @@ function editHtml() {
         (block.source !== "ds18b20" ? '<option value="sim" selected>Simulace na desce neběží</option>' : "")) +
       '<option value="ds18b20"' + (block.source === "ds18b20" ? " selected" : "") + ">DS18B20</option></select></label>" +
       (!HOST && block.source !== "ds18b20" ? '<p class="muted">Na desce se nic nepředstírá. Přidej opravdové čidlo, třeba DS18B20, DHT nebo SHT31.</p>' : "") +
-      pinSelect(block) + numField(block, "offset", "Posun čidla (°C)", "0.1", "-30", "30");
+      pinSelect(block) + numField(block, "offset", "Posun čidla (°C)", "0.1", "-30", "30") + helpDot("offset") + placeSelect(block);
   } else if (block.kind === "sensor") {
-    extra = sclSelect(block) + sensorFields(block);
+    extra = sclSelect(block) + metricSelect(block) + placeSelect(block) + sensorFields(block);
   } else if (block.kind === "display") {
     if (!Array.isArray(block.members)) block.members = [];
     const src = block.source || "ssd1306";
@@ -2635,7 +2654,10 @@ function editHtml() {
           }).join("") + "</div>"
         : '<p class="muted">Nejdřív přidej karty, které chceš na displeji vidět.</p>');
   } else if (block.kind === "binary_sensor") {
-    extra = pinSelect(block) + check(block, "invert", "Invertovat (HIGH = vypnuto)");
+    extra = '<label>' + lab("Co je připojené", "binkind") + '<select data-field="bin-kind" data-id="' + id + '">' +
+      Object.entries(BINARY_KINDS).map(([k, v]) => '<option value="' + (k === "generic" ? "" : k) + '"' + ((block.source || "") === (k === "generic" ? "" : k) ? " selected" : "") + ">" + esc(v.name) + "</option>").join("") +
+      "</select></label>" +
+      check(block, "invert", "Obrátit stav (ukazuje to naopak)") + helpDot("invert");
   } else if (block.kind === "ads1115") {
     extra = sclSelect(block) + numField(block, "offset", "I2C adresa (72 = 0x48)", "1", "3", "119");
   } else if (block.kind === "analog_mux") {
@@ -2702,6 +2724,7 @@ function editHtml() {
   }
   return '<section class="panel"><div class="inline" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><h2 id="edit-title">' + esc(block.name) + '</h2>' + editNavButtons(block) + "</div>" +
     '<label>Název<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
+    whatBox(block) + wiringBox(block, false) +
     (block.kind === "temperature" || block.kind === "display" || block.kind === "i2c_expander" || block.kind === "doser" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" ? "" : pinSelect(block)) +
     "<div class=\"muted\">Podoba na ploše</div>" + looksHtml(block) +
     check(block, "pinned", "Zobrazit na ploše") +
@@ -2788,7 +2811,9 @@ function addHtml() {
     const title = pinRole(draft) === "i2c" ? "Na který pin SDA?" : "Na který pin?";
     return '<section class="panel">' + wizardStepsHtml(1) + "<h2>" + title + helpDot(pinRole(draft) === "i2c" ? "i2c" : "wizard.pin") + "</h2>" +
       (preset ? '<p class="muted">' + esc(preset.name) + "</p>" : "") +
-      hint + '<div class="pins">' + buttons + '</div><div class="actions"><button type="button" data-act="wizard-back">Zpět</button><button type="button" class="primary" data-act="wizard-next">Pokračovat</button></div></section>';
+      hint + '<div class="pins">' + buttons + "</div>" +
+      (function () { const d = Object.assign({}, draft, { pin: w.pin }); if (pinRole(d) === "i2c" && bus) { d.pin = bus.pin; d.pin2 = bus.pin2; } if (pinRole(d) === "dual") pickPin2(d); return whatBox(d) + wiringBox(d, true); })() +
+      '<div class="actions"><button type="button" data-act="wizard-back">Zpět</button><button type="button" class="primary" data-act="wizard-next">Pokračovat</button></div></section>';
   }
   if (w.step === 2) {
     const preset = PRESETS.find((p) => p.id === w.presetId);
@@ -3066,7 +3091,14 @@ function paintLive() {
     document.querySelectorAll('[data-live="seg:' + id + '"]').forEach((el) => {
       el.textContent = (!HOST && state.timeSource === "none" && !simOn) ? "Čekám na čas ze sítě" : segmentText(block.points, minuteNow);
     });
-    document.querySelectorAll('[data-live="dig:' + id + '"]').forEach((el) => { el.textContent = live.output ? "Zapnuto" : "Vypnuto"; });
+    const binK = block.kind === "binary_sensor" ? (BINARY_KINDS[block.source] || BINARY_KINDS.generic) : null;
+    document.querySelectorAll('[data-live="dig:' + id + '"]').forEach((el) => { el.textContent = live.output ? (binK ? binK.on : "Zapnuto") : (binK ? binK.off : "Vypnuto"); });
+    document.querySelectorAll('[data-live="verdict:' + id + '"]').forEach((el) => {
+      const v = live && live.valid ? verdictFor(block, live.temp) : null;
+      el.className = "verdict" + (v ? " " + v.level : "");
+      el.textContent = v ? v.text : "";
+      el.style.display = v ? "" : "none";
+    });
     if (block.kind === "thermostat") {
       document.querySelectorAll('[data-live="mode:' + id + '"]').forEach((el) => {
         el.textContent = !live.output ? "Vypnuto" : block.mode === "cool" ? "Chladí" : "Topí";
@@ -3110,7 +3142,12 @@ function paintLive() {
     });
     if (block.kind === "rule" && ui.view === "edit" && ui.editId === id && !nodeDrag) redrawGraphWires();
     document.querySelectorAll('[data-live="extra:' + id + '"]').forEach((el) => {
-      el.textContent = live.extra == null ? "CO2 —" : "CO2 " + (Math.round(live.extra * 10) / 10).toFixed(1) + " ppm";
+      const x = live.extra;
+      const s = block.source;
+      if (s === "soil" || s === "mq") el.textContent = x == null ? "Napětí —" : "Napětí teď " + Number(x).toFixed(2) + " V";
+      else if (s === "flow") el.textContent = x == null ? "—" : (Math.round(x * 10) / 10).toFixed(1);
+      else if (s === "hx711") el.textContent = x == null ? "" : "surová hodnota " + Math.round(x);
+      else el.textContent = x == null ? "CO2 —" : "CO2 " + (Math.round(x * 10) / 10).toFixed(1) + " ppm";
     });
     if (block.kind === "board_rgb") {
       const c = live.r != null ? live : boardRgbEffective(block, Date.now() / 1000);
@@ -3274,7 +3311,7 @@ function onField(ev) {
   if (field === "pin" || field === "pin2") {
     const pin = Number(el.value);
     const busy = field === "pin2" ? sclBusy(block, pin) : pinBusy(block, pin);
-    if (busy || !USABLE.includes(pin) || (pinRole(block) === "i2c" && field === "pin" && pin === Number(block.pin2)) || (field === "pin2" && pin === Number(block.pin))) {
+    if (busy || !USABLE.includes(pin) || ((pinRole(block) === "i2c" || pinRole(block) === "dual") && field === "pin" && pin === Number(block.pin2)) || (field === "pin2" && pin === Number(block.pin))) {
       toast("Tento pin nelze použít.");
       render();
       return;
@@ -3401,6 +3438,23 @@ function onField(ev) {
     state.blocks[block.id] = Object.assign({}, state.blocks[block.id], { out: block.manualValue, manual: true });
     paintLive();
     scheduleSave();
+    return;
+  }
+  if (field === "metric") {
+    block.metric = el.value;
+    const m = specMetric(block);
+    if (m && (!block.name || /^(Teplota|Vlhkost|Tlak|CO₂|Proud|Napětí|Výkon)/.test(block.name))) block.name = m.label + " " + (sensorSpec(block).name.split(" ")[0]);
+    scheduleSave();
+    render();
+    return;
+  }
+  if (field === "place") { block.place = el.value; scheduleSave(); render(); return; }
+  if (field === "bin-kind") {
+    block.source = el.value;
+    const k = BINARY_KINDS[el.value];
+    if (k && k.invert != null) block.invert = !!k.invert;
+    scheduleSave();
+    render();
     return;
   }
   if (field === "source") {
@@ -3554,13 +3608,17 @@ function onField(ev) {
         block.v7 = swap;
       }
     }
-    if (field === "scale") {
+    if (field === "scale" && (block.source === "hx711" || block.source === "flow")) {
+      block.scale = clamp(block.scale, block.source === "flow" ? 1 : 0.001, 1000000);
+    } else if (field === "scale") {
       if (block.source === "tds" || block.source === "bh1750" || block.source === "veml7700") block.scale = clamp(block.scale, 0.5, 2);
       else if (block.source === "as7341") block.scale = clamp(block.scale, 0.1, 10);
       else block.scale = clamp(block.scale, 0.01, 20);
     }
-    if (field === "kh") block.kh = clamp(block.kh, 0, 30);
-    if (field === "offset") {
+    if (field === "kh") block.kh = block.source === "hx711" ? clamp(block.kh, -16777216, 16777216) : clamp(block.kh, 0, 30);
+    if (field === "offset" && block.source === "hx711") {
+      block.offset = clamp(block.offset, -100000, 100000);
+    } else if (field === "offset") {
       const p = watchProfile(block);
       if (p.mode === "number") block.offset = clamp(block.offset, -Math.min(20, p.max - p.min), Math.min(20, p.max - p.min));
     }
@@ -3588,6 +3646,15 @@ function openPreset(id) {
   ui.view = "add";
   render();
 }
+/** Druhý pin (SCK / Echo): ponech z předvolby, když je volný, jinak první volný. */
+function pickPin2(block) {
+  const taken = (p) => p === Number(block.pin) || pinBusy(block, p);
+  if (USABLE.includes(Number(block.pin2)) && !taken(Number(block.pin2))) return true;
+  const p2 = USABLE.find((p) => !taken(p));
+  if (p2 == null) return false;
+  block.pin2 = p2;
+  return true;
+}
 function finishWizard() {
   const preset = PRESETS.find((p) => p.id === ui.wizard.presetId);
   const block = JSON.parse(JSON.stringify(preset.block));
@@ -3608,6 +3675,7 @@ function finishWizard() {
       }
     }
   } else if (needsPin(block)) block.pin = Number(ui.wizard.pin);
+  if (pinRole(block) === "dual" && !pickPin2(block)) { toast("Nezbývá druhý pin."); return; }
   if (block.kind === "board_rgb") {
     block.pin = BOARD_RGB_PIN;
     if (block.r == null) block.r = 64;
@@ -3703,6 +3771,16 @@ async function onClick(ev) {
     return;
   }
   if (act === "tour") { tourStart(); return; }
+  if (act === "tare") {
+    const b = blockById(el.dataset.id);
+    const live = state.blocks && state.blocks[el.dataset.id];
+    if (!b || !live || live.extra == null) { toast("Váha ještě neposlala hodnotu — chvíli počkej."); return; }
+    b.kh = Math.round(live.extra);
+    scheduleSave();
+    render();
+    toast("Vynulováno. Teď polož známé závaží a doladíš násobič.");
+    return;
+  }
   if (act === "edit" || act === "open") {
     if (act === "edit" && ev.target.closest("input, button, select, textarea, a, label")) return;
     const nextId = el.dataset.id;
@@ -4775,6 +4853,10 @@ function helpEnabled() {
 function applyHelpMode() {
   document.body.classList.toggle("help-off", !helpEnabled());
 }
+/** Popisek pole s otazníkem hned vedle textu. */
+function lab(text, key) {
+  return '<span class="lbl">' + esc(text) + helpDot(key) + "</span>";
+}
 /** Modrý otazník. key = klíč z HELP, nebo vlastní {t,b,ex}. */
 function helpDot(key) {
   return '<button type="button" class="help-dot" data-help="' + esc(key) + '" aria-label="Vysvětlit">?</button>';
@@ -4838,6 +4920,132 @@ function helpEntry(key) {
   }
   return { t: "Nápověda", b: "<p>K tomuhle zatím vysvětlení nemáme.</p>" };
 }
+
+/* ===================================================================
+ * ESP OS v3 — UI pro laiky: zapojení obrázkem, nová čidla, verdikty
+ * =================================================================== */
+const WIRE_COLOR_NAMES = { "#e5484d": "červený", "#3b3f46": "černý", "#3e9bff": "modrý", "#f5c542": "žlutý", "#30c48d": "zelený", "#b57bff": "fialový" };
+/** SVG obrázek: deska vlevo, čidlo vpravo, barevné drátky mezi nimi. */
+function wiringSvg(block) {
+  const w = wiringFor(block);
+  if (!w) return "";
+  const n = w.wires.length;
+  const rowH = 38;
+  const top = 46;
+  const H = top + n * rowH + 14;
+  const rows = w.wires.map((wire, i) => {
+    const y = top + i * rowH + rowH / 2;
+    const note = wire.note ? '<text x="260" y="' + (y - 7) + '" text-anchor="middle" font-size="10.5" fill="#e6a23c">' + esc(wire.note) + "</text>" : "";
+    return '<line x1="168" y1="' + y + '" x2="352" y2="' + y + '" stroke="' + wire.color + '" stroke-width="5" stroke-linecap="round"/>' +
+      '<circle cx="168" cy="' + y + '" r="6" fill="#c9a227" stroke="#1b2230" stroke-width="2"/>' +
+      '<circle cx="352" cy="' + y + '" r="6" fill="#c9a227" stroke="#1b2230" stroke-width="2"/>' +
+      '<text x="152" y="' + (y + 4) + '" text-anchor="end" font-size="13" font-weight="700" fill="#e8eef6">' + esc(wire.toText) + "</text>" +
+      '<text x="368" y="' + (y + 4) + '" font-size="13" font-weight="700" fill="#e8eef6">' + esc(wire.label) + "</text>" + note;
+  }).join("");
+  return '<svg class="wiring" viewBox="0 0 520 ' + H + '" role="img" aria-label="Schéma zapojení">' +
+    '<rect x="8" y="8" width="162" height="' + (H - 16) + '" rx="12" fill="#13324a" stroke="#3e9bff"/>' +
+    '<text x="89" y="30" text-anchor="middle" font-size="13" font-weight="800" fill="#8fd8ff">DESKA ESP32</text>' +
+    '<rect x="350" y="8" width="162" height="' + (H - 16) + '" rx="12" fill="#3a2a12" stroke="#e6a23c"/>' +
+    '<text x="431" y="30" text-anchor="middle" font-size="12" font-weight="800" fill="#ffd28a">' + esc((w.title || "ČIDLO").replace(/\s*\(.*\)\s*/, "").slice(0, 18).toUpperCase()) + "</text>" +
+    rows + "</svg>";
+}
+/** Zapojení slovy: „1. Červený drátek: VCC → 3V3“. */
+function wiringSteps(block) {
+  const w = wiringFor(block);
+  if (!w) return "";
+  const steps = w.wires.map((wire) => {
+    const color = WIRE_COLOR_NAMES[wire.color] || "";
+    return "<li>" + (color ? '<b style="color:' + wire.color + '">' + color + "</b> drátek: " : "") +
+      "<b>" + esc(wire.label) + "</b> na " + (w.title ? "čidle" : "součástce") + " → <b>" + esc(wire.toText) + "</b> na desce" +
+      (wire.note ? ' <span class="muted">(' + esc(wire.note) + ")</span>" : "") + "</li>";
+  }).join("");
+  const notes = (w.notes || []).map((t) => "<li>" + esc(t) + "</li>").join("");
+  return '<ol class="wire-steps">' + steps + "</ol>" + (notes ? '<ul class="wire-notes">' + notes + "</ul>" : "") +
+    '<p class="muted">Zapojuj vždy <b>s odpojeným napájením</b> (USB kabel ven). Až je hotovo, zapoj kabel a hodnota se objeví na kartě.</p>';
+}
+/** Rozbalovací box „Jak to zapojit?“ — v nastavení karty i v průvodci. */
+function wiringBox(block, open) {
+  if (!wiringFor(block)) return "";
+  return '<details class="wiring-box"' + (open ? " open" : "") + '><summary>🔌 Jak to zapojit? <span class="muted">(obrázek a postup)</span></summary>' +
+    wiringSvg(block) + wiringSteps(block) + "</details>";
+}
+/** Krátké „co to je“ k prvku. */
+function blockWhat(block) {
+  const spec = sensorSpec(block);
+  if (spec) return spec.what;
+  if (block.kind === "binary_sensor") return (BINARY_KINDS[block.source] || BINARY_KINDS.generic).what;
+  const kinds = {
+    digital_out: "Spínač: umí věc zapnout nebo vypnout (přes relé — zásuvka, čerpadlo, topení).",
+    digital_schedule: "Spínač podle hodin: sám zapne a vypne v nastavených časech.",
+    pwm_curve: "Stmívatelné světlo: přes den mění jas podle křivky, kterou si nakreslíš.",
+    pwm_map: "Výstup, který se řídí čidlem: čím víc (třeba tepla), tím víc výkonu (třeba ventilátor).",
+    thermostat: "Termostat: sám drží teplotu — zapíná topení (nebo chlazení) podle teploměru.",
+    temperature: "Teploměr.",
+    display: "Displej: ukáže vybrané hodnoty přímo na desce.",
+    doser: "Dávkovač: čerpadlo, které nadávkuje přesné množství (ml).",
+    schedule: "Plán: v určitých časech „platí“, jinak „neplatí“. Použiješ v automatizacích.",
+    pwm_group: "Skupina světel: více kanálů v jedné kartě.",
+    board_rgb: "Barevná LED přímo na desce — signalizace stavu.",
+    notify: "Zpráva na mobil: když ji automatizace „zapne“, pošle se ti upozornění."
+  };
+  return kinds[block.kind] || "";
+}
+function whatBox(block) {
+  const t = blockWhat(block);
+  return t ? '<div class="explain">💡 ' + esc(t) + "</div>" : "";
+}
+/** Výběr, co se z čidla měří (teplota / vlhkost / tlak…). */
+function metricSelect(block) {
+  const list = metricChoices(block);
+  if (list.length < 2) return "";
+  const cur = block.metric && list.some((m) => m.id === block.metric) ? block.metric : list[0].id;
+  return '<label>' + lab("Co ukazovat", "metric") + '<select data-field="metric" data-id="' + esc(block.id) + '">' +
+    list.map((m) => '<option value="' + m.id + '"' + (cur === m.id ? " selected" : "") + ">" + esc(m.label) + " (" + esc(m.unit) + ")</option>").join("") +
+    "</select></label>";
+}
+/** Kde čidlo je — podle toho se hodnotí „je to normální?“. */
+function placeSelect(block) {
+  if (block.kind !== "sensor" && block.kind !== "temperature") return "";
+  return '<label>' + lab("Kde čidlo je", "place") + '<select data-field="place" data-id="' + esc(block.id) + '">' +
+    PLACES.map((p) => '<option value="' + p.id + '"' + ((block.place || "") === p.id ? " selected" : "") + ">" + esc(p.name) + "</option>").join("") +
+    "</select></label>";
+}
+/** Nastavení nových čidel v3. */
+function sensorFieldsV3(block) {
+  const s = block.source;
+  if (s === "bme280") return numField(block, "offset", "Korekce (+/−)", "0.1", "-20", "20") + '<p class="muted">BMP280 (bez vlhkosti) vypadá stejně — vlhkost pak zůstane „čekám“.</p>';
+  if (s === "scd40") return numField(block, "offset", "Korekce (+/−)", "1", "-200", "200") + '<p class="muted">Nová hodnota každých 5 s. Čidlo se kalibruje samo — jednou týdně potřebuje čerstvý vzduch.</p>';
+  if (s === "ina219") return numField(block, "scale", "Korekce proudu (1 = bez)", "0.01", "0.1", "20") + '<p class="muted">Modul s bočníkem 0,1 Ω: do 26 V a ±3,2 A. Měřený obvod veď přes VIN+ a VIN−.</p>';
+  if (s === "soil") return numField(block, "v4", "Napětí na suchu (V)" , "0.01", "0.05", "3.3") + numField(block, "v7", "Napětí ve vodě (V)", "0.01", "0.05", "3.3") +
+    '<div class="explain">🌱 <b>Kalibrace za minutu:</b> 1) čidlo nech na vzduchu a opiš napětí z karty do „na suchu“. 2) Ponoř ho po čáru do sklenice vody a opiš do „ve vodě“. Hotovo.</div>' +
+    '<p class="muted" data-live="extra:' + esc(block.id) + '"></p>';
+  if (s === "mq") return numField(block, "scale", "Citlivost (1 = bez)", "0.01", "0.1", "10") + '<p class="muted">Ukazuje relativní míru (0–100 %), ne přesné ppm. Po zapnutí se 1–2 minuty nahřívá.</p>';
+  if (s === "hx711") return numField(block, "scale", "Dílků na gram (násobič)", "0.01", "0.001", "1000000") + numField(block, "kh", "Tára (surová hodnota prázdné váhy)", "1", "-16777216", "16777216") +
+    numField(block, "offset", "Korekce (g)", "1", "-100000", "100000") +
+    (HOST ? "" : '<button type="button" data-act="tare" data-id="' + esc(block.id) + '">⚖️ Vynulovat (tára)</button>') +
+    '<div class="explain">⚖️ <b>Kalibrace:</b> 1) Prázdná váha → <b>Vynulovat</b>. 2) Polož něco, co váží známě (třeba 1 l vody = 1000 g). 3) Uprav „dílků na gram“, dokud karta neukáže správnou váhu. Čím větší číslo, tím menší váha.</div>';
+  if (s === "hcsr04") return numField(block, "offset", "Korekce (cm)", "0.1", "-50", "50") + '<p class="muted">Měří 2–400 cm. Pro hladinu: čidlo nahoru nad nádrž, měří vzdálenost k hladině (čím méně cm, tím víc vody).</p>';
+  if (s === "flow") return numField(block, "scale", "Pulzů na litr", "1", "1", "100000") + '<p class="muted">YF-S201 ≈ 450, YF-B5 ≈ 660. Celkem proteklo: <b data-live="extra:' + esc(block.id) + '">—</b> l.</p>';
+  return "";
+}
+/** Dynamické nápovědy (čidla, binární druhy). */
+function dynamicHelp(key) {
+  if (key.startsWith("sensor:")) {
+    const spec = SENSOR_SPECS[key.slice(7)];
+    if (spec) return { t: spec.name, b: "<p>" + esc(spec.what) + "</p>" + ((spec.notes || []).length ? "<ul>" + spec.notes.map((n) => "<li>" + esc(n) + "</li>").join("") + "</ul>" : "") };
+  }
+  if (key.startsWith("bin:")) {
+    const k = BINARY_KINDS[key.slice(4)];
+    if (k) return { t: k.name, b: "<p>" + esc(k.what) + "</p><p>Na kartě uvidíš <b>" + esc(k.on) + "</b> / <b>" + esc(k.off) + "</b>.</p>" };
+  }
+  return null;
+}
+Object.assign(HELP, {
+  "metric": { t: "Co ukazovat", b: "<p>Některá čidla měří víc věcí najednou (třeba teplotu i vlhkost). Jedna karta = jedna hodnota. Chceš-li obě, přidej čidlo dvakrát a u každé karty vyber jinou veličinu — drátky zůstanou stejné.</p>" },
+  "place": { t: "Kde čidlo je", b: "<p>Podle toho aplikace pozná, jestli je hodnota <b>v pořádku</b>. 26 °C je v obýváku teplo, ale v akváriu ideál.</p><p>Na kartě se pak ukáže zelená / oranžová / červená tečka s vysvětlením.</p>" },
+  "invert": { t: "Obrátit (invertovat)", b: "<p>Když karta ukazuje přesně opačný stav (třeba „Otevřeno“, i když jsou dveře zavřené), zaškrtni tohle.</p>" },
+  "binkind": { t: "Co je připojené", b: "<p>Vyber, co za čidlo to je. Mění se jen texty na kartě (třeba „Pohyb!“ místo „Zapnuto“) a obrázek zapojení.</p>" }
+});
 
 /* ---------- Prohlídka pro nováčky (coach marks) ---------- */
 const TOUR = [

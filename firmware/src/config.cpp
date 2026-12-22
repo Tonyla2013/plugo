@@ -193,9 +193,22 @@ enum class PinUse : uint8_t { None, Exclusive, SharedDht, I2c };
 
 static bool knownSensor(const char *source) {
   if (!source) return false;
-  static const char *ok[] = {"dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341"};
+  static const char *ok[] = {"dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341",
+                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow"};
   for (const char *s : ok) if (!strcmp(source, s)) return true;
   return false;
+}
+
+// v3: I2C čidla — sdílí SDA/SCL.
+bool sensorIsI2c(const String &s) {
+  return s == "sht31" || s == "aht10" || s == "htu21" || s == "ds3231" || s == "bh1750" || s == "veml7700" ||
+         s == "vl53l0x" || s == "vl53l1x" || s == "as7341" || s == "bme280" || s == "scd40" || s == "ina219";
+}
+// v3: čidla se dvěma vlastními piny (HX711 DT+SCK, HC-SR04 Trig+Echo).
+bool sensorIsDual(const String &s) { return s == "hx711" || s == "hcsr04"; }
+// v3: čidla na jednom vlastním pinu (analog / pulzy).
+static bool sensorIsSolo(const String &s) {
+  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "flow" || sensorIsDual(s);
 }
 
 static bool usesExpander(const Block &b) {
@@ -225,8 +238,8 @@ static PinUse pinUse(const Block &b) {
   if (b.kind == Kind::Temperature) return b.source == "ds18b20" ? PinUse::Exclusive : PinUse::None;
   if (b.kind == Kind::Sensor) {
     if (b.source == "dht11" || b.source == "dht22") return PinUse::SharedDht;
-    if (b.source == "sht31" || b.source == "aht10" || b.source == "htu21" || b.source == "ds3231" || b.source == "bh1750" || b.source == "veml7700" || b.source == "vl53l0x" || b.source == "vl53l1x" || b.source == "as7341") return PinUse::I2c;
-    if (b.source == "ph" || b.source == "tds" || b.source == "ntc") return PinUse::Exclusive;
+    if (sensorIsI2c(b.source)) return PinUse::I2c;
+    if (sensorIsSolo(b.source)) return PinUse::Exclusive;
     return PinUse::None;
   }
   return PinUse::Exclusive;
@@ -235,6 +248,7 @@ static PinUse pinUse(const Block &b) {
 static bool isTempInput(const Block &b) {
   if (b.kind == Kind::Temperature) return true;
   if (b.kind != Kind::Sensor || b.metric == "hum") return false;
+  if (b.source == "bme280" || b.source == "scd40") return b.metric == "temp";
   return b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "aht10" || b.source == "htu21" || b.source == "ntc";
 }
 
@@ -446,6 +460,8 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     b.manualValue = clampRange(item["manualValue"] | 0.0f, 0, 100);
     b.on = item["on"] | false;
     b.activeLow = item["activeLow"] | false;
+    // Binární vstup: UI posílá „invert“, starší firmware ukládal „activeLow“. Platí „invert“, když je.
+    if (b.kind == Kind::BinarySensor && !item["invert"].isNull()) b.activeLow = item["invert"] | false;
     b.offset = clampRange(item["offset"] | 0.0f, -50, 50);
     b.input = cleanText(item["input"] | "", 16);
     if (b.kind == Kind::Thermostat) {
@@ -488,12 +504,20 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         return false;
       }
       b.source = source;
+    } else if (b.kind == Kind::BinarySensor) {
+      // v3: druh binárního čidla (pir, leak, door…) — jen pro texty v UI.
+      b.source = cleanText(source, 12);
     } else {
       b.source = "sim";
     }
+    b.place = cleanText(item["place"] | "", 10);
     const char *metric = item["metric"] | "";
     if (!strcmp(metric, "hum")) b.metric = "hum";
     else if (!strcmp(metric, "temp")) b.metric = "temp";
+    else if (!strcmp(metric, "press")) b.metric = "press";
+    else if (!strcmp(metric, "volt")) b.metric = "volt";
+    else if (!strcmp(metric, "curr")) b.metric = "curr";
+    else if (!strcmp(metric, "power")) b.metric = "power";
     else if (b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "ntc") b.metric = "temp";
     else b.metric = "value";
     b.v4 = clampRange(item["v4"] | 3.0f, 0.05f, 3.25f);
@@ -505,6 +529,14 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     }
     b.scale = clampRange(item["scale"] | 1.0f, 0.01f, 20.0f);
     b.kh = clampRange(item["kh"] | 0.0f, 0.0f, 5000.0f);
+    if (b.kind == Kind::Sensor && b.source == "hx711") {
+      // scale = dílků převodníku na gram, kh = tára (surová hodnota prázdné váhy).
+      b.scale = clampRange(item["scale"] | 400.0f, 0.001f, 1000000.0f);
+      b.kh = clampRange(item["kh"] | 0.0f, -16777216.0f, 16777216.0f);
+      b.offset = clampRange(item["offset"] | 0.0f, -100000, 100000);
+    } else if (b.kind == Kind::Sensor && b.source == "flow") {
+      b.scale = clampRange(item["scale"] | 450.0f, 1.0f, 100000.0f);  // pulzů na litr
+    }
     b.expanderId = cleanText(item["expanderId"] | "", 16);
     b.busId = cleanText(item["busId"] | "", 16);
     b.channel = item["channel"] | -1;
@@ -734,7 +766,11 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pin2 = -1;
     } else {
       b.pin = item["pin"] | -1;
-      b.pin2 = use == PinUse::I2c ? (item["pin2"] | -1) : -1;
+      b.pin2 = (use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source))) ? (item["pin2"] | -1) : -1;
+      if (b.kind == Kind::Sensor && sensorIsDual(b.source) && (b.pin2 < 0 || b.pin2 == b.pin)) {
+        err = "„" + b.name + "“ potřebuje dva různé piny.";
+        return false;
+      }
     }
     if (b.kind == Kind::BoardRgb) b.pin = (b.pin == 38) ? 38 : 48;
 
@@ -839,6 +875,18 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       if (!sameData) continue;
       if (use == PinUse::SharedDht && otherUse == PinUse::SharedDht && other.source == b.source && other.pin == b.pin) continue;
       err = "GPIO " + String(b.pin) + " je u „" + other.name + "“ i u „" + b.name + "“.";
+      return false;
+    }
+  }
+  // v3: druhý pin u HX711 / HC-SR04 nesmí kolidovat s ničím jiným.
+  for (auto &b : next.blocks) {
+    if (b.kind != Kind::Sensor || !sensorIsDual(b.source)) continue;
+    for (auto &other : next.blocks) {
+      if (other.id == b.id || pinUse(other) == PinUse::None) continue;
+      bool hit = other.pin == b.pin2 || (pinUse(other) == PinUse::I2c && other.pin2 == b.pin2) ||
+                 (other.kind == Kind::Sensor && sensorIsDual(other.source) && (other.pin2 == b.pin2 || other.pin2 == b.pin));
+      if (!hit) continue;
+      err = "GPIO " + String(b.pin2) + " je u „" + other.name + "“ i u „" + b.name + "“.";
       return false;
     }
   }
@@ -1076,7 +1124,9 @@ String configToJson(const AppConfig &cfg) {
     }
     if (b.kind == Kind::BinarySensor) {
       o["activeLow"] = b.activeLow;
+      o["invert"] = b.activeLow;
       o["on"] = b.on;
+      if (b.source.length() && b.source != "sim") o["source"] = b.source;
     }
     if (b.kind == Kind::Ads1115) {
       o["i2cAddr"] = (int)b.offset;
@@ -1140,6 +1190,7 @@ String configToJson(const AppConfig &cfg) {
       o["source"] = b.source;
       o["offset"] = b.offset;
     }
+    if ((b.kind == Kind::Temperature || b.kind == Kind::Sensor) && b.place.length()) o["place"] = b.place;
     if (b.kind == Kind::Sensor || b.kind == Kind::Display) {
       o["source"] = b.source;
       o["metric"] = b.metric;
