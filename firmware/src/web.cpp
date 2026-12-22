@@ -196,6 +196,17 @@ static void handleJournal() {
   sendJson(200, out);
 }
 
+static void handleHistory() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  String id = server.arg("id");
+  bool longRange = server.arg("range") == "long";
+  doc["have"] = engineWriteHistory(id, longRange, doc.as<JsonObject>());
+  String out;
+  serializeJson(doc, out);
+  sendJson(200, out);
+}
+
 static void handleDoseHistory() {
   JsonDocument doc;
   doc["ok"] = true;
@@ -210,6 +221,7 @@ static void handleState() {
   JsonDocument doc;
   doc["secondOfDay"] = engineSecondOfDay();
   doc["timeSource"] = engineTimeSource();
+  doc["uptime"] = millis() / 1000;
   doc["ip"] = WiFi.softAPIP().toString();
   doc["staIp"] = netStaIp();
   doc["ap"] = netApName();
@@ -423,6 +435,7 @@ void webBegin() {
   server.on("/api/config", HTTP_POST, handleConfigPost);
   server.on("/api/dose-history", HTTP_GET, handleDoseHistory);
   server.on("/api/journal", HTTP_GET, handleJournal);
+  server.on("/api/history", HTTP_GET, handleHistory);
   server.on("/api/state", HTTP_GET, handleState);
   server.on("/api/time", HTTP_POST, handleTime);
   server.on("/api/wifi", HTTP_POST, handleWifi);

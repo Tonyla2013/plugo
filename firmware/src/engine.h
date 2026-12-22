@@ -7,6 +7,7 @@ void engineBegin();
 void engineTick();
 void engineNoteConfig();
 void engineWriteState(JsonObject blocks);
+bool engineWriteHistory(const String &id, bool longRange, JsonObject out);
 int engineSecondOfDay();
 const char *engineTimeSource();
 void engineSetManualTime(int secondOfDay);

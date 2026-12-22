@@ -11,6 +11,7 @@
 #include "daylight.h"
 
 #include <Arduino.h>
+#include <new>
 #include <Adafruit_NeoPixel.h>
 #include <DallasTemperature.h>
 #include <OneWire.h>
@@ -133,6 +134,7 @@ struct PwmBind {
 };
 
 static Live lives[32];
+static void historyTick(uint32_t now);
 static int liveCount = 0;
 static ThermoMem thermos[32];
 static int thermoCount = 0;
@@ -1632,6 +1634,7 @@ void engineTick() {
     notifyEdge(b, lv->output, valueText, String(tbuf));
   }
   doserTick(now);
+  historyTick(now);
   for (auto &b : gCfg.blocks) {
     if (b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) pwmFadeTick(b);
   }
@@ -1767,6 +1770,7 @@ void engineTick() {
     JsonDocument doc;
     doc["secondOfDay"] = engineSecondOfDay();
     doc["timeSource"] = engineTimeSource();
+    doc["uptime"] = millis() / 1000;
     doc["version"] = ESP_OS_VERSION;
     engineWriteState(doc["blocks"].to<JsonObject>());
     String out;
@@ -1774,6 +1778,90 @@ void engineTick() {
     wsBroadcastState(out);
   }
   journalLoop();
+}
+
+/* ---------- v3 bod 7: historie měření (jen v RAM, po restartu začíná znovu) ----------
+ * Krátká řada: 90 vzorků po 10 s (15 minut). Dlouhá: 288 průměrů po 5 min (24 h).
+ * Až 12 čidel; volné místo po smazaném čidle se znovu použije. */
+#define HIST_SLOTS 12
+#define HIST_SHORT 90
+#define HIST_LONG 288
+struct HistSeries {
+  String id;
+  float s[HIST_SHORT];
+  float l[HIST_LONG];
+  uint16_t sHead, sCount, lHead, lCount;
+  float acc;
+  uint16_t accN;
+};
+static HistSeries *hist = nullptr;
+static uint32_t histShortMs = 0;
+static uint32_t histLongMs = 0;
+
+static bool histWanted(const Block &b) {
+  return b.kind == Kind::Sensor || b.kind == Kind::Temperature || b.kind == Kind::AnalogChannel;
+}
+static HistSeries *histSlot(const String &id, bool create) {
+  if (!hist) {
+    if (!create) return nullptr;
+    hist = new (std::nothrow) HistSeries[HIST_SLOTS];
+    if (!hist) return nullptr;
+    for (int i = 0; i < HIST_SLOTS; i++) { hist[i].id = ""; hist[i].sHead = hist[i].sCount = hist[i].lHead = hist[i].lCount = 0; hist[i].acc = 0; hist[i].accN = 0; }
+  }
+  for (int i = 0; i < HIST_SLOTS; i++) if (hist[i].id == id) return &hist[i];
+  if (!create) return nullptr;
+  for (int i = 0; i < HIST_SLOTS; i++) {
+    const Block *b = hist[i].id.length() ? findBlock(hist[i].id) : nullptr;
+    if (!b || !histWanted(*b)) {
+      hist[i].id = id;
+      hist[i].sHead = hist[i].sCount = hist[i].lHead = hist[i].lCount = 0;
+      hist[i].acc = 0;
+      hist[i].accN = 0;
+      return &hist[i];
+    }
+  }
+  return nullptr;
+}
+static void historyTick(uint32_t now) {
+  bool doShort = now - histShortMs >= 10000UL || histShortMs == 0;
+  bool doLong = now - histLongMs >= 300000UL;
+  if (!doShort) return;
+  histShortMs = now;
+  if (doLong) histLongMs = now;
+  for (int i = 0; i < liveCount; i++) {
+    const Block *b = findBlock(lives[i].id);
+    if (!b || !histWanted(*b) || !(lives[i].flags & HasTemp)) continue;
+    HistSeries *h = histSlot(lives[i].id, true);
+    if (!h) continue;
+    float v = lives[i].valid ? lives[i].temp : NAN;
+    h->s[h->sHead] = v;
+    h->sHead = (h->sHead + 1) % HIST_SHORT;
+    if (h->sCount < HIST_SHORT) h->sCount++;
+    if (!isnan(v)) { h->acc += v; h->accN++; }
+    if (doLong) {
+      h->l[h->lHead] = h->accN ? h->acc / h->accN : NAN;
+      h->lHead = (h->lHead + 1) % HIST_LONG;
+      if (h->lCount < HIST_LONG) h->lCount++;
+      h->acc = 0;
+      h->accN = 0;
+    }
+  }
+}
+bool engineWriteHistory(const String &id, bool longRange, JsonObject out) {
+  HistSeries *h = histSlot(id, false);
+  out["step"] = longRange ? 300 : 10;
+  JsonArray arr = out["values"].to<JsonArray>();
+  if (!h) return false;
+  int len = longRange ? HIST_LONG : HIST_SHORT;
+  int count = longRange ? h->lCount : h->sCount;
+  int head = longRange ? h->lHead : h->sHead;
+  const float *buf = longRange ? h->l : h->s;
+  for (int k = 0; k < count; k++) {
+    float v = buf[(head - count + k + len) % len];
+    if (isnan(v)) arr.add(nullptr);
+    else arr.add(roundf(v * 10.0f) / 10.0f);
+  }
+  return true;
 }
 
 void engineWriteState(JsonObject blocks) {
