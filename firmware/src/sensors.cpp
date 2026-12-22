@@ -966,3 +966,31 @@ void sensorsPaint(const Block &disp, const String *lines, int count) {
     }
   }
 }
+
+// v3: hledání zařízení na I2C — pro „Našel jsem čidlo…“ v UI.
+// Když je sběrnice nastavená, hledá na ní; jinak na zadaných pinech a pak je zase uvolní.
+int sensorsI2cScan(int sda, int scl, uint8_t *out, int maxOut, int &usedSda, int &usedScl) {
+  bool temp = false;
+  if (wireOk && sdaPin >= 0 && sclPin >= 0) {
+    sda = sdaPin;
+    scl = sclPin;
+  } else {
+    if (sda < 0 || scl < 0 || sda == scl) return -1;
+    Wire.begin(sda, scl);
+    Wire.setClock(100000);
+    temp = true;
+  }
+  usedSda = sda;
+  usedScl = scl;
+  int n = 0;
+  for (uint8_t a = 0x03; a <= 0x77 && n < maxOut; a++) {
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() == 0) out[n++] = a;
+  }
+  if (temp) {
+    Wire.end();
+    pinMode(sda, INPUT);
+    pinMode(scl, INPUT);
+  }
+  return n;
+}

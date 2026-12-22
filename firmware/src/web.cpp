@@ -14,6 +14,7 @@
 #include "net.h"
 #include "web_page.h"
 #include "journal.h"
+#include "sensors.h"
 #include "ws.h"
 
 static WebServer server(80);
@@ -293,6 +294,39 @@ static void handlePwmSim() {
   sendJson(200, "{\"ok\":true,\"active\":true}");
 }
 
+// v3: /api/i2c-scan?sda=8&scl=9 — co je připojené na I2C
+static bool pinFree(int pin) {
+  for (auto &b : gCfg.blocks) {
+    if (b.pin == pin || b.pin2 == pin) return false;
+  }
+  return true;
+}
+
+static void handleI2cScan() {
+  int sda = server.hasArg("sda") ? server.arg("sda").toInt() : 8;
+  int scl = server.hasArg("scl") ? server.arg("scl").toInt() : 9;
+  bool busSet = false;
+  for (auto &b : gCfg.blocks) {
+    if ((b.kind == Kind::Sensor && sensorIsI2c(b.source)) || b.kind == Kind::Display || b.kind == Kind::I2cExpander || b.kind == Kind::I2cBus || b.kind == Kind::Ads1115) busSet = true;
+  }
+  if (!busSet && (!pinFree(sda) || !pinFree(scl))) {
+    sendJson(409, "{\"error\":\"Piny jsou obsazené jiným prvkem.\"}");
+    return;
+  }
+  uint8_t found[32];
+  int usedSda = sda, usedScl = scl;
+  int n = sensorsI2cScan(sda, scl, found, 32, usedSda, usedScl);
+  JsonDocument doc;
+  doc["sda"] = usedSda;
+  doc["scl"] = usedScl;
+  JsonArray arr = doc["found"].to<JsonArray>();
+  for (int i = 0; i < n; i++) arr.add(found[i]);
+  if (n < 0) doc["error"] = "Neplatné piny.";
+  String out;
+  serializeJson(doc, out);
+  sendJson(200, out);
+}
+
 static void handleScan() {
   if (!scanning) {
     WiFi.scanNetworks(true);
@@ -377,6 +411,7 @@ void webBegin() {
   server.on("/api/wifi", HTTP_POST, handleWifi);
   server.on("/api/pwm-sim", HTTP_POST, handlePwmSim);
   server.on("/api/scan", HTTP_GET, handleScan);
+  server.on("/api/i2c-scan", HTTP_GET, handleI2cScan);
   server.on("/api/reboot", HTTP_POST, handleReboot);
   server.on("/api/reset", HTTP_POST, handleReset);
   server.on("/api/ota", HTTP_POST, handleOtaDone, handleOtaUpload);

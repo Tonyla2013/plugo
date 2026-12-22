@@ -12,3 +12,4 @@ void sensorsPaintLayout(const Block &disp, const String *texts, const int *xs, c
 bool sensorsRtcSecond(int &sod);
 bool sensorsBinaryRead(const Block &b, bool &on);
 bool sensorsAnalogRead(const Block &b, float &value, bool &valid);
+int sensorsI2cScan(int sda, int scl, uint8_t *out, int maxOut, int &usedSda, int &usedScl);

@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "esp-os-host", "runtimeExecutable": "node", "runtimeArgs": ["host/server.js"], "port": 8787, "url": "http://localhost:8787" }
+    { "name": "esp-os-host", "runtimeExecutable": "node", "runtimeArgs": ["host/server.js"], "port": 8787, "url": "http://localhost:8787" },
+    { "name": "esp-os-test", "runtimeExecutable": "node", "runtimeArgs": ["-e", "process.env.PORT='8788';process.env.ESP_OS_PROJECT=process.env.TEMP+'/claude/s/014825915910/scratchpad/test-project.json';import('./host/server.js')"], "port": 8788, "url": "http://localhost:8788" }
   ]
 }

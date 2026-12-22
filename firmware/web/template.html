@@ -729,6 +729,11 @@ svg.wiring { width: 100%; max-width: 560px; height: auto; display: block; margin
 .verdict::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #93a0b4; }
 .verdict.ok::before { background: #30c48d; } .verdict.warn::before { background: #e6a23c; } .verdict.bad::before { background: #ff5d6c; } .verdict.info::before { background: #4cc3ff; }
 .verdict.bad { color: #ff8d98; }
+.discover { display: flex; flex-direction: column; gap: 8px; }
+.found-list { display: flex; flex-direction: column; gap: 6px; }
+.found { display: flex; align-items: center; gap: 10px; background: #171d27; border: 1px solid #2c3648; border-radius: 12px; padding: 6px 10px; flex-wrap: wrap; }
+.found .addr { font-family: ui-monospace, Consolas, monospace; color: #e6a23c; min-width: 44px; }
+.found button { margin-left: auto; min-height: 36px; padding: 4px 14px; }
 </style>
 </head>
 <body>
@@ -2825,6 +2830,7 @@ function addHtml() {
   }
   return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Přidat prvek</h2><button type="button" data-act="dash">Plocha</button></div>' +
     wizardStepsHtml(0) +
+    discoverHtml() +
     '<p class="muted">Vyber předvolbu. Pak pin a podobu karty — všechno jde později změnit.</p>' + catalogHtml() + "</section>";
 }
 function ensurePanels() {
@@ -2876,6 +2882,7 @@ function systemHtml() {
   return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Systém</h2><button type="button" data-act="dash">Plocha</button></div>' +
     "<p>Plocha běží v tomto prohlížeči. Křivky, termostat i spínače běží dál v desce, i když stránku zavřeš.</p>" +
     '<div class="muted" id="sys-meta"></div>' +
+    "<h2>Připojená čidla</h2>" + discoverHtml() +
     "<h2>Čas</h2>" +
     (HOST ? "<p class=\"muted\">V náhledu se používá čas tohoto počítače. Na desce se čas vezme sám ze sítě, jakmile je deska přihlášená k Wi-Fi.</p>" :
       "<p class=\"muted\">Po přihlášení k Wi-Fi se čas stáhne sám (NTP, středoevropský čas). Dokud není, křivky a časové plány stojí. Ruční čas platí, dokud nezvolíš čas ze sítě.</p>" +
@@ -3771,6 +3778,7 @@ async function onClick(ev) {
     return;
   }
   if (act === "tour") { tourStart(); return; }
+  if (act === "discover") { runDiscover(); return; }
   if (act === "tare") {
     const b = blockById(el.dataset.id);
     const live = state.blocks && state.blocks[el.dataset.id];
@@ -5028,6 +5036,48 @@ function sensorFieldsV3(block) {
   if (s === "flow") return numField(block, "scale", "Pulzů na litr", "1", "1", "100000") + '<p class="muted">YF-S201 ≈ 450, YF-B5 ≈ 660. Celkem proteklo: <b data-live="extra:' + esc(block.id) + '">—</b> l.</p>';
   return "";
 }
+/* ---------- Bod 4: automatické hledání čidel na I²C ---------- */
+function discoverHtml() {
+  const d = ui.discover || {};
+  let body = "";
+  if (d.busy) body = '<p class="muted">🔎 Hledám na drátcích SDA/SCL… (trvá to vteřinku)</p>';
+  else if (d.error) body = '<p class="warn">' + esc(d.error) + "</p>";
+  else if (d.result) {
+    const list = i2cSuggestions(d.result.found, config);
+    body = (d.demo ? '<p class="muted">Tohle je <b>ukázka</b> — v náhledu na počítači deska připojená není. Na skutečné desce tu uvidíš, co jsi opravdu zapojil.</p>' : "") +
+      (!list.length
+        ? '<div class="explain">Na drátcích SDA = GPIO ' + d.result.sda + " a SCL = GPIO " + d.result.scl + " jsem nic nenašel. " +
+          "Zkontroluj: <b>napájení</b> (VCC na 3V3, GND na GND), jestli nejsou <b>SDA a SCL prohozené</b> a jestli drží dobře v nepájivém poli.</div>"
+        : '<p class="muted">Na SDA = GPIO ' + d.result.sda + " a SCL = GPIO " + d.result.scl + " se ozvalo:</p>" +
+          '<div class="found-list">' + list.map((s) =>
+            '<div class="found"><span class="addr">' + s.hex + "</span><span>" + esc(s.name) + "</span>" +
+            (!s.known ? '<span class="muted">nevím, co to je</span>'
+              : s.already ? '<span class="chip">už máš</span>'
+              : '<button type="button" class="primary" data-act="preset" data-preset="' + esc(s.preset) + '">Přidat</button>') +
+            "</div>").join("") + "</div>");
+  }
+  return '<div class="discover"><div class="inline" style="gap:8px;flex-wrap:wrap"><button type="button" data-act="discover">🔍 Najít připojená čidla</button>' + helpDot("discover") + "</div>" + body + "</div>";
+}
+async function runDiscover() {
+  const bus = config.blocks.find((b) => pinRole(b) === "i2c");
+  const sda = bus ? Number(bus.pin) : 8;
+  const scl = bus ? Number(bus.pin2) : 9;
+  if (HOST) {
+    ui.discover = { result: { sda, scl, found: [0x76, 0x3c, 0x62] }, demo: true };
+    render();
+    return;
+  }
+  ui.discover = { busy: true };
+  render();
+  try {
+    const res = await fetch("/api/i2c-scan?sda=" + sda + "&scl=" + scl, { cache: "no-store" });
+    const data = await res.json();
+    ui.discover = data.error ? { error: data.error === "Piny jsou obsazené jiným prvkem." ? "GPIO " + sda + " / " + scl + " už používá jiný prvek. Přidej nejdřív I²C čidlo ručně, pak hledej znovu." : data.error } : { result: data };
+  } catch (e) {
+    ui.discover = { error: "Deska neodpovídá. Je zapnutá a jsi s ní na stejné Wi-Fi?" };
+  }
+  render();
+}
 /** Dynamické nápovědy (čidla, binární druhy). */
 function dynamicHelp(key) {
   if (key.startsWith("sensor:")) {
@@ -5044,6 +5094,7 @@ Object.assign(HELP, {
   "metric": { t: "Co ukazovat", b: "<p>Některá čidla měří víc věcí najednou (třeba teplotu i vlhkost). Jedna karta = jedna hodnota. Chceš-li obě, přidej čidlo dvakrát a u každé karty vyber jinou veličinu — drátky zůstanou stejné.</p>" },
   "place": { t: "Kde čidlo je", b: "<p>Podle toho aplikace pozná, jestli je hodnota <b>v pořádku</b>. 26 °C je v obýváku teplo, ale v akváriu ideál.</p><p>Na kartě se pak ukáže zelená / oranžová / červená tečka s vysvětlením.</p>" },
   "invert": { t: "Obrátit (invertovat)", b: "<p>Když karta ukazuje přesně opačný stav (třeba „Otevřeno“, i když jsou dveře zavřené), zaškrtni tohle.</p>" },
+  "discover": { t: "Najít připojená čidla", b: "<p>Deska se „zeptá“ všech zařízení na drátcích SDA a SCL (sběrnice I²C), kdo tam je. Každé čidlo odpoví svou adresou (třeba <b>0x76</b>) a podle ní poznám, co to je.</p><p>Funguje pro I²C čidla a displeje. Teploměry DS18B20, DHT a analogová čidla takhle najít nejde — ty přidej ručně.</p>", ex: "Zapojíš BME280, klepneš na Najít a aplikace nabídne „BME280 — teplota, vlhkost, tlak · Přidat“." },
   "binkind": { t: "Co je připojené", b: "<p>Vyber, co za čidlo to je. Mění se jen texty na kartě (třeba „Pohyb!“ místo „Zapnuto“) a obrázek zapojení.</p>" }
 });
 

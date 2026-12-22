@@ -8,7 +8,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const firmwareDir = path.join(root, "firmware");
 const buildDir = path.join(firmwareDir, ".pio", "build", "esp32s3");
-const projectPath = path.join(__dirname, "project.json");
+// ESP_OS_PROJECT: jiný soubor návrhu (např. pro testování bez zásahu do vlastního návrhu).
+const projectPath = process.env.ESP_OS_PROJECT ? path.resolve(process.env.ESP_OS_PROJECT) : path.join(__dirname, "project.json");
 const defaultPath = path.join(root, "shared", "default.json");
 const publicDir = path.join(__dirname, "public");
 const port = Number(process.env.PORT || 8787);
