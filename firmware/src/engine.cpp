@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "notify.h"
 
 #include "app.h"
 #include "sensors.h"
@@ -873,6 +874,12 @@ static void applyAction(const Act &a) {
   bool pwm = target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap;
   bool dig = target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule;
   bool doser = target->kind == Kind::Doser;
+  if (target->kind == Kind::Notify) {
+    if (a.act == "own") return;
+    lv->output = a.act == "on" || (a.act == "pwm" && a.value > 0);
+    lv->flags = (uint8_t)(lv->flags | HasOutput);
+    return;
+  }
   if (!pwm && !dig && !doser) return;
   if (target->manual && (pwm || target->kind == Kind::DigitalSchedule)) return;
   if (a.act == "own") return;
@@ -1552,6 +1559,10 @@ void engineTick() {
       lv.output = false;
       lv.valid = false;
       lv.flags = HasOutput;
+    } else if (b.kind == Kind::Notify) {
+      lv.output = false;  // zapne ji jen automatizace; náběžná hrana = odeslat
+      lv.valid = true;
+      lv.flags = HasOutput;
     } else if (b.kind == Kind::Thermostat) {
       const Block *src = findBlock(b.input);
       float temp = 0;
@@ -1594,6 +1605,32 @@ void engineTick() {
     lives[i].valid = count > 0;
   }
   applyRules();
+  // v3: zprávy na mobil — po vyhodnocení automatizací
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Notify) continue;
+    Live *lv = liveById(b.id);
+    if (!lv) continue;
+    String valueText;
+    if (b.input.length()) {
+      const Block *src = findBlock(b.input);
+      Live *sl = liveById(b.input);
+      if (src && sl) {
+        if ((sl->flags & HasTemp) && sl->valid) {
+          valueText = String(sl->temp, 1);
+          if (src->kind == Kind::Sensor || src->kind == Kind::Temperature) {
+            String u = src->kind == Kind::Temperature ? String("C") : String(sensorUnit(*src));
+            if (u == "C") u = "°C";
+            valueText += " " + u;
+          }
+        } else if (sl->flags & HasOutput) valueText = sl->output ? "zapnuto" : "vypnuto";
+      }
+    }
+    int sodNow = engineSecondOfDay();
+    char tbuf[8];
+    if (sodNow >= 0) snprintf(tbuf, sizeof(tbuf), "%02d:%02d", sodNow / 3600, (sodNow / 60) % 60);
+    else snprintf(tbuf, sizeof(tbuf), "--:--");
+    notifyEdge(b, lv->output, valueText, String(tbuf));
+  }
   doserTick(now);
   for (auto &b : gCfg.blocks) {
     if (b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) pwmFadeTick(b);
@@ -1752,6 +1789,10 @@ void engineWriteState(JsonObject blocks) {
     if (lv.flags & HasOutput) o["output"] = lv.output;
     const Block *src = findBlock(lv.id);
     if (src && src->kind == Kind::Rule) o["valid"] = lv.valid;
+    if (src && src->kind == Kind::Notify) {
+      o["sent"] = notifySentCount(lv.id);
+      o["code"] = notifyLastCode(lv.id);
+    }
     if (lv.flags & HasManual) o["manual"] = lv.manual;
     if (src && src->kind == Kind::PwmGroup) {
       const char *gm = src->mode.length() ? src->mode.c_str() : "scheduled";

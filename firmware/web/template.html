@@ -54,7 +54,7 @@ header {
 #clock-note, .net, .muted { color: #93a0b4; font-size: 13px; }
 p.warn { color: #e6a23c; font-size: 13px; margin: 8px 0; line-height: 1.35; }
 .actions, .row, .choices, .head-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-button, select, input[type="text"], input[type="password"], input[type="number"], input[type="time"] {
+button, select, input:not([type]), input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="time"] {
   background: #222a38;
   border: 1px solid #2c3648;
   border-radius: 12px;
@@ -1268,6 +1268,9 @@ function cardHtml(block, free) {
       '<div class="meta">cíl ' + block.target + ' °C · ±' + block.hysteresis + ' · <span data-live="mode:' + id + '">Vypnuto</span></div>';
   } else if (block.kind === "thermostat") {
     body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><span data-live="temp:' + id + '">—</span><span data-live="mode:' + id + '"></span></div>';
+  } else if (block.kind === "notify") {
+    body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong>📱 ' + esc(notifyServiceName(block)) + '</strong></div><div class="muted" data-live="sent:' + id + '">Zatím nic neodešlo</div>' +
+      (block.target ? "" : '<p class="warn">Ještě není nastavené, kam zprávy posílat — otevři Nastavení.</p>');
   } else if (look === "kompakt") {
     body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong data-live="dig:' + id + '">Vypnuto</strong></div>' +
       (block.kind === "digital_schedule" ? '<div class="muted">' + esc(windowsText(block.windows)) + "</div>" + autoButton(block) : "");
@@ -1534,6 +1537,7 @@ function ruleActText(list) {
   if (!rows.length) return "nic";
   return rows.map((a) => {
     if (isBoardRgbBlock(blockById(a.id))) return ruleName(a.id) + " · " + rgbActLine(a);
+    if (isNotifyBlock(blockById(a.id))) return "pošli zprávu „" + ruleName(a.id) + "“";
     if (a.act === "on") return ruleName(a.id) + " zapnout";
     if (a.act === "off") return ruleName(a.id) + " vypnout";
     if (a.act === "own") return ruleName(a.id) + " svoji úroveň";
@@ -1541,8 +1545,9 @@ function ruleActText(list) {
   }).join(", ");
 }
 function ruleCanDrive(block) {
-  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "board_rgb");
+  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "board_rgb" || block.kind === "notify");
 }
+function isNotifyBlock(block) { return !!block && block.kind === "notify"; }
 function isSwitchBlock(block) {
   return !!block && (block.kind === "digital_out" || block.kind === "digital_schedule");
 }
@@ -1711,7 +1716,7 @@ function ruleWatchGroup(block) {
 }
 function ruleCardOptions(selected, writable) {
   const groups = writable
-    ? [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]]
+    ? [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule")], ["Upozornění", config.blocks.filter((b) => b.kind === "notify")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]]
     : ["Čidla", "Světla", "Spínače", "Termostat", "Jiná pravidla"].map((name) => [name, config.blocks.filter((b) => b.kind !== "display" && ruleWatchGroup(b) === name)]);
   const opts = groups.filter(([, list]) => list.length).map(([name, list]) =>
     '<optgroup label="' + name + '">' + list.map((b) =>
@@ -1891,6 +1896,7 @@ function actNodeText(row) {
   if (isSwitchBlock(blockById(row.id))) {
     return { title: ruleName(row.id), line: row.act === "off" ? "vypni" : "zapni" };
   }
+  if (isNotifyBlock(blockById(row.id))) return { title: ruleName(row.id), line: "📱 pošli zprávu" };
   const line = row.act === "on" ? "zapni" : row.act === "off" ? "vypni" : row.act === "own" ? "svoje" : (row.value + " %");
   return { title: ruleName(row.id), line: line };
 }
@@ -2079,7 +2085,7 @@ function portCenter(node, port, g, edgeId) {
 }
 function ruleCardGroups(writable, numericOnly) {
   if (writable) {
-    return [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule" || b.kind === "doser")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]];
+    return [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule" || b.kind === "doser")], ["Upozornění", config.blocks.filter((b) => b.kind === "notify")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]];
   }
   if (numericOnly) {
     return [
@@ -2182,13 +2188,17 @@ function actMenuHtml(n) {
   const target = blockById(n.cardId);
   const switchCard = isSwitchBlock(target);
   const doserCard = isDoserBlock(target);
-  const actLabels = doserCard
+  const notifyCard = isNotifyBlock(target);
+  const actLabels = notifyCard
+    ? { on: "📱 pošli zprávu" }
+    : doserCard
     ? { dose: "nadávkuj ml", own: "nech být" }
     : switchCard
       ? { on: "zapni", off: "vypni" }
       : { pwm: "nastav jas %", own: "nech na své úrovni", on: "zapni", off: "vypni" };
   let act = n.act || "on";
-  if (switchCard && act !== "on" && act !== "off") act = "on";
+  if ((switchCard || notifyCard) && act !== "on" && act !== "off") act = "on";
+  if (notifyCard) act = "on";
   const rule = current();
   const conflicts = n.cardId ? cardDriveConflicts(n.cardId, rule && rule.id, n.id) : [];
   const title = n.cardId ? ruleName(n.cardId) : "Vyber, co ovládat";
@@ -2227,7 +2237,8 @@ function actMenuHtml(n) {
       Object.keys(actLabels).map((id) =>
         '<button type="button" data-act="graph-set" data-nid="' + esc(n.id) + '" data-key="act" data-val="' + id + '" class="' + (act === id ? "on" : "") + '">' + actLabels[id] + "</button>"
       ).join("") + "</div></div>";
-    if (!switchCard && act === "pwm") {
+    if (notifyCard) body += '<p class="muted">Zpráva odejde ve chvíli, kdy podmínka <b>začne</b> platit. Dokud platí, další nechodí (a mezi zprávami je pauza nastavená na kartě zprávy).</p>';
+    if (!switchCard && !notifyCard && act === "pwm") {
       body += '<div class="sheet-section"><span class="sec-label">3 · Jas</span><label>Procenta</label>' +
         '<input type="number" data-field="graph-value"' + mark + ' min="0" max="100" step="1" value="' + (n.value ?? 50) + '"></div>';
     }
@@ -2658,6 +2669,8 @@ function editHtml() {
               "</div>";
           }).join("") + "</div>"
         : '<p class="muted">Nejdřív přidej karty, které chceš na displeji vidět.</p>');
+  } else if (block.kind === "notify") {
+    extra = notifyEditor(block);
   } else if (block.kind === "binary_sensor") {
     extra = '<label>' + lab("Co je připojené", "binkind") + '<select data-field="bin-kind" data-id="' + id + '">' +
       Object.entries(BINARY_KINDS).map(([k, v]) => '<option value="' + (k === "generic" ? "" : k) + '"' + ((block.source || "") === (k === "generic" ? "" : k) ? " selected" : "") + ">" + esc(v.name) + "</option>").join("") +
@@ -3100,6 +3113,12 @@ function paintLive() {
     });
     const binK = block.kind === "binary_sensor" ? (BINARY_KINDS[block.source] || BINARY_KINDS.generic) : null;
     document.querySelectorAll('[data-live="dig:' + id + '"]').forEach((el) => { el.textContent = live.output ? (binK ? binK.on : "Zapnuto") : (binK ? binK.off : "Vypnuto"); });
+    if (block.kind === "notify") {
+      const sent = HOST ? (hostNotify[id] && hostNotify[id].sent) || 0 : Number(live.sent) || 0;
+      document.querySelectorAll('[data-live="sent:' + id + '"]').forEach((el) => {
+        el.textContent = sent ? "Odesláno " + sent + "×" + (HOST ? " (v náhledu jen naoko)" : "") : "Zatím nic neodešlo";
+      });
+    }
     document.querySelectorAll('[data-live="verdict:' + id + '"]').forEach((el) => {
       const v = live && live.valid ? verdictFor(block, live.temp) : null;
       el.className = "verdict" + (v ? " " + v.level : "");
@@ -3456,6 +3475,12 @@ function onField(ev) {
     return;
   }
   if (field === "place") { block.place = el.value; scheduleSave(); render(); return; }
+  if (field === "n-service") { block.service = el.value; scheduleSave(); render(); return; }
+  if (field === "n-target") { block.target = el.value.trim().slice(0, 160); scheduleSave(); return; }
+  if (field === "n-token") { block.token = el.value.trim().slice(0, 64); scheduleSave(); return; }
+  if (field === "n-text") { block.text = el.value.slice(0, 160); scheduleSave(); paintNotifyPreview(block); return; }
+  if (field === "n-cooldown") { block.cooldown = Math.round(clamp(el.value, 0, 1440)); scheduleSave(); return; }
+  if (field === "n-input") { block.input = el.value; scheduleSave(); paintNotifyPreview(block); return; }
   if (field === "bin-kind") {
     block.source = el.value;
     const k = BINARY_KINDS[el.value];
@@ -3779,6 +3804,24 @@ async function onClick(ev) {
   }
   if (act === "tour") { tourStart(); return; }
   if (act === "discover") { runDiscover(); return; }
+  if (act === "n-topic") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    b.target = "espos-" + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 6);
+    scheduleSave();
+    render();
+    toast("Téma vymyšleno — stejné teď napiš do aplikace ntfy v telefonu.");
+    return;
+  }
+  if (act === "n-insert") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    b.text = String(b.text || "") + el.dataset.tag;
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "n-test") { notifyTest(blockById(el.dataset.id)); return; }
   if (act === "tare") {
     const b = blockById(el.dataset.id);
     const live = state.blocks && state.blocks[el.dataset.id];
@@ -4774,6 +4817,7 @@ function recomputeHost() {
     state.pwmSim = { active: false };
   }
   state.blocks = evaluate(config, state.secondOfDay, (Date.now() - hostBoot) / 1000, thermoMem, opts || undefined);
+  hostNotifyEdges();
 }
 function frame() {
   if (HOST) recomputeHost();
@@ -5078,6 +5122,112 @@ async function runDiscover() {
   }
   render();
 }
+/* ---------- Bod 6: zprávy na mobil ---------- */
+const hostNotify = {};
+function notifyServiceName(b) {
+  return b.service === "telegram" ? "Telegram" : b.service === "webhook" ? "Webhook" : "ntfy";
+}
+function notifyValueText(block) {
+  if (!block.input) return "";
+  const src = blockById(block.input);
+  const live = state.blocks && state.blocks[block.input];
+  if (!src || !live) return "";
+  if (live.valid && live.temp != null) return (Math.round(live.temp * 10) / 10).toFixed(1) + (unitOf(src) ? " " + unitOf(src) : "");
+  if (live.output != null) return live.output ? "zapnuto" : "vypnuto";
+  return "";
+}
+function paintNotifyPreview(block) {
+  document.querySelectorAll('[data-live="npreview:' + block.id + '"]').forEach((el) => {
+    el.textContent = notifyText(block, notifyValueText(block) || "23,5 °C", hhmm(Math.floor((state.secondOfDay || 0) / 60)));
+  });
+}
+/** V náhledu se zprávy neposílají naostro — jen ukážeme, že by odešla. */
+function hostNotifyEdges() {
+  if (!config) return;
+  for (const b of config.blocks) {
+    if (b.kind !== "notify") continue;
+    const live = state.blocks[b.id] || {};
+    const mem = hostNotify[b.id] || (hostNotify[b.id] = { prev: false, sent: 0, last: 0 });
+    const rising = !!live.output && !mem.prev;
+    mem.prev = !!live.output;
+    if (!rising) continue;
+    const cd = (Number(b.cooldown) || 0) * 60000;
+    if (mem.last && Date.now() - mem.last < cd) continue;
+    mem.last = Date.now();
+    mem.sent++;
+    toast("📱 Teď by ti přišla zpráva: " + notifyText(b, notifyValueText(b), hhmm(Math.floor(state.secondOfDay / 60))));
+  }
+}
+async function notifyTest(block) {
+  if (!block) return;
+  if (!block.target) { toast("Nejdřív vyplň, kam zprávy posílat."); return; }
+  const text = "Zkušební zpráva z ESP OS — funguje to! 🎉";
+  try {
+    if (!HOST) {
+      const res = await fetch("/api/notify-test?id=" + encodeURIComponent(block.id), { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      toast(res.ok ? "Odesláno z desky. Za pár vteřin by ti měla pípnout zpráva." : (data.error || "Nepodařilo se odeslat."));
+      return;
+    }
+    if (block.service === "ntfy") {
+      const server = (block.token || "https://ntfy.sh").replace(/\/$/, "");
+      const res = await fetch(server + "/" + encodeURIComponent(block.target), { method: "POST", body: text, headers: { Title: block.name } });
+      toast(res.ok ? "Odesláno. Za pár vteřin by ti měla pípnout zpráva v ntfy." : "ntfy odpověděl chybou " + res.status + ".");
+    } else if (block.service === "telegram") {
+      if (!block.token) { toast("Chybí token bota."); return; }
+      const res = await fetch("https://api.telegram.org/bot" + block.token + "/sendMessage?chat_id=" + encodeURIComponent(block.target) + "&text=" + encodeURIComponent(block.name + "\n" + text));
+      toast(res.ok ? "Odesláno do Telegramu." : "Telegram odmítl zprávu (" + res.status + ") — zkontroluj token a chat id.");
+    } else {
+      toast("Webhook vyzkoušíš až z desky (prohlížeč ho kvůli zabezpečení poslat nesmí).");
+    }
+  } catch (e) {
+    toast("Nepodařilo se spojit — jsi připojený k internetu?");
+  }
+}
+function notifyEditor(block) {
+  const id = esc(block.id);
+  const svc = block.service || "ntfy";
+  const opt = (v, t) => '<option value="' + v + '"' + (svc === v ? " selected" : "") + ">" + t + "</option>";
+  let how = "";
+  if (svc === "ntfy") {
+    how = '<div class="explain"><b>Jak na to (2 minuty, zdarma, bez registrace):</b><ol>' +
+      "<li>Do telefonu si nainstaluj aplikaci <b>ntfy</b> (Google Play / App Store).</li>" +
+      "<li>Níže klepni na <b>🎲 Vymyslet téma</b> — vznikne tajné slovo, třeba <code>espos-k3j9x2</code>.</li>" +
+      "<li>V aplikaci ntfy klepni na <b>+</b> (Subscribe to topic) a napiš přesně stejné téma.</li>" +
+      "<li>Klepni na <b>Poslat zkušební zprávu</b>. Telefon by měl pípnout. 🎉</li></ol>" +
+      "Téma je jako heslo — kdo ho zná, vidí tvoje zprávy. Proto ho nech vymyslet náhodně.</div>" +
+      '<label>' + lab("Téma (topic)", "n.topic") + '<input data-field="n-target" data-id="' + id + '" value="' + esc(block.target || "") + '" maxlength="64" placeholder="espos-…"></label>' +
+      '<button type="button" data-act="n-topic" data-id="' + id + '">🎲 Vymyslet téma</button>' +
+      '<details><summary class="muted">Vlastní ntfy server (pro pokročilé)</summary><label>Adresa serveru<input data-field="n-token" data-id="' + id + '" value="' + esc(block.token || "") + '" placeholder="https://ntfy.sh"></label></details>';
+  } else if (svc === "telegram") {
+    how = '<div class="explain"><b>Jak na to:</b><ol>' +
+      "<li>V Telegramu napiš <b>@BotFather</b> → <code>/newbot</code> → vymysli jméno. Dostaneš <b>token</b> (dlouhý kód s dvojtečkou).</li>" +
+      "<li>Napiš svému novému botovi cokoli (třeba „ahoj“), ať ti smí psát.</li>" +
+      "<li>Napiš <b>@userinfobot</b> — odpoví tvým <b>Id</b> (číslo). To je chat id.</li>" +
+      "<li>Vyplň obojí níže a klepni na <b>Poslat zkušební zprávu</b>.</li></ol></div>" +
+      '<label>Token bota<input data-field="n-token" data-id="' + id + '" value="' + esc(block.token || "") + '" maxlength="64" placeholder="123456:ABC-…"></label>' +
+      '<label>Chat id<input data-field="n-target" data-id="' + id + '" value="' + esc(block.target || "") + '" maxlength="32" placeholder="123456789"></label>';
+  } else {
+    how = '<div class="explain">Pro pokročilé: deska pošle <code>POST</code> s JSON <code>{"title","text"}</code> na zadanou adresu (Home Assistant, Node-RED, IFTTT…).</div>' +
+      '<label>Adresa (URL)<input data-field="n-target" data-id="' + id + '" value="' + esc(block.target || "") + '" maxlength="160" placeholder="https://…"></label>';
+  }
+  const sources = config.blocks.filter((b) => b.id !== block.id && (isValueSource(b) || b.kind === "digital_out" || b.kind === "thermostat"));
+  return '<label>' + lab("Kam posílat", "notify") + '<select data-field="n-service" data-id="' + id + '">' +
+      opt("ntfy", "ntfy — aplikace do mobilu (doporučeno)") + opt("telegram", "Telegram") + opt("webhook", "Webhook (pro pokročilé)") + "</select></label>" +
+    how +
+    '<label>' + lab("Text zprávy", "n.text") + '<input data-field="n-text" data-id="' + id + '" value="' + esc(block.text || "") + '" maxlength="160"></label>' +
+    '<div class="chips"><span class="muted">Vložit:</span>' +
+      '<button type="button" class="chip" data-act="n-insert" data-id="' + id + '" data-tag=" {hodnota}">hodnotu</button>' +
+      '<button type="button" class="chip" data-act="n-insert" data-id="' + id + '" data-tag=" {cas}">čas</button>' +
+      '<button type="button" class="chip" data-act="n-insert" data-id="' + id + '" data-tag=" {nazev}">název</button></div>' +
+    '<label>Hodnota do zprávy z<select data-field="n-input" data-id="' + id + '"><option value="">— žádná —</option>' +
+      sources.map((b) => '<option value="' + esc(b.id) + '"' + (block.input === b.id ? " selected" : "") + ">" + esc(b.name) + "</option>").join("") + "</select></label>" +
+    '<div class="explain">📱 Zpráva bude vypadat takto:<br><b>' + esc(block.name) + '</b><br><span data-live="npreview:' + id + '">' +
+      esc(notifyText(block, notifyValueText(block) || "23,5 °C", hhmm(Math.floor((state.secondOfDay || 0) / 60)))) + "</span></div>" +
+    '<label>' + lab("Pauza mezi zprávami (minut)", "n.cooldown") + '<input type="number" data-field="n-cooldown" data-id="' + id + '" min="0" max="1440" step="1" value="' + (block.cooldown != null ? block.cooldown : 10) + '"></label>' +
+    '<button type="button" class="primary" data-act="n-test" data-id="' + id + '">📨 Poslat zkušební zprávu</button>' +
+    '<div class="explain"><b>Jak ji spustit?</b> Otevři <b>Automatizace</b> a do „Tak“ dej tuhle kartu s akcí <b>📱 pošli zprávu</b>. Třeba: Když Únik vody = VODA! → pošli zprávu.</div>';
+}
 /** Dynamické nápovědy (čidla, binární druhy). */
 function dynamicHelp(key) {
   if (key.startsWith("sensor:")) {
@@ -5095,6 +5245,10 @@ Object.assign(HELP, {
   "place": { t: "Kde čidlo je", b: "<p>Podle toho aplikace pozná, jestli je hodnota <b>v pořádku</b>. 26 °C je v obýváku teplo, ale v akváriu ideál.</p><p>Na kartě se pak ukáže zelená / oranžová / červená tečka s vysvětlením.</p>" },
   "invert": { t: "Obrátit (invertovat)", b: "<p>Když karta ukazuje přesně opačný stav (třeba „Otevřeno“, i když jsou dveře zavřené), zaškrtni tohle.</p>" },
   "discover": { t: "Najít připojená čidla", b: "<p>Deska se „zeptá“ všech zařízení na drátcích SDA a SCL (sběrnice I²C), kdo tam je. Každé čidlo odpoví svou adresou (třeba <b>0x76</b>) a podle ní poznám, co to je.</p><p>Funguje pro I²C čidla a displeje. Teploměry DS18B20, DHT a analogová čidla takhle najít nejde — ty přidej ručně.</p>", ex: "Zapojíš BME280, klepneš na Najít a aplikace nabídne „BME280 — teplota, vlhkost, tlak · Přidat“." },
+  "notify": { t: "Kam posílat zprávy", b: "<ul><li><b>ntfy</b> — nejjednodušší. Zdarma, bez registrace, jen aplikace do mobilu.</li><li><b>Telegram</b> — když Telegram už používáš.</li><li><b>Webhook</b> — pro chytrou domácnost (Home Assistant…).</li></ul><p>Deska musí být připojená k domácí Wi-Fi s internetem.</p>" },
+  "n.topic": { t: "Téma (topic)", b: "<p>Téma je jako název „kanálu“. Deska do něj píše, telefon ho poslouchá. Musí být v obou stejné.</p><p>Vymysli něco, co nikdo neuhodne — kdo téma zná, zprávy uvidí.</p>" },
+  "n.text": { t: "Text zprávy", b: "<p>Napiš, co ti má přijít. Do textu můžeš vložit:</p><ul><li><b>{hodnota}</b> — aktuální hodnotu čidla (vyber níže z jakého)</li><li><b>{cas}</b> — kolik je hodin</li><li><b>{nazev}</b> — název této karty</li></ul>", ex: "Akvárium má {hodnota}! → Akvárium má 31,2 °C!" },
+  "n.cooldown": { t: "Pauza mezi zprávami", b: "<p>Ochrana, aby ti telefon nepípal pořád dokola, když hodnota „poskakuje“ kolem hranice. Další zpráva přijde nejdřív po téhle pauze.</p>", ex: "10 minut: teplota přeskočí hranici 5× za minutu, ale přijde jen jedna zpráva." },
   "binkind": { t: "Co je připojené", b: "<p>Vyber, co za čidlo to je. Mění se jen texty na kartě (třeba „Pohyb!“ místo „Zapnuto“) a obrázek zapojení.</p>" }
 });
 

@@ -58,7 +58,8 @@ Block::Block()
       fadeStepMs(0),
       lat(0),
       lon(0),
-      daylight(false) {}
+      daylight(false),
+      nCooldown(10) {}
 
 const char *kindName(Kind kind) {
   switch (kind) {
@@ -84,6 +85,7 @@ const char *kindName(Kind kind) {
     case Kind::I2cBus: return "i2c_bus";
     case Kind::OneWireBus: return "onewire_bus";
     case Kind::SpiBus: return "spi_bus";
+    case Kind::Notify: return "notify";
   }
   return "digital_out";
 }
@@ -112,6 +114,7 @@ static bool kindFrom(const char *name, Kind &kind) {
   if (!strcmp(name, "i2c_bus")) { kind = Kind::I2cBus; return true; }
   if (!strcmp(name, "onewire_bus")) { kind = Kind::OneWireBus; return true; }
   if (!strcmp(name, "spi_bus")) { kind = Kind::SpiBus; return true; }
+  if (!strcmp(name, "notify")) { kind = Kind::Notify; return true; }
   return false;
 }
 
@@ -179,6 +182,7 @@ static const char *defaultLook(Kind kind) {
     case Kind::PixelStrip: return "swatch";
     case Kind::Schedule: return "kompakt";
     case Kind::BinarySensor: return "kompakt";
+    case Kind::Notify: return "kompakt";
     case Kind::Ads1115: return "kompakt";
     case Kind::AnalogMux: return "kompakt";
     case Kind::AnalogChannel: return "cislo";
@@ -221,7 +225,7 @@ static PinUse pinUse(const Block &b) {
       return PinUse::None;
     }
   }
-  if (b.kind == Kind::Rule || b.kind == Kind::PwmGroup || b.kind == Kind::Schedule) return PinUse::None;
+  if (b.kind == Kind::Rule || b.kind == Kind::PwmGroup || b.kind == Kind::Schedule || b.kind == Kind::Notify) return PinUse::None;
   if (b.kind == Kind::AnalogChannel) return PinUse::None;
   if (b.kind == Kind::I2cBus || b.kind == Kind::I2cExpander || b.kind == Kind::Ads1115) return PinUse::I2c;
   if (b.kind == Kind::OneWireBus) return PinUse::Exclusive;
@@ -504,6 +508,14 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         return false;
       }
       b.source = source;
+    } else if (b.kind == Kind::Notify) {
+      const char *svc = item["service"] | "ntfy";
+      b.source = !strcmp(svc, "telegram") ? "telegram" : !strcmp(svc, "webhook") ? "webhook" : "ntfy";
+      b.nTarget = cleanText(item["target"] | "", 160);
+      b.nToken = cleanText(item["token"] | "", 64);
+      b.nText = cleanText(item["text"] | "", 160);
+      int cd = item["cooldown"] | 10;
+      b.nCooldown = cd < 0 ? 0 : (cd > 1440 ? 1440 : cd);
     } else if (b.kind == Kind::BinarySensor) {
       // v3: druh binárního čidla (pir, leak, door…) — jen pro texty v UI.
       b.source = cleanText(source, 12);
@@ -974,7 +986,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
           if (!a.id.length()) continue;
           const Block *target = nullptr;
           for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser);
+          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify);
           if (!writable) {
             err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
             return false;
@@ -987,7 +999,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (!a.id.length()) continue;
         const Block *target = nullptr;
         for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser);
+        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify);
         if (!writable) {
           err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
           return false;
@@ -1191,6 +1203,14 @@ String configToJson(const AppConfig &cfg) {
       o["offset"] = b.offset;
     }
     if ((b.kind == Kind::Temperature || b.kind == Kind::Sensor) && b.place.length()) o["place"] = b.place;
+    if (b.kind == Kind::Notify) {
+      o["service"] = b.source;
+      o["target"] = b.nTarget;
+      o["token"] = b.nToken;
+      o["text"] = b.nText;
+      o["cooldown"] = b.nCooldown;
+      o["input"] = b.input;
+    }
     if (b.kind == Kind::Sensor || b.kind == Kind::Display) {
       o["source"] = b.source;
       o["metric"] = b.metric;

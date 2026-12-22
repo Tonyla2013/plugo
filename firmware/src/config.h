@@ -25,7 +25,8 @@ enum class Kind : uint8_t {
   I2cBus,
   OneWireBus,
   SpiBus,
-  Doser
+  Doser,
+  Notify  // v3: zpráva na mobil
 };
 
 struct Panel {
@@ -129,7 +130,11 @@ struct Block {
   String source;
   float offset;
   String metric;
-  String place;  // v3: kde čidlo je (room/aquarium/outdoor/plant) — pro verdikt v UI
+  String place;
+  String nTarget;   // v3 notify: ntfy téma / Telegram chat id / URL webhooku
+  String nToken;    // v3 notify: Telegram token bota / vlastní ntfy server
+  String nText;     // v3 notify: text zprávy s {nazev} {hodnota} {cas}
+  int nCooldown;    // v3 notify: minut mezi zprávami  // v3: kde čidlo je (room/aquarium/outdoor/plant) — pro verdikt v UI
   float v4;
   float v7;
   float scale;

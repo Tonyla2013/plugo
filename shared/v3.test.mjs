@@ -1,6 +1,6 @@
 // Testy funkcí ESP OS v3 (čidla, zapojení, verdikty, hledání I2C).
 import assert from "node:assert/strict";
-import { PRESETS, validate, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS } from "./logic.mjs";
+import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS } from "./logic.mjs";
 
 const preset = (id) => JSON.parse(JSON.stringify(PRESETS.find((p) => p.id === id).block));
 const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "b" + i }, b)) });
@@ -51,6 +51,21 @@ assert.equal(i2cSuggestions([0x62], { blocks: [preset("scd40-co2")] })[0].alread
 for (const [k, s] of Object.entries(SENSOR_SPECS)) {
   assert.ok(s.wires && s.wires.length >= 2, k);
   assert.ok(Object.keys(s.metrics).length >= 1, k);
+}
+
+// zpráva: automatizace ji zapne, text se doplní
+{
+  const c = { blocks: [
+    { id: "t", kind: "temperature", name: "Voda", source: "sim", pin: -1, offset: 100 },
+    { id: "n", kind: "notify", name: "Alarm", pin: -1, service: "ntfy", target: "x", text: "Voda má {hodnota}" },
+    { id: "r", kind: "rule", name: "Hlídej", pin: -1, join: "and", when: [{ id: "t", op: "gt", value: 50 }], reset: [], then: [{ id: "n", act: "on" }], else: [{ id: "n", act: "off" }] }
+  ] };
+  assert.equal(validate(c), "");
+  const out = evaluate(c, 3600, 10, {});
+  assert.equal(out.n.output, true);
+  c.blocks[0].offset = 0;
+  assert.equal(evaluate(c, 3600, 10, {}).n.output, false);
+  assert.equal(notifyText(c.blocks[1], "31 °C", "12:00"), "Voda má 31 °C");
 }
 
 console.log("v3 ok");

@@ -61,6 +61,9 @@ export const LOOKS = {
   doser: [
     { id: "cislo", name: "Dávkování" },
     { id: "kompakt", name: "Kompakt" }
+  ],
+  notify: [
+    { id: "kompakt", name: "Kompakt" }
   ]
 };
 
@@ -500,6 +503,11 @@ export const PRESETS = [
     id: "float", group: "Vstupy", name: "Plovák (hladina)",
     text: "Plovákový spínač v nádrži — hlídá dost vody.",
     block: { kind: "binary_sensor", name: "Hladina", appearance: "kompakt", pin: 47, invert: true, source: "float" }
+  },
+  {
+    id: "notify", group: "Upozornění", name: "Zpráva na mobil",
+    text: "Pošle ti upozornění do telefonu (ntfy, Telegram). Zapneš ho z automatizace: „Když … tak pošli zprávu“.",
+    block: { kind: "notify", name: "Zpráva na mobil", appearance: "kompakt", pin: -1, service: "ntfy", target: "", token: "", text: "{nazev}: {hodnota}", cooldown: 10, input: "" }
   },
   {
     id: "pcf8574",
@@ -1464,7 +1472,7 @@ export function scheduleWeekdayOn(weekdays, date = new Date()) {
 
 export function pinRole(block) {
   if (!block) return "none";
-  if (block.kind === "rule" || block.kind === "pwm_group" || block.kind === "schedule" || block.kind === "analog_channel") return "none";
+  if (block.kind === "rule" || block.kind === "pwm_group" || block.kind === "schedule" || block.kind === "analog_channel" || block.kind === "notify") return "none";
   if (block.kind === "board_rgb") return "exclusive";
   if (block.kind === "pixel_strip") return "exclusive";
   if (block.kind === "binary_sensor") return "exclusive";
@@ -1737,7 +1745,7 @@ export function validate(config) {
     "digital_out", "digital_schedule", "schedule",
     "temperature", "thermostat", "sensor", "binary_sensor",
     "ads1115", "analog_mux", "analog_channel",
-    "display", "rule", "i2c_expander", "i2c_bus", "onewire_bus", "spi_bus", "doser"
+    "display", "rule", "i2c_expander", "i2c_bus", "onewire_bus", "spi_bus", "doser", "notify"
   ]);
   let boardRgbCount = 0;
   const sensorSources = new Set(["dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341", ...V3_SOURCES]);
@@ -1900,7 +1908,7 @@ export function validate(config) {
           if (!n.cardId) continue;
           if (!ids.has(n.cardId)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
           const target = config.blocks.find((x) => x.id === n.cardId);
-          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser");
+          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify");
           if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
           if (n.act && !acts.has(n.act)) return "„" + b.name + "“ má neznámou akci.";
         }
@@ -1931,7 +1939,7 @@ export function validate(config) {
       if (!row.id) continue;
       if (!ids.has(row.id)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
       const target = config.blocks.find((x) => x.id === row.id);
-      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser");
+      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify");
       if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
       if (row.act && !acts.has(row.act)) return "„" + b.name + "“ má neznámou akci.";
     }
@@ -2035,6 +2043,8 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
       out[b.id] = { ready: true };
     } else if (b.kind === "doser") {
       out[b.id] = { output: false, ml: 0 };
+    } else if (b.kind === "notify") {
+      out[b.id] = { output: false, valid: true };
     } else if (b.kind === "i2c_expander") {
       out[b.id] = { ready: true };
     } else if (b.kind === "rule") {
@@ -2240,10 +2250,20 @@ function blockReading(block, live) {
     if (!live.valid) return null;
     return live.output ? 1 : 0;
   }
-  if (block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat") {
+  if (block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" || block.kind === "binary_sensor" || block.kind === "schedule" || block.kind === "notify") {
     return live.output ? 1 : 0;
   }
   return null;
+}
+
+/* ---------- Bod 6: text zprávy ---------- */
+/** Doplní {nazev} {hodnota} {cas} — stejně jako firmware. */
+export function notifyText(block, valueText, timeText) {
+  let t = block && block.text ? String(block.text) : "Pozor: {nazev}";
+  t = t.split("{nazev}").join(block ? block.name : "");
+  t = t.split("{hodnota}").join(valueText || "?");
+  t = t.split("{cas}").join(timeText || "");
+  return t;
 }
 
 function conditionHit(cond, blocks, out) {
@@ -2305,6 +2325,12 @@ function applyAction(act, blocks, out) {
   if (target.kind === "board_rgb") {
     if (act.act === "own") return;
     applyRgbAction(act, target, out);
+    return;
+  }
+  if (target.kind === "notify") {
+    if (act.act === "own") return;
+    const lv = out[target.id] || (out[target.id] = {});
+    lv.output = act.act === "on" || (act.act === "pwm" && Number(act.value) > 0);
     return;
   }
   const writable = target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "doser";

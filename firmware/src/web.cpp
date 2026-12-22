@@ -15,6 +15,7 @@
 #include "web_page.h"
 #include "journal.h"
 #include "sensors.h"
+#include "notify.h"
 #include "ws.h"
 
 static WebServer server(80);
@@ -327,6 +328,22 @@ static void handleI2cScan() {
   sendJson(200, out);
 }
 
+// v3: POST /api/notify-test?id=… — zkušební zpráva
+static void handleNotifyTest() {
+  String id = server.arg("id");
+  for (auto &b : gCfg.blocks) {
+    if (b.id != id || b.kind != Kind::Notify) continue;
+    if (!netConnected()) {
+      sendJson(409, "{\"error\":\"Deska není připojená k internetu (Wi-Fi).\"}");
+      return;
+    }
+    bool ok = notifySendNow(b, "Zkušební zpráva z ESP OS — funguje to! 🎉");
+    sendJson(ok ? 200 : 400, ok ? "{\"ok\":true}" : "{\"error\":\"Chybí téma / chat id / token.\"}");
+    return;
+  }
+  sendJson(404, "{\"error\":\"Neznámá karta.\"}");
+}
+
 static void handleScan() {
   if (!scanning) {
     WiFi.scanNetworks(true);
@@ -412,6 +429,7 @@ void webBegin() {
   server.on("/api/pwm-sim", HTTP_POST, handlePwmSim);
   server.on("/api/scan", HTTP_GET, handleScan);
   server.on("/api/i2c-scan", HTTP_GET, handleI2cScan);
+  server.on("/api/notify-test", HTTP_POST, handleNotifyTest);
   server.on("/api/reboot", HTTP_POST, handleReboot);
   server.on("/api/reset", HTTP_POST, handleReset);
   server.on("/api/ota", HTTP_POST, handleOtaDone, handleOtaUpload);
