@@ -235,6 +235,16 @@ const server = http.createServer(async (req, res) => {
       sendFile(res, path.join(publicDir, "index.html"));
       return;
     }
+    if (req.method === "GET" && url.pathname === "/icon.svg") {
+      res.writeHead(200, { "Content-Type": "image/svg+xml" });
+      res.end("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#0e1218\"/><rect x=\"16\" y=\"16\" width=\"32\" height=\"32\" rx=\"5\" fill=\"none\" stroke=\"#e6a23c\" stroke-width=\"4\"/><path d=\"M24 8v8M32 8v8M40 8v8M24 48v8M32 48v8M40 48v8M8 24h8M8 32h8M8 40h8M48 24h8M48 32h8M48 40h8\" stroke=\"#e6a23c\" stroke-width=\"3\" stroke-linecap=\"round\"/><circle cx=\"32\" cy=\"32\" r=\"6\" fill=\"#3e9bff\"/></svg>");
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/manifest.webmanifest") {
+      res.writeHead(200, { "Content-Type": "application/manifest+json" });
+      res.end(JSON.stringify({ name: "ESP OS", short_name: "ESP OS", start_url: "/ui/", display: "standalone", background_color: "#0e1218", theme_color: "#0e1218", icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }] }));
+      return;
+    }
     if (req.method === "GET" && (url.pathname === "/ui" || url.pathname === "/ui/")) {
       send(res, 200, devicePage(), "text/html; charset=utf-8");
       return;

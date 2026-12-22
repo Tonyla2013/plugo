@@ -125,6 +125,30 @@ import("./logic.mjs").then(async (L) => {
     assert.equal(L.evaluate(c, 8 * 3600, 0, {})[lamp.id].output, true);
     assert.equal(L.evaluate(c, 22 * 3600, 0, {})[lamp.id].output, false);
   }
+  // QR: krátká adresa = verze 2; moc dlouhý text = null
+  {
+    const q = L.qrMatrix("http://192.168.4.1/");
+    assert.equal(q.size, 25);
+    assert.equal(L.qrMatrix("x".repeat(400)), null);
+    assert.ok(L.qrSvg("http://192.168.4.1/").startsWith("<svg"));
+  }
+  // sdílení: hesla a adresy zpráv neodejdou, při načtení zůstanou moje
+  {
+    const mine = { version: 1, wifi: { ssid: "Doma", password: "tajne" }, mqtt: { host: "x", password: "p" }, blocks: [] };
+    L.applyRecipe(mine, L.RECIPES.find((r) => r.id === "leak"), {});
+    const msg = mine.blocks.find((b) => b.kind === "notify");
+    msg.target = "moje-tema"; msg.token = "tok";
+    const shared = L.shareableConfig(mine);
+    assert.equal(shared.wifi, undefined);
+    assert.equal(shared.mqtt, undefined);
+    assert.equal(shared.blocks.find((b) => b.kind === "notify").target, "");
+    assert.ok(!JSON.stringify(shared).includes("tajne"));
+    const res = L.importConfig(mine, shared);
+    assert.equal(res.error, "");
+    assert.equal(res.config.wifi.password, "tajne");
+    assert.equal(res.config.blocks.find((b) => b.kind === "notify").target, "moje-tema");
+    assert.ok(L.importConfig(mine, { foo: 1 }).error);
+  }
   console.log("recepty ok");
 });
 

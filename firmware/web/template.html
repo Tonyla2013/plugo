@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0e1218">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ESP OS">
 <title>ESP OS</title>
 <style>
 * { box-sizing: border-box; }
@@ -765,6 +770,10 @@ svg.wiring { width: 100%; max-width: 560px; height: auto; display: block; margin
 [data-act="undo"], [data-act="redo"] { min-width: 44px; font-size: 18px; padding: 6px 10px; }
 button:disabled { opacity: .4; cursor: default; }
 .hist-box { margin-top: 12px; }
+.qr-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+svg.qr { border-radius: 10px; flex: none; }
+.file-btn { font-size: 15px; color: inherit; min-height: 40px; display: inline-flex; align-items: center; cursor: pointer; padding: 8px 14px; border: 1px solid #334055; border-radius: 12px; background: #1a2130; font-weight: 600; }
+.incoming { border-color: #3e9bff; }
 svg.hist { width: 100%; max-width: 760px; display: block; height: auto; background: #121822; border: 1px solid #263044; border-radius: 12px; }
 .hist-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 14px; }
 .why-box { margin-top: 12px; background: #141b26; border: 1px solid #2c3648; border-radius: 14px; padding: 10px 14px; }
@@ -1381,7 +1390,7 @@ function dashHtml() {
   ensureLayout();
   const list = dashList();
   const hidden = hiddenList();
-  let html = healthHtml(true);
+  let html = incomingHtml() + healthHtml(true);
   if (!list.length) {
     html += '<p class="muted">Plocha je prázdná. Tlačítkem Přidat vybereš předvolbu, nebo znovu připni skrytou kartu.</p>';
   } else {
@@ -2946,7 +2955,7 @@ function systemHtml() {
   const nets = (ui.networks || []).map((n) =>
     '<button type="button" data-act="use-ssid" data-ssid="' + esc(n.ssid) + '">' + esc(n.ssid) + " <span>" + n.rssi + " dBm</span></button>"
   ).join("");
-  return healthHtml(false) + '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Systém</h2><button type="button" data-act="dash">Plocha</button></div>' +
+  return healthHtml(false) + shareHtml() + '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Systém</h2><button type="button" data-act="dash">Plocha</button></div>' +
     "<p>Plocha běží v tomto prohlížeči. Křivky, termostat i spínače běží dál v desce, i když stránku zavřeš.</p>" +
     '<div class="muted" id="sys-meta"></div>' +
     "<h2>Připojená čidla</h2>" + discoverHtml() +
@@ -3316,6 +3325,15 @@ function onField(ev) {
   if (!el || !el.dataset || !el.dataset.field) return;
   const field = el.dataset.field;
   if (!config.wifi) config.wifi = { ssid: "", password: "", static: false, ip: "", gateway: "", mask: "255.255.255.0", dns: "" };
+  if (field === "import-file") {
+    const file = el.files && el.files[0];
+    if (!file) return;
+    file.text().then((text) => {
+      try { takeIncoming(JSON.parse(text), "file"); } catch (e) { toast("Soubor není platný návrh (JSON)."); }
+    });
+    el.value = "";
+    return;
+  }
   if (field === "recipe-q") {
     const t = el.dataset.type;
     ui.recipe.answers[el.dataset.key] = t === "time" ? minutesFromTime(el.value) : t === "number" ? Number(el.value) : el.value;
@@ -3883,6 +3901,10 @@ async function onClick(ev) {
   if (act === "tour") { tourStart(); return; }
   if (act === "discover") { runDiscover(); return; }
   if (act === "undo") { undo(); return; }
+  if (act === "share-link") { copyShareLink(); return; }
+  if (act === "share-download") { downloadDesign(); return; }
+  if (act === "incoming-yes") { applyIncoming(); return; }
+  if (act === "incoming-no") { ui.incoming = null; if (location.hash) history.replaceState(null, "", pageUrl()); render(); return; }
   if (act === "hist") { ui.histAt = Date.now(); loadHistory(el.dataset.id, el.dataset.range); document.querySelectorAll('[data-act="hist"]').forEach((b) => b.classList.toggle("on", b === el)); return; }
   if (act === "health") { ui.view = "system"; render(); const h = document.getElementById("health"); if (h) h.scrollIntoView({ behavior: "smooth" }); return; }
   if (act === "why") {
@@ -5691,6 +5713,117 @@ function healthHtml(compact) {
     "</section>";
 }
 
+/* ---------- Bod 10: sdílení, záloha, mobil ---------- */
+function b64urlFromBytes(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function bytesFromB64url(text) {
+  const s = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+async function packDesign(cfg) {
+  const raw = new TextEncoder().encode(JSON.stringify(shareableConfig(cfg)));
+  if (typeof CompressionStream === "function") {
+    const buf = await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer();
+    return "z" + b64urlFromBytes(new Uint8Array(buf));
+  }
+  return "j" + b64urlFromBytes(raw);
+}
+async function unpackDesign(code) {
+  const kind = code[0];
+  const bytes = bytesFromB64url(code.slice(1));
+  let text;
+  if (kind === "z") {
+    const buf = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
+    text = new TextDecoder().decode(buf);
+  } else text = new TextDecoder().decode(bytes);
+  return JSON.parse(text);
+}
+function pageUrl() { return location.origin + location.pathname; }
+async function copyShareLink() {
+  const link = pageUrl() + "#navrh=" + (await packDesign(config));
+  try {
+    await navigator.clipboard.writeText(link);
+    toast("🔗 Odkaz zkopírován (" + Math.round(link.length / 100) / 10 + " kB). Pošli ho třeba e-mailem.");
+  } catch (e) {
+    ui.shareLink = link;
+    render();
+  }
+}
+function downloadDesign() {
+  const blob = new Blob([JSON.stringify(shareableConfig(config), null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "esp-os-navrh-" + new Date().toISOString().slice(0, 10) + ".json";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast("💾 Návrh stažen (bez hesel).");
+}
+function takeIncoming(data, from) {
+  const res = importConfig(config, data);
+  if (res.error) { toast(res.error); return; }
+  ui.incoming = { config: res.config, from };
+  ui.view = "dash";
+  render();
+  window.scrollTo(0, 0);
+}
+function applyIncoming() {
+  const inc = ui.incoming;
+  if (!inc) return;
+  config.blocks = inc.config.blocks;
+  config.panels = inc.config.panels;
+  config.activePanel = inc.config.activePanel;
+  ui.incoming = null;
+  ui.editId = null;
+  if (location.hash) history.replaceState(null, "", pageUrl());
+  save(false);
+  if (HOST) recomputeHost();
+  render();
+  toast("📥 Návrh načten. Nelíbí se? Zmáčkni ↶.");
+}
+function incomingHtml() {
+  const inc = ui.incoming;
+  if (!inc) return "";
+  const names = inc.config.blocks.filter((b) => b.kind !== "rule").map((b) => b.name);
+  const rules = inc.config.blocks.filter((b) => b.kind === "rule").length;
+  return '<section class="panel incoming"><h2>📥 ' + (inc.from === "link" ? "Dostal jsi návrh přes odkaz" : "Návrh ze souboru") + helpDot("share") + "</h2>" +
+    "<p><b>" + names.length + " " + (names.length === 1 ? "věc" : names.length < 5 ? "věci" : "věcí") + ":</b> " + esc(names.slice(0, 8).join(", ")) + (names.length > 8 ? "…" : "") +
+    (rules ? "<br><b>Automatizací:</b> " + rules : "") + "</p>" +
+    '<div class="explain">Nahradí tvůj současný návrh. <b>Tvoje Wi-Fi, MQTT a adresy zpráv zůstanou.</b> Kdyby se ti nelíbil, tlačítkem ↶ se vrátíš.</div>' +
+    '<div class="actions"><button type="button" class="primary" data-act="incoming-yes">Načíst návrh</button><button type="button" data-act="incoming-no">Zahodit</button></div></section>';
+}
+function shareHtml() {
+  const url = pageUrl();
+  const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const qr = !HOST && !DEMO && !local ? qrSvg(url, 200) : "";
+  return '<section class="panel" id="share"><h2>📤 Sdílení a záloha' + helpDot("share") + "</h2>" +
+    '<p class="muted">Návrh = všechny karty, čidla a automatizace. Hesla k Wi-Fi, MQTT ani adresy zpráv se <b>nikdy</b> nesdílí.</p>' +
+    '<div class="actions"><button type="button" data-act="share-link">🔗 Zkopírovat odkaz</button><button type="button" data-act="share-download">💾 Stáhnout soubor</button>' +
+    '<label class="file-btn">📂 Načíst ze souboru<input type="file" accept=".json,application/json" data-field="import-file" hidden></label></div>' +
+    (ui.shareLink ? '<label>Odkaz (zkopíruj ručně)<textarea readonly rows="3">' + esc(ui.shareLink) + "</textarea></label>" : "") +
+    '<h3>📱 Otevřít na mobilu' + helpDot("mobile") + "</h3>" +
+    (qr
+      ? '<div class="qr-row">' + qr + '<div><p>Namiř fotoaparát mobilu na kód. Mobil musí být ve <b>stejné Wi-Fi</b> jako deska (nebo připojený k síti <b>' + esc(state.ap || "ESP-OS-…") + "</b>).</p><p class=\"muted\">Adresa: " + esc(url) + "</p></div></div>"
+      : '<p class="muted">Tohle je náhled na počítači. QR kód s adresou desky uvidíš v Systému, až otevřeš aplikaci přímo z desky.</p>') +
+    '<p class="muted">📲 <b>Jako aplikace:</b> v mobilním prohlížeči otevři menu (⋮ nebo sdílet) → <b>Přidat na plochu</b>. ESP OS pak má vlastní ikonu a otevírá se přes celou obrazovku.</p>' +
+    '<details class="adv"><summary class="muted">🔵 Proč nejde nastavení přes Bluetooth?</summary><p class="muted">Kód pro nastavení Wi-Fi přes Bluetooth v desce je, ale je vypnutý. Na ESP32-S3 deska padala, když měla zároveň zapnutý Bluetooth a vlastní Wi-Fi síť. Než to výrobce opraví, použij tuhle cestu: připoj mobil k Wi-Fi <b>ESP-OS-xxxx</b> → otevře se stránka (nebo zadej 192.168.4.1) → Systém → Wi-Fi.</p></details>' +
+    "</section>";
+}
+async function readIncomingHash() {
+  const m = /^#navrh=([A-Za-z0-9_-]+)/.exec(location.hash || "");
+  if (!m) return;
+  try {
+    takeIncoming(await unpackDesign(m[1]), "link");
+  } catch (e) {
+    toast("Odkaz na návrh je poškozený (možná se nezkopíroval celý).");
+  }
+}
+
 /* ---------- Bod 9: Zpět / Znovu — každá uložená změna návrhu ---------- */
 const undoStack = [];
 const redoStack = [];
@@ -5882,6 +6015,8 @@ Object.assign(HELP, {
   "whatif": { t: "Co kdyby…?", b: "<p>Vyzkoušíš automatizaci bez skutečného čidla: posuneš hodnotu a hned vidíš, jestli by se něco zapnulo.</p><p>Hodnota s 🧪 je jen naoko. Tlačítkem <b>Vrátit skutečnost</b> se vrátíš k měření.</p>" },
   "history": { t: "Historie", b: "<p>Graf ukazuje, jak se hodnota měnila. <b>15 minut</b> = bod každých 10 s, <b>24 hodin</b> = průměr každých 5 minut.</p><p>Zelený pruh = rozsah, který je pro dané místo v pořádku (podle „Kde čidlo je“).</p><p>Deska si historii pamatuje jen do vypnutí nebo restartu (až 12 čidel).</p>" },
   "health": { t: "Kontrola", b: "<p>Aplikace sama prochází tvůj návrh a hledá problémy: čidlo, které nic neposílá, nedokončenou automatizaci, zprávu bez adresy, desku bez času…</p><p>U každého problému napíše lidsky, <b>co zkontrolovat</b>. Červená = nefunguje, oranžová = pozor, modrá = jen tip.</p>" },
+  "share": { t: "Sdílení a záloha", b: "<p><b>Odkaz</b> — celý návrh se zabalí do odkazu. Kdo ho otevře ve své aplikaci ESP OS, uvidí nabídku „Načíst návrh“.</p><p><b>Soubor</b> — záloha na disk. Hodí se před velkými změnami.</p><p>Hesla k Wi-Fi a MQTT ani adresy zpráv na mobil se do odkazu ani souboru <b>nedávají</b>. Při načtení zůstanou ty tvoje.</p>" },
+  "mobile": { t: "Na mobilu", b: "<p>Aplikace běží přímo v desce — mobil ji jen zobrazí v prohlížeči. Proto musí být mobil ve stejné síti jako deska.</p><p>Přes <b>Přidat na plochu</b> vznikne ikona jako u běžné aplikace.</p>" },
   "undo": { t: "Zpět a Znovu", b: "<p><b>↶</b> vrátí poslední změnu návrhu (třeba omylem smazanou kartu). <b>↷</b> ji zase vrátí. Funguje i Ctrl+Z / Ctrl+Y.</p>" },
   "binkind": { t: "Co je připojené", b: "<p>Vyber, co za čidlo to je. Mění se jen texty na kartě (třeba „Pohyb!“ místo „Zapnuto“) a obrázek zapojení.</p>" }
 });
@@ -6043,6 +6178,7 @@ async function boot() {
   if (HOST) recomputeHost();
   lastSnap = snapConfig();
   render();
+  readIncomingHash();
   setInterval(frame, 250);
   if (!HOST) {
     poll();
