@@ -790,6 +790,35 @@ button:disabled { opacity: .4; cursor: default; }
 .quick-tile.more { border-style: dashed; }
 .ntfy-box { margin: 12px 0; padding: 12px 14px; border-radius: 16px; background: #132a1f; border: 1px solid #2fa36b; }
 .ntfy-box ol { margin: 0; padding-left: 20px; line-height: 1.6; }
+.pins-wrap { overflow-x: auto; margin: 10px 0 4px; }
+table.pintab { width: 100%; border-collapse: collapse; font-size: 15px; }
+table.pintab th { text-align: left; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #A3A19B; font-weight: 600; padding: 6px 10px; border-bottom: 1px solid #2E2E2C; }
+table.pintab td { padding: 8px 10px; border-bottom: 1px solid #242423; vertical-align: middle; }
+table.pintab td.gpio { font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; font-size: 22px; font-weight: 600; color: #FFB547; white-space: nowrap; width: 1%; }
+table.pintab td.gpio small { display: block; font-size: 11px; color: #A3A19B; letter-spacing: .08em; font-weight: 400; }
+table.pintab tr.grp-start td { border-top: 1px solid #2E2E2C; }
+table.pintab .wire { display: inline-block; padding: 2px 7px; border-radius: 3px; background: #1E1E1D; border: 1px solid #2E2E2C; font-size: 13px; font-weight: 600; white-space: nowrap; }
+table.pintab .wire i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+table.pintab input { width: 100%; min-width: 150px; margin: 0; }
+table.pintab button.linkish { background: none; border: 0; padding: 0; min-height: 0; color: #E8E6E1; font-weight: 650; text-align: left; cursor: pointer; }
+table.pintab button.linkish:hover { color: #FFB547; }
+.pins-free { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+.pins-free span { padding: 3px 8px; border: 1px dashed #3A3A38; border-radius: 3px; font-size: 13px; color: #A3A19B; }
+.pinline .where { color: #E8E6E1; }
+@media (max-width: 720px) {
+  table.pintab thead { display: none; }
+  table.pintab, table.pintab tbody, table.pintab tr, table.pintab td { display: block; width: auto; }
+  table.pintab tr { padding: 8px 0; border-bottom: 1px solid #2E2E2C; display: grid; grid-template-columns: 64px 1fr; column-gap: 10px; }
+  table.pintab td { border: 0; padding: 2px 0; grid-column: 2; }
+  table.pintab td.gpio { grid-column: 1; grid-row: 1 / span 3; }
+  table.pintab td.gpio.cont { visibility: hidden; }
+}
+@media print {
+  table.pintab td.gpio { color: #000 !important; }
+  table.pintab input { border: 0 !important; background: none !important; color: #000 !important; padding: 0 !important; }
+  table.pintab .wire { background: none !important; color: #000 !important; }
+  .pins-page .actions { display: none !important; }
+}
 @media print {
   body { background: #fff !important; color: #000 !important; }
   header, .banner, .g-top .actions, .g-nav, .adv, .help-dot, #balloon, #tour-dim, .g-ex-body .actions, .topbar, nav.tabs { display: none !important; }
@@ -1107,7 +1136,8 @@ function pinLine(block) {
   else if (block.kind === "board_rgb") text = "Signal · WS2812";
   else if (block.kind === "pwm_curve" || block.kind === "pwm_map") text = "GPIO " + Number(block.pin) + " · " + (Number(block.freq) || 5000) + " Hz";
   else text = "GPIO " + Number(block.pin);
-  return '<div class="muted pinline">' + esc(text) + "</div>";
+  const where = whereOf(block);
+  return '<div class="muted pinline">' + esc(text) + (where ? ' · <span class="where">📍 ' + esc(where) + "</span>" : "") + "</div>";
 }
 function lookOf(block) {
   const looks = LOOKS[block.kind] || [];
@@ -2927,6 +2957,7 @@ function editHtml() {
   }
   return '<section class="panel"><div class="inline" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><h2 id="edit-title">' + esc(block.name) + '</h2>' + editNavButtons(block) + "</div>" +
     '<label>Název<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
+    (pinUses(block).length || block.expanderId || block.busId ? '<label>' + lab("Kde je umístěné", "where") + '<input data-field="where" data-id="' + id + '" value="' + esc(whereOf(block)) + '" maxlength="40" placeholder="např. akvárium vlevo, sklep u kotle"></label>' : "") +
     whatBox(block) + wiringBox(block, false) +
     ((block.kind === "sensor" || block.kind === "temperature" || block.kind === "analog_channel") ? historyBox(block) : "") +
     (canExplainWhy(block) ? '<div data-why="' + esc(block.id) + '">' + whyBox(block) + "</div>" : "") +
@@ -3076,6 +3107,112 @@ function journalLogHtml() {
   if (!items.length) return "Zatím nic.";
   return items.slice(-20).map((e) => "<div>" + esc(e.type || "") + ": " + esc(e.msg || "") + "</div>").join("");
 }
+/* ===================================================================
+ * Zapojení — seznam: který pin, co na něm je, kde to fyzicky je
+ * =================================================================== */
+function whereOf(block) { return (block && block.ux && typeof block.ux.where === "string") ? block.ux.where : ""; }
+function setWhere(block, text) {
+  const t = String(text || "").replace(/\s+/g, " ").slice(0, 40);
+  if (!block.ux || typeof block.ux !== "object") block.ux = {};
+  if (t.trim()) block.ux.where = t; else delete block.ux.where;
+}
+/** Piny, které prvek zabírá na desce: [{gpio, label, color}]. */
+function pinUses(block) {
+  if (!block) return [];
+  if (block.kind === "board_rgb") return [{ gpio: Number(block.pin) === 38 ? 38 : BOARD_RGB_PIN, label: "LED na desce", color: "" , onboard: true }];
+  const role = pinRole(block);
+  if (role === "none") return [];
+  const w = wiringFor(block);
+  const find = (to) => w && w.wires.find((x) => x.to === to);
+  const out = [];
+  const p1 = Number(block.pin);
+  const p2 = Number(block.pin2);
+  const w1 = find("pin");
+  const w2 = find("pin2");
+  const l1 = role === "i2c" ? "SDA" : w1 ? w1.label : "signál";
+  const l2 = role === "i2c" ? "SCL" : w2 ? w2.label : "druhý pin";
+  if (p1 >= 0) out.push({ gpio: p1, label: l1, color: w1 ? w1.color : "" });
+  if ((role === "i2c" || role === "dual" || w2) && p2 >= 0 && p2 !== p1) out.push({ gpio: p2, label: l2, color: w2 ? w2.color : "" });
+  return out;
+}
+/** Co to je za věc, krátce: „Teploměr DS18B20“, „Relé modul“… */
+function pinsWhat(block) {
+  if (block.kind === "pwm_map") return "Výstup přes MOSFET modul";
+  const w = wiringFor(block);
+  if (w && w.title) return w.title;
+  return sourceLabel(block) || block.kind;
+}
+function pinsData() {
+  const byPin = new Map();
+  const other = [];
+  for (const b of config.blocks || []) {
+    const uses = pinUses(b);
+    if (uses.length) {
+      for (const u of uses) {
+        if (!byPin.has(u.gpio)) byPin.set(u.gpio, []);
+        byPin.get(u.gpio).push({ b, u });
+      }
+    } else if (b.expanderId || b.busId) {
+      const host = blockById(b.expanderId || b.busId);
+      other.push({ b, via: (host ? host.name : "sběrnice") + (b.expanderId && Number(b.channel) >= 0 ? ", kanál " + Number(b.channel) : "") });
+    }
+  }
+  const pins = [...byPin.keys()].sort((a, c) => a - c);
+  const free = USABLE.filter((p) => !byPin.has(p));
+  return { byPin, pins, other, free };
+}
+function pinsHtml() {
+  const d = pinsData();
+  const seen = new Set();
+  const rows = d.pins.map((gpio) => d.byPin.get(gpio).map((it, i, arr) => {
+    const b = it.b;
+    const first = !seen.has(b.id);
+    seen.add(b.id);
+    const shared = arr.length > 1;
+    const gp = i === 0
+      ? '<td class="gpio">' + gpio + "<small>" + (it.u.onboard ? "NA DESCE" : shared ? "SDÍLENÝ" : "GPIO") + "</small></td>"
+      : '<td class="gpio cont">' + gpio + "</td>";
+    const dot = it.u.color ? '<i style="background:' + esc(it.u.color) + '"></i>' : "";
+    const loc = first
+      ? '<input data-field="where" data-id="' + esc(b.id) + '" value="' + esc(whereOf(b)) + '" maxlength="40" placeholder="Kde to je? (např. sklep u kotle)">'
+      : '<span class="muted">' + (whereOf(b) ? esc(whereOf(b)) : "viz výše") + "</span>";
+    return '<tr' + (i === 0 ? ' class="grp-start"' : "") + ">" + gp +
+      '<td><button type="button" class="linkish" data-act="open" data-id="' + esc(b.id) + '">' + esc(b.name) + '</button><div class="muted">' + esc(pinsWhat(b)) + "</div></td>" +
+      '<td><span class="wire">' + dot + esc(it.u.label) + "</span></td><td>" + loc + "</td></tr>";
+  }).join("")).join("");
+  const other = d.other.map((o) =>
+    '<tr><td class="gpio">—<small>PŘES</small></td><td><button type="button" class="linkish" data-act="open" data-id="' + esc(o.b.id) + '">' + esc(o.b.name) + '</button><div class="muted">' + esc(pinsWhat(o.b)) + "</div></td>" +
+    '<td><span class="wire">' + esc(o.via) + '</span></td><td><input data-field="where" data-id="' + esc(o.b.id) + '" value="' + esc(whereOf(o.b)) + '" maxlength="40" placeholder="Kde to je?"></td></tr>').join("");
+  const empty = !rows && !other;
+  return '<section class="panel pins-page"><div class="inline" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>Zapojení — co je na kterém pinu ' + helpDot("pin") + "</h2>" +
+    '<div class="actions" style="margin:0"><button type="button" data-act="pins-print">🖨 Vytisknout</button><button type="button" data-act="pins-txt">Stáhnout jako text</button></div></div>' +
+    '<p class="muted">Seznam všech drátků z desky. Do sloupce <b>Kde je umístěné</b> si napiš, kde čidlo nebo spínač fyzicky je — uloží se samo. Kliknutím na jméno otevřeš nastavení (tam jde i změnit pin).</p>' +
+    (empty ? '<p>Zatím nic není připojené. Přidej čidlo nebo spínač v záložce <button type="button" class="linkish" data-act="add">Přidat</button>.</p>' :
+      '<div class="pins-wrap"><table class="pintab"><thead><tr><th>Pin</th><th>Co je připojené</th><th>Drátek na součástce</th><th>Kde je umístěné</th></tr></thead><tbody>' + rows + other + "</tbody></table></div>") +
+    "<h2>Napájení</h2><p class=\"muted\">Každé čidlo potřebuje ještě <b>napájení</b>: drátek VCC na <b>3V3</b> (nebo 5V, když to obrázek zapojení říká) a GND na <b>GND</b>. Ty se v seznamu neopakují — všechny 3V3 i GND na desce jsou propojené, můžeš použít kterýkoli.</p>" +
+    "<h2>Volné piny</h2>" + (d.free.length ? '<div class="pins-free">' + d.free.map((p) => "<span>GPIO " + p + "</span>").join("") + "</div>" : '<p class="muted">Všechny vhodné piny jsou obsazené.</p>') +
+    "</section>";
+}
+function pinsText() {
+  const d = pinsData();
+  const lines = ["ESP OS — zapojení", "Vytvořeno: " + new Date().toLocaleString("cs-CZ"), "", "PIN      DRÁTEK         PRVEK                             KDE"];
+  const pad = (t, n) => (String(t) + " ".repeat(n)).slice(0, n);
+  for (const gpio of d.pins) for (const it of d.byPin.get(gpio)) {
+    lines.push(pad("GPIO " + gpio, 9) + pad(it.u.label, 15) + pad(it.b.name + " — " + pinsWhat(it.b), 34) + whereOf(it.b));
+  }
+  for (const o of d.other) lines.push(pad("—", 9) + pad(o.via, 15) + pad(o.b.name + " — " + pinsWhat(o.b), 34) + whereOf(o.b));
+  lines.push("", "Napájení: VCC čidel na 3V3 (nebo 5V podle návodu), GND na GND.", "Volné piny: " + (d.free.join(", ") || "žádné"));
+  return lines.join("\r\n");
+}
+function pinsDownload() {
+  const blob = new Blob(["\ufeff" + pinsText()], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "zapojeni-esp-os.txt";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
 function systemHtml() {
   const wifi = config.wifi || { ssid: "", password: "", static: false, ip: "", gateway: "", mask: "", dns: "" };
   const mqtt = config.mqtt || { enabled: false, host: "", port: 1883, user: "", password: "", prefix: "esp_os" };
@@ -3219,10 +3356,11 @@ function shell() {
   else if (ui.view === "edit") main = editHtml();
   else if (ui.view === "system") main = systemHtml();
   else if (ui.view === "guide") main = guideHtml();
+  else if (ui.view === "pins") main = pinsHtml();
   else if (ui.view === "rules") main = rulesHtml();
   return banner + '<header><div><button type="button" class="brand" data-act="dash" data-tour="brand">ESP OS</button><div data-tour="clock"><div id="clock">--:--:--</div><div id="clock-note"></div></div></div><div class="net" id="net"></div>' +
     panelTabsHeader() +
-    '<nav class="head-actions">' + navBtn("dash", "Přehled", "") + navBtn("kdyz", "Automatizace", ' data-tour="rules"') + navBtn("add", "Přidat", ' data-tour="add"') + navBtn("guide", "Návod", "") + navBtn("system", "Systém", "") +
+    '<nav class="head-actions">' + navBtn("dash", "Přehled", "") + navBtn("kdyz", "Automatizace", ' data-tour="rules"') + navBtn("add", "Přidat", ' data-tour="add"') + navBtn("pins", "Zapojení", "") + navBtn("guide", "Návod", "") + navBtn("system", "Systém", "") +
     '<button type="button" data-act="undo" title="Vrátit poslední změnu (Ctrl+Z)"' + (undoStack.length ? "" : " disabled") + '>↶</button><button type="button" data-act="redo" title="Zopakovat (Ctrl+Y)"' + (redoStack.length ? "" : " disabled") + '>↷</button>' +
     '<button type="button" class="help-toggle' + (helpEnabled() ? " on" : "") + '" data-act="help-toggle" data-tour="help" title="Zapnout / vypnout otazníky s vysvětlením">? Nápověda</button></nav></header><main>' +
     main + '</main><div id="toast"' + (ui.toast ? ' class="show"' : "") + ">" + esc(ui.toast) + "</div>";
@@ -3522,6 +3660,11 @@ function onField(ev) {
     ensurePanels();
     const pan = config.panels.find((p) => p.id === el.dataset.panel);
     if (pan) { pan.name = el.value.slice(0, 32); scheduleSave(); }
+    return;
+  }
+  if (field === "where") {
+    setWhere(block, el.value);
+    scheduleSave();
     return;
   }
   if (field === "name") {
@@ -4139,6 +4282,9 @@ async function onClick(ev) {
     return;
   }
   if (act === "guide") { ui.view = "guide"; render(); return; }
+  if (act === "pins") { ui.view = "pins"; render(); window.scrollTo(0, 0); return; }
+  if (act === "pins-print") { window.print(); return; }
+  if (act === "pins-txt") { pinsDownload(); return; }
   if (act === "kdyz") { ui.view = "rules"; render(); return; }
   if (act === "add-rule") { addRule(); return; }
   if (act === "rule-tab") {
@@ -5142,6 +5288,7 @@ const HELP = {
   "deck.day": { t: "Dnešek", b: "<p>Každý řádek je jedna věc, kterou deska spíná — od půlnoci (vlevo) do půlnoci (vpravo).</p><ul><li><b>Plné pruhy</b> = opravdu to běželo. Deska si to pamatuje 24 hodin (do restartu).</li><li><b>Světlé pruhy</b> = plán podle času (křivka světla, časový spínač) — co teprve přijde.</li><li>U světla je výška plochy jas v %.</li><li><b>Svislá čára</b> je teď.</li></ul><p>Tlačítka pod tím přepnou spínač, nebo otevřou nastavení.</p>" },
   "app.dash": { t: "Plocha", b: "<p>Plocha je tvoje „nástěnka“. Každá karta je jedna věc: teploměr, světlo, spínač…</p><ul><li>Kartu přesuneš <b>tažením za horní okraj</b>.</li><li>Velikost změníš <b>tažením za roh</b>.</li><li><b>Skrýt</b> kartu jen schová z plochy — v návrhu zůstane.</li></ul>" },
   "card.live": { t: "Živá hodnota", b: "<p>Číslo se obnovuje samo každou chvíli. Když je tu napsáno <b>„čidlo na desce“</b>, jsi v náhledu na počítači — skutečnou hodnotu uvidíš, až návrh nahraješ do desky.</p>" },
+  "where": { t: "Kde je umístěné", b: "<p>Napiš vlastními slovy, <b>kde čidlo nebo spínač fyzicky je</b> — třeba „akvárium, levý roh“ nebo „sklep u kotle“.</p><p>Uvidíš to na kartě a hlavně v seznamu <b>Zapojení</b>, kde je přehled všech pinů. Až budeš za rok hledat, který drátek kam vede, budeš to mít černé na bílém.</p>" },
   "pin": { t: "Co je pin (GPIO)?", b: "<p>Pin je <b>jedna nožička na desce</b>, ke které připojíš drátek od čidla nebo relé. Každá má číslo, např. <b>GPIO 4</b> — to číslo je natištěné vedle nožičky na desce.</p><p>Na jeden pin patří jen jedna věc (výjimkou jsou sběrnice I²C a 1-Wire, ty se sdílí).</p>", ex: "Nevíš, který vybrat? Nech ten, co aplikace nabídla — je volný a vhodný." },
   "i2c": { t: "Sběrnice I²C (SDA + SCL)", b: "<p>I²C jsou <b>dva sdílené drátky</b>: SDA (data) a SCL (takt). Na ně můžeš připojit <b>více čidel najednou</b> — teploměr, luxmetr, displej… každé má svou „adresu“, takže si nepřekáží.</p><p>Stačí všechna čidla připojit paralelně na stejné dva piny.</p>", ex: "Displej i vlhkoměr: oba SDA → GPIO 8, oba SCL → GPIO 9." },
   "analog": { t: "Analogový pin", b: "<p>Některá čidla neposílají číslo, ale <b>napětí</b> (třeba 0–3,3 V). Deska ho umí změřit jen na některých pinech — na ESP32-S3 spolehlivě na <b>GPIO 1 až 10</b>.</p>" },
