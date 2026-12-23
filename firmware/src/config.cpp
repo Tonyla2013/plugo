@@ -71,6 +71,8 @@ Block::Block()
       relax(false),
       travel(20),
       passive(false),
+      stepCount(3200),
+      accel(1600),
       pulseMs(0) {}
 
 const char *kindName(Kind kind) {
@@ -102,6 +104,7 @@ const char *kindName(Kind kind) {
     case Kind::Cover: return "cover";
     case Kind::Buzzer: return "buzzer";
     case Kind::Motor: return "motor";
+    case Kind::Stepper: return "stepper";
   }
   return "digital_out";
 }
@@ -135,6 +138,7 @@ static bool kindFrom(const char *name, Kind &kind) {
   if (!strcmp(name, "cover")) { kind = Kind::Cover; return true; }
   if (!strcmp(name, "buzzer")) { kind = Kind::Buzzer; return true; }
   if (!strcmp(name, "motor")) { kind = Kind::Motor; return true; }
+  if (!strcmp(name, "stepper")) { kind = Kind::Stepper; return true; }
   return false;
 }
 
@@ -213,6 +217,7 @@ static const char *defaultLook(Kind kind) {
     case Kind::Cover: return "okno";
     case Kind::Buzzer: return "kompakt";
     case Kind::Motor: return "vrtule";
+    case Kind::Stepper: return "osa";
     default: return "spinac";
   }
 }
@@ -276,7 +281,11 @@ static PinUse pinUse(const Block &b) {
 // v3.1: vlastní piny prvku navíc k „pin“ (roleta: DOLŮ).
 static int ownExtraPins(const Block &b, int *out) {
   int n = 0;
-  if (b.kind == Kind::Cover || b.kind == Kind::Motor) out[n++] = b.pin2;
+  if (b.kind == Kind::Cover || b.kind == Kind::Motor || b.kind == Kind::Stepper) out[n++] = b.pin2;
+  if (b.kind == Kind::Stepper) {
+    if (b.pin3 >= 0) out[n++] = b.pin3;
+    if (b.pin4 >= 0) out[n++] = b.pin4;
+  }
   return n;
 }
 
@@ -697,6 +706,15 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pulseMs = pm <= 0 ? 0 : (pm < 100 ? 100 : (pm > 60000 ? 60000 : pm));
     }
     if (b.kind == Kind::Cover) b.travel = clampRange(item["travel"] | 20.0f, 2, 300);
+    if (b.kind == Kind::Stepper) {
+      b.stepCount = (int)clampRange(item["stepCount"] | 3200.0f, 10, 1000000);
+      b.speed = clampRange(item["speed"] | 800.0f, 10, 10000);
+      b.accel = clampRange(item["accel"] | 1600.0f, 10, 50000);
+      b.pin3 = item["pin3"] | -1;
+      b.pin4 = item["pin4"] | -1;
+      b.relax = item["relax"] | false;
+      b.invert = item["invert"] | false;
+    }
     if (b.kind == Kind::Motor) {
       b.mode = strcmp(item["mode"] | "in1in2", "pwmdir") == 0 ? "pwmdir" : "in1in2";
       b.travel = clampRange(item["travel"] | 1.0f, 0, 30);
@@ -846,7 +864,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pin2 = -1;
     } else {
       b.pin = item["pin"] | -1;
-      b.pin2 = (use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source)) || b.kind == Kind::Cover || b.kind == Kind::Motor) ? (item["pin2"] | -1) : -1;
+      b.pin2 = (use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source)) || b.kind == Kind::Cover || b.kind == Kind::Motor || b.kind == Kind::Stepper) ? (item["pin2"] | -1) : -1;
       if (b.kind == Kind::Sensor && sensorIsDual(b.source) && (b.pin2 < 0 || b.pin2 == b.pin)) {
         err = "„" + b.name + "“ potřebuje dva různé piny.";
         return false;
@@ -972,7 +990,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   }
   // v3.1: další vlastní piny (roleta DOLŮ…) nesmí kolidovat s ničím jiným.
   for (auto &b : next.blocks) {
-    int ex[3];
+    int ex[4];
     int n = ownExtraPins(b, ex);
     for (int i = 0; i < n; i++) {
       int p = ex[i];
@@ -990,7 +1008,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (o.id != b.id && ou != PinUse::None) {
           hit = o.pin == p || (ou == PinUse::I2c && o.pin2 == p) || (o.kind == Kind::Sensor && sensorIsDual(o.source) && o.pin2 == p);
         }
-        int ox[3];
+        int ox[4];
         int on = ownExtraPins(o, ox);
         for (int j = 0; j < on && !hit; j++) if (ox[j] == p && (o.id != b.id || j != i)) hit = true;
         if (!hit) continue;
@@ -1327,6 +1345,17 @@ String configToJson(const AppConfig &cfg) {
     if (b.kind == Kind::Doser) {
       o["scale"] = b.scale;
       o["kh"] = b.kh;
+    }
+    if (b.kind == Kind::Stepper) {
+      o["manualValue"] = b.manualValue;
+      o["pin2"] = b.pin2;
+      o["pin3"] = b.pin3;
+      o["pin4"] = b.pin4;
+      o["stepCount"] = b.stepCount;
+      o["speed"] = b.speed;
+      o["accel"] = b.accel;
+      o["relax"] = b.relax;
+      o["invert"] = b.invert;
     }
     if (b.kind == Kind::Motor) {
       o["manualValue"] = b.manualValue;

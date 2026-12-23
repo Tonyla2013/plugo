@@ -490,6 +490,12 @@ static String signature() {
     s += b.pin2;
     s += ':';
     s += b.pixelCount;
+    if (b.kind == Kind::Stepper) {
+      s += ':';
+      s += b.pin3;
+      s += ':';
+      s += b.pin4;
+    }
     s += ';';
   }
   return s;
@@ -551,6 +557,7 @@ static void rebind() {
     for (int i = 0; i < boundCount; i++) if (bound[i].channel >= 0 && bound[i].channel < 8) cf[bound[i].channel] = bound[i].freq;
     motionRebind(cf);
     buzzRebind();
+    stepRebind();
   }
   setupBuses();
   sensorsRebind();
@@ -1993,6 +2000,11 @@ void engineWriteState(JsonObject blocks) {
     }
     if (lv.flags & HasManual) o["manual"] = lv.manual;
     if (src && isMotionKind(src->kind)) o["target"] = roundf(motionTarget(lv.id) * 10.0f) / 10.0f;
+    if (src && src->kind == Kind::Stepper) {
+      o["homed"] = stepHomed(lv.id);
+      int h = stepHoming(lv.id);
+      if (h) o["homing"] = h;
+    }
     if (src && src->kind == Kind::PwmGroup) {
       const char *gm = src->mode.length() ? src->mode.c_str() : "scheduled";
       o["mode"] = gm;

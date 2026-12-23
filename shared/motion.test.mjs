@@ -174,6 +174,39 @@ const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "
   assert.deepEqual([bad.blocks[0].manualValue, bad.blocks[0].mode, bad.blocks[0].travel], [-100, "in1in2", 30]);
 }
 
+/* ---------- Krokový motor ---------- */
+{
+  const st = preset("stepper");
+  assert.equal(L.validate(cfg(st)), "", "předvolba krokový motor");
+  assert.deepEqual(L.extraPins(st), []);
+  const full = Object.assign(preset("stepper"), { pin3: 17, pin4: 18 });
+  assert.equal(L.validate(cfg(full)), "");
+  assert.deepEqual(L.extraPins(full), [17, 18]);
+  // koncák na pinu jiného prvku = chyba, stejný pin dvakrát = chyba
+  assert.match(L.validate(cfg(Object.assign(preset("stepper"), { pin4: 18 }), { kind: "digital_out", name: "Relé", pin: 18 })), /GPIO 18/);
+  assert.match(L.validate(cfg(Object.assign(preset("stepper"), { pin3: 15 }))), /dvakrát/);
+  // zapojení: EN a koncák se objeví jen když jsou
+  assert.equal(L.wiringFor(st).wires.length, 3);
+  const w = L.wiringFor(full).wires;
+  assert.ok(w.some((x) => /Koncák/.test(x.label) && x.toText === "GPIO 18"));
+  assert.ok(w.some((x) => /EN/.test(x.label) && x.toText === "GPIO 17"));
+  // rychlost: 800 kroků/s, dráha 3200 → 25 %/s
+  const c = cfg(Object.assign(preset("stepper"), { manualValue: 0 }));
+  const mem = {};
+  L.evaluate(c, 0, 0, mem, {});
+  c.blocks[0].manualValue = 50;
+  assert.equal(L.evaluate(c, 0, 1, mem, {}).b0.out, 25);
+  assert.equal(L.evaluate(c, 0, 2, mem, {}).b0.out, 50);
+  // věty
+  const t = (act, level) => L.sentenceText({ type: "time", start: 480, end: 600, target: "b0", act, level }, c);
+  assert.equal(t("pwm", 40), "Každý den od 08:00 do 10:00 posuň Posuv na 40 %.");
+  assert.equal(t("off"), "Každý den od 08:00 do 10:00 vrať Posuv na nulu.");
+  // meze
+  const bad = cfg(Object.assign(preset("stepper"), { stepCount: 1, speed: 1e9, accel: 0, relax: true }));
+  L.validate(bad);
+  assert.deepEqual([bad.blocks[0].stepCount, bad.blocks[0].speed, bad.blocks[0].accel, bad.blocks[0].relax], [10, 10000, 10, false], "relax bez EN nejde");
+}
+
 function ruleFromSentence(s) {
   const r = L.applySentence({}, Object.assign(L.defaultSentence(s.type), s));
   return r;

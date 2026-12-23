@@ -791,6 +791,7 @@ button:disabled { opacity: .4; cursor: default; }
 .ntfy-box { margin: 12px 0; padding: 12px 14px; border-radius: 16px; background: #132a1f; border: 1px solid #2fa36b; }
 .ntfy-box ol { margin: 0; padding-left: 20px; line-height: 1.6; }
 svg.servo-dial { width: 100%; max-width: 150px; aspect-ratio: 200 / 108; height: auto; flex: none; display: block; margin: 6px auto -4px; }
+svg.step-axis { width: 100%; max-width: 320px; height: 34px; flex: none; display: block; }
 svg.motor-rotor { width: 64px; height: 64px; flex: none; }
 svg.motor-rotor .blades { transform-origin: 32px 32px; animation: motor-spin 1s linear infinite; animation-play-state: paused; }
 @keyframes motor-spin { to { transform: rotate(360deg); } }
@@ -1104,7 +1105,7 @@ function pinBusy(block, pin) {
     if (!b || b.id === block.id) return false;
     const role = pinRole(b);
     if (role === "none") return false;
-    const hit = Number(b.pin) === Number(pin) || ((role === "i2c" || role === "dual") && Number(b.pin2) === Number(pin));
+    const hit = Number(b.pin) === Number(pin) || ((role === "i2c" || role === "dual") && Number(b.pin2) === Number(pin)) || extraPins(b).includes(Number(pin));
     if (!hit) return false;
     if (mine === "i2c" && role === "i2c") return false;
     if (mine === "dht" && role === "dht" && b.source === block.source) return false;
@@ -1437,6 +1438,8 @@ function cardHtml(block, free) {
     body = coverCardBody(block, look);
   } else if (block.kind === "motor") {
     body = motorCardBody(block, look);
+  } else if (block.kind === "stepper") {
+    body = stepperCardBody(block, look);
   } else if (block.kind === "rule") {
     body = rulePicture(block);
   } else if (block.kind === "pwm_group") {
@@ -1614,8 +1617,8 @@ function sclBusy(block, pin) {
     const role = pinRole(b);
     if (role === "none") return false;
     if (role === "i2c") return pinRole(block) !== "i2c" && (Number(b.pin) === Number(pin) || Number(b.pin2) === Number(pin));
-    return Number(b.pin) === Number(pin) || (role === "dual" && Number(b.pin2) === Number(pin));
-  });
+    return Number(b.pin) === Number(pin) || (role === "dual" && Number(b.pin2) === Number(pin)) || extraPins(b).includes(Number(pin));
+  }) || extraPins(block).includes(Number(pin));
 }
 function isBoardRgbBlock(block) { return !!block && (block.kind === "board_rgb" || block.kind === "pixel_strip"); }
 function rgbEffectLabel(fx) {
@@ -1690,7 +1693,7 @@ function pinSelect(block) {
   }
   const role = pinRole(block);
   const spec = sensorSpec(block);
-  const dualLabel = block.kind === "motor" ? (block.mode === "pwmdir" ? "PWM" : "IN1") : block.kind === "cover" ? "Relé NAHORU" : block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
+  const dualLabel = block.kind === "stepper" ? "STEP (krok)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "PWM" : "IN1") : block.kind === "cover" ? "Relé NAHORU" : block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
   const label = role === "i2c" ? "SDA" : role === "dual" ? dualLabel : "Pin";
   const help = role === "i2c" ? "i2c" : (spec && spec.bus === "analog") ? "analog" : "pin";
   return '<label>' + lab(label, help) + '<select data-field="pin" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin") + "</select></label>";
@@ -1698,7 +1701,7 @@ function pinSelect(block) {
 function sclSelect(block) {
   const role = pinRole(block);
   if (role !== "i2c" && role !== "dual") return "";
-  const label = role === "i2c" ? "SCL" : block.kind === "motor" ? (block.mode === "pwmdir" ? "DIR (směr)" : "IN2") : block.kind === "cover" ? "Relé DOLŮ" : block.source === "hx711" ? "SCK (takt)" : "Echo";
+  const label = role === "i2c" ? "SCL" : block.kind === "stepper" ? "DIR (směr)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "DIR (směr)" : "IN2") : block.kind === "cover" ? "Relé DOLŮ" : block.source === "hx711" ? "SCK (takt)" : "Echo";
   return '<label>' + label + '<select data-field="pin2" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin2") + "</select></label>";
 }
 function sensorFields(block) {
@@ -2795,6 +2798,8 @@ function editHtml() {
     extra = buzzEditorHtml(block);
   } else if (block.kind === "motor") {
     extra = motorEditorHtml(block);
+  } else if (block.kind === "stepper") {
+    extra = stepperEditorHtml(block);
   } else if (block.kind === "doser") {
     extra = expanderSelectHtml(block) +
       (!block.expanderId ? pinSelect(block) : "") +
@@ -3223,6 +3228,74 @@ function buzzEditorHtml(block) {
     '<button type="button" data-act="buzz-test" data-id="' + id + '">♪ Zkusit</button>' +
     '<p class="muted">V automatizaci vyber větu a „spusť ' + esc(block.name) + "“.</p>";
 }
+function stepperCardBody(block, look) {
+  const id = esc(block.id);
+  const set = Math.round(Number(block.manualValue) || 0);
+  const home = Number(block.pin4) >= 0;
+  const btns = '<div class="cover-btns">' +
+    '<button type="button" data-act="cover-cmd" data-cmd="' + (home ? "home" : "goto") + '" data-val="0" data-id="' + id + '" title="' + (home ? "Najet na koncák nuly" : "Na nulu") + '">⌂</button>' +
+    '<button type="button" data-act="cover-cmd" data-cmd="stop" data-id="' + id + '" title="Zastavit">■</button>' +
+    '<button type="button" data-act="cover-cmd" data-cmd="goto" data-val="100" data-id="' + id + '" title="Na konec">⇥</button></div>';
+  const state1 = '<div class="cover-state" data-live="step-state:' + id + '">—</div>';
+  if (look === "kompakt") return '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong data-live="step-pct:' + id + '">—</strong>' + state1 + "</div>" + btns;
+  const num = '<div class="inline"><div class="num" data-live="step-pct:' + id + '">—</div>' + state1 + "</div>";
+  const slider = '<input type="range" data-field="cover-pos" data-id="' + id + '" min="0" max="100" step="1" value="' + set + '" aria-label="Kam posunout">';
+  if (look === "posuvnik") return num + slider + btns;
+  const axis = '<svg class="step-axis" viewBox="0 0 220 34" aria-hidden="true">' +
+    '<rect x="6" y="15" width="208" height="5" rx="2" fill="#2E2E2C"/>' +
+    (home ? '<rect x="1" y="8" width="4" height="19" fill="#FF8A7A"/>' : "") +
+    '<g data-step-car="' + id + '"><rect x="6" y="6" width="24" height="22" rx="3" fill="#FFB547"/></g>' +
+    '<circle data-step-goal="' + id + '" cx="18" cy="31" r="2.5" fill="#7DD3A0"/></svg>';
+  return num + axis + slider + btns;
+}
+function paintStepper(block, live) {
+  const id = block.id;
+  const pos = live && live.out != null ? Number(live.out) : null;
+  document.querySelectorAll('[data-live="step-pct:' + id + '"]').forEach((el) => { el.textContent = pos == null ? "—" : Math.round(pos) + " %"; });
+  let txt = "—";
+  if (pos != null) {
+    txt = live.homing === 1 ? "⌂ hledá nulu…" : live.homing === -1 ? "⚠ nenašel koncák" : live.homed === false ? "neví, kde je — najeď na nulu" : live.output ? "jede" : "stojí";
+  }
+  document.querySelectorAll('[data-live="step-state:' + id + '"]').forEach((el) => { el.textContent = txt; });
+  const tgt = live && live.target != null ? Number(live.target) : Number(block.manualValue) || 0;
+  if (pos != null) document.querySelectorAll('[data-step-car="' + id + '"]').forEach((g) => { g.setAttribute("transform", "translate(" + (clamp(pos, 0, 100) * 1.84).toFixed(1) + " 0)"); });
+  document.querySelectorAll('[data-step-goal="' + id + '"]').forEach((c) => { c.setAttribute("cx", (18 + clamp(tgt, 0, 100) * 1.84).toFixed(1)); });
+  const set = Math.round(Number(block.manualValue) || 0);
+  document.querySelectorAll('input[data-field="cover-pos"][data-id="' + id + '"]').forEach((el) => { if (document.activeElement !== el) el.value = set; });
+}
+function extraPinSelect(block, field, label, help) {
+  const cur = Number(block[field]);
+  const other = field === "pin3" ? Number(block.pin4) : Number(block.pin3);
+  const opts = '<option value="-1"' + (cur < 0 ? " selected" : "") + ">— nepoužito —</option>" + USABLE.map((p) => {
+    const used = pinBusy(block, p) || p === Number(block.pin) || p === Number(block.pin2) || p === other;
+    return '<option value="' + p + '"' + (cur === p ? " selected" : "") + (used && cur !== p ? " disabled" : "") + ">GPIO " + p + (used && cur !== p ? " · obsazeno" : "") + "</option>";
+  }).join("");
+  return "<label>" + label + " " + helpDot(help) + '<select data-field="' + field + '" data-id="' + esc(block.id) + '">' + opts + "</select></label>";
+}
+function stepperEditorHtml(block) {
+  const id = esc(block.id);
+  const total = Number(block.stepCount) || 3200;
+  const turns = Math.round(total / 3200 * 100) / 100;
+  return sclSelect(block) +
+    extraPinSelect(block, "pin3", "EN (zapnutí driveru)", "stepper.en") +
+    extraPinSelect(block, "pin4", "Koncák nuly", "stepper.home") +
+    '<div class="servo-test">' + stepperCardBody(block, "osa") + "</div>" +
+    '<div class="cover-btns"><button type="button" data-act="cover-cmd" data-cmd="zero" data-id="' + id + '">📍 Tady je nula</button>' +
+    (Number(block.pin4) >= 0 ? '<button type="button" data-act="cover-cmd" data-cmd="home" data-id="' + id + '">⌂ Najet na koncák</button>' : "") + "</div>" +
+    "<h3>Dráha " + helpDot("stepper.steps") + "</h3>" +
+    '<div class="inline">' +
+    '<label>Kroků/otáčku <input type="number" data-field="step-spr" data-id="' + id + '" value="200" min="1" step="1"></label>' +
+    '<label>Mikrokrok <select data-field="step-micro" data-id="' + id + '">' + [1, 2, 4, 8, 16, 32].map((m) => '<option value="' + m + '"' + (m === 16 ? " selected" : "") + ">" + m + "×</option>").join("") + "</select></label>" +
+    '<label>Otáček <input type="number" data-field="step-turns" data-id="' + id + '" value="' + turns + '" min="0.01" step="0.01"></label></div>' +
+    '<p class="muted">Celá dráha = <b data-live="step-total:' + id + '">' + total.toLocaleString("cs-CZ") + "</b> kroků. Nebo zadej přímo:</p>" +
+    numField(block, "stepCount", "Kroků na celou dráhu", "1", "10", "1000000") +
+    "<h3>Rychlost " + helpDot("stepper.speed") + "</h3>" +
+    numField(block, "speed", "Nejvyšší rychlost (kroků/s)", "10", "10", "10000") +
+    numField(block, "accel", "Rozjezd a brzdění (kroků/s²)", "10", "10", "50000") +
+    '<label class="inline"><input type="checkbox" data-field="invert" data-id="' + id + '"' + (block.invert ? " checked" : "") + "> Obrátit směr</label>" +
+    (Number(block.pin3) >= 0 ? '<label class="inline"><input type="checkbox" data-field="relax" data-id="' + id + '"' + (block.relax ? " checked" : "") + "> V klidu vypnout proud (nehřeje se, ale nedrží)</label>" : "") +
+    '<p class="muted">V automatizaci: „posuň ' + esc(block.name) + " na 40 %“.</p>";
+}
 function motorText(v) {
   v = Math.round(Number(v) || 0);
   return v === 0 ? "stojí" : v > 0 ? "▶ " + v + " %" : "◀ " + -v + " %";
@@ -3275,10 +3348,10 @@ function motorEditorHtml(block) {
 async function motionCmd(block, cmd, value) {
   if (!block) return;
   const live = (state.blocks && state.blocks[block.id]) || {};
-  const v = cmd === "open" ? 100 : cmd === "close" ? 0 : cmd === "stop" ? (block.kind === "motor" ? 0 : Math.round(Number(live.out) || 0)) : clamp(Number(value) || 0, motionMin(block), 100);
+  const v = cmd === "open" ? 100 : cmd === "close" || cmd === "home" || cmd === "zero" ? 0 : cmd === "stop" ? (block.kind === "motor" ? 0 : Math.round(Number(live.out) || 0)) : clamp(Number(value) || 0, motionMin(block), 100);
   block.manualValue = v;
   if (HOST || DEMO) {
-    if (cmd === "stop" && block.kind !== "motor" && thermoMem["mo:" + block.id]) thermoMem["mo:" + block.id].pos = v;
+    if ((cmd === "stop" || cmd === "zero") && block.kind !== "motor" && thermoMem["mo:" + block.id]) thermoMem["mo:" + block.id].pos = v;
     scheduleSave();
     recomputeHost();
     paintLive();
@@ -3339,7 +3412,7 @@ function coverEditorHtml(block) {
     '<label class="inline"><input type="checkbox" data-field="activeLow" data-id="' + id + '"' + (block.activeLow ? " checked" : "") + "> Relé spíná nízkou úrovní (modul s „L“ jumperem)</label>" +
     '<p class="muted">V automatizaci vyber větu a „otevři / zavři / nastav na … %“.</p>';
 }
-const MOTION_NUM_FIELDS = ["angleMin", "angleMax", "rangeDeg", "usMin", "usMax", "speed", "travel"];
+const MOTION_NUM_FIELDS = ["angleMin", "angleMax", "rangeDeg", "usMin", "usMax", "speed", "travel", "stepCount", "accel"];
 /** Bod na půlkruhu ciferníku: f = 0 vlevo, 1 vpravo. */
 function dialPt(f, r) {
   const a = Math.PI * (1 - f);
@@ -3429,6 +3502,10 @@ function pinUses(block) {
   const l2 = role === "i2c" ? "SCL" : w2 ? w2.label : "druhý pin";
   if (p1 >= 0) out.push({ gpio: p1, label: l1, color: w1 ? w1.color : "" });
   if ((role === "i2c" || role === "dual" || w2) && p2 >= 0 && p2 !== p1) out.push({ gpio: p2, label: l2, color: w2 ? w2.color : "" });
+  for (const f of ["pin3", "pin4"]) {
+    const wx = find(f);
+    if (wx && Number(block[f]) >= 0) out.push({ gpio: Number(block[f]), label: wx.label, color: wx.color });
+  }
   return out;
 }
 /** Co to je za věc, krátce: „Teploměr DS18B20“, „Relé modul“… */
@@ -3744,6 +3821,7 @@ function paintLive() {
     if (block.kind === "servo") paintServo(block, live);
     if (block.kind === "cover") paintCover(block, live);
     if (block.kind === "motor") paintMotor(block, live);
+    if (block.kind === "stepper") paintStepper(block, live);
     if (block.kind === "buzzer") document.querySelectorAll('[data-live="buzz:' + id + '"]').forEach((el) => { el.textContent = live.output ? "♪ Pípá" : "Ticho"; });
     if (isPulseOut(block)) document.querySelectorAll('[data-live="pulse:' + id + '"]').forEach((el) => { el.textContent = live.output ? "sepnuto!" : "čeká"; });
     if (block.kind === "thermostat") {
@@ -3975,10 +4053,24 @@ function onField(ev) {
     scheduleSave();
     return;
   }
+  if (field === "pin3" || field === "pin4") {
+    const pin = Number(el.value);
+    const other = field === "pin3" ? Number(block.pin4) : Number(block.pin3);
+    if (pin >= 0 && (pinBusy(block, pin) || !USABLE.includes(pin) || pin === Number(block.pin) || pin === Number(block.pin2) || pin === other)) {
+      toast("Tento pin nelze použít.");
+      render();
+      return;
+    }
+    block[field] = pin;
+    normalizeStepper(block);
+    scheduleSave();
+    render();
+    return;
+  }
   if (field === "pin" || field === "pin2") {
     const pin = Number(el.value);
     const busy = field === "pin2" ? sclBusy(block, pin) : pinBusy(block, pin);
-    if (busy || !USABLE.includes(pin) || ((pinRole(block) === "i2c" || pinRole(block) === "dual") && field === "pin" && pin === Number(block.pin2)) || (field === "pin2" && pin === Number(block.pin))) {
+    if (busy || extraPins(block).includes(pin) || !USABLE.includes(pin) || ((pinRole(block) === "i2c" || pinRole(block) === "dual") && field === "pin" && pin === Number(block.pin2)) || (field === "pin2" && pin === Number(block.pin))) {
       toast("Tento pin nelze použít.");
       render();
       return;
@@ -4006,6 +4098,18 @@ function onField(ev) {
     block.freq = Number(el.value);
     if (ev.type === "change") { normalizeBuzzer(block); render(); buzzTest(block, true); }
     scheduleSave();
+    return;
+  }
+  if (field === "step-spr" || field === "step-micro" || field === "step-turns") {
+    const q = (f) => Number((document.querySelector('[data-field="' + f + '"][data-id="' + block.id + '"]') || {}).value) || 0;
+    const total = Math.round(q("step-spr") * q("step-micro") * q("step-turns"));
+    if (total >= 10) {
+      block.stepCount = total;
+      normalizeStepper(block);
+      document.querySelectorAll('[data-live="step-total:' + block.id + '"]').forEach((x) => { x.textContent = block.stepCount.toLocaleString("cs-CZ"); });
+      scheduleSave();
+    }
+    if (ev.type === "change") render();
     return;
   }
   if (field === "motor-speed") {
@@ -4036,6 +4140,7 @@ function onField(ev) {
       if (block.kind === "servo") normalizeServo(block);
       if (block.kind === "cover") normalizeCover(block);
       if (block.kind === "motor") normalizeMotor(block);
+      if (block.kind === "stepper") normalizeStepper(block);
       render();
     }
     scheduleSave();
@@ -5687,6 +5792,10 @@ async function poll() {
  * Texty jsou v HELP — klíč = co se vysvětluje.
  * =================================================================== */
 const HELP = {
+  "stepper.steps": { t: "Kroků na celou dráhu", b: "<p>Krokový motor se točí po malých krocích. Běžný motor má <b>200 kroků na otáčku</b>, driver je dělí ještě na mikrokroky (A4988 typicky 16, TMC2208 8 nebo 16).</p><p>Celá dráha 0 → 100 % = kroky na otáčku × mikrokrok × počet otáček. Kalkulačka to spočítá.</p>", ex: "Šroub se stoupáním 8 mm, dráha 200 mm = 25 otáček → 200 × 16 × 25 = 80 000 kroků." },
+  "stepper.speed": { t: "Rychlost a rozjezd", b: "<p><b>Nejvyšší rychlost</b> v krocích za sekundu (deska zvládne až 10 000). <b>Rozjezd</b> říká, jak prudce zrychluje a brzdí.</p><p>Když motor při rozjezdu jen zabzučí a netočí se (ztrácí kroky), sniž rozjezd nebo rychlost.</p>" },
+  "stepper.home": { t: "Koncák nuly", b: "<p>Krokový motor neví, kde je — počítá jen kroky. <b>Koncový spínač</b> na začátku dráhy mu po zapnutí ukáže nulu: deska pomalu jede dolů, dokud spínač necvakne.</p><p>Bez koncáku dojeď ručně na začátek a klikni na <b>„Tady je nula“</b>. Deska si pak pamatuje polohu z kroků.</p>" },
+  "stepper.en": { t: "EN — vypnout proud v klidu", b: "<p>Pin EN driveru motor zapíná (LOW) a vypíná (HIGH). Když motor stojí, může se vypnout — nehřeje se, ale <b>nedrží polohu</b> (jde rukou otočit).</p><p>Nepoužitý EN nech na driveru spojený s GND (motor je pořád zapnutý).</p>" },
   "motor.driver": { t: "Jaký driver?", b: "<p>Motor potřebuje <b>driver (H-můstek)</b> — deska sama motor neutáhne.</p><p><b>IN1 + IN2</b>: L298N, DRV8833, L9110, TB6612 (ten s PWMA nahoře na 3V3). Deska posílá rychlost na jeden ze dvou vstupů podle směru.</p><p><b>PWM + DIR</b>: Cytron MD10C, MDD10A a podobné. Jeden pin rychlost, druhý směr.</p>" },
   "motor.ramp": { t: "Rozjezd", b: "<p>Za kolik sekund se motor rozjede z nuly na plno. Plynulý rozjezd šetří převody, baterii i driver.</p><p>Při změně směru motor vždy nejdřív zpomalí na nulu a chvilku počká.</p>", ex: "Čerpadlo 0,5 s, vozítko 1–2 s, těžká vrata 3 s." },
   "motor.freq": { t: "Frekvence PWM", b: "<p>Jak rychle deska spíná motor. <b>L298N</b> chce 1 000 Hz. <b>DRV8833 / TB6612</b> zvládnou 20 000 Hz — pak motor nepíská.</p><p>Když motor při malých otáčkách jen bzučí a netočí se, zkus nižší frekvenci.</p>" },
@@ -5871,6 +5980,7 @@ function blockWhat(block) {
     cover: "Roleta / žaluzie: dvě relé (nahoru a dolů), otevře na zvolená procenta.",
     buzzer: "Bzučák: pípne, zahraje ding-dong nebo spustí poplach z automatizace.",
     motor: "DC motor: točí dopředu i dozadu nastavenou rychlostí, rozjíždí se plynule.",
+    stepper: "Krokový motor: přesně najede na zadané místo dráhy (0–100 %), umí najet na nulu.",
     schedule: "Plán: v určitých časech „platí“, jinak „neplatí“. Použiješ v automatizacích.",
     pwm_group: "Skupina světel: více kanálů v jedné kartě.",
     board_rgb: "Barevná LED přímo na desce — signalizace stavu.",
@@ -6195,6 +6305,7 @@ function sentenceEditor(rule) {
     : isPulseOut(tgt) ? [["on", "cvakni"]]
     : tgt && tgt.kind === "buzzer" ? [["on", "spusť"]]
     : tgt && tgt.kind === "motor" ? [["pwm", "roztoč"], ["off", "zastav"]]
+    : tgt && tgt.kind === "stepper" ? [["pwm", "posuň na"], ["on", "posuň na konec"], ["off", "vrať na nulu"]]
     : tgt && tgt.kind === "cover" ? [["on", "otevři"], ["off", "zavři"], ["pwm", "nastav na"]]
     : tgt && (tgt.kind === "pwm_curve" || tgt.kind === "pwm_map") ? [["on", "zapni"], ["pwm", "nastav na"], ["off", "vypni"]]
     : [["on", "zapni"], ["off", "vypni"]];
@@ -6287,6 +6398,7 @@ function onSentenceField(field, el, rule) {
     const b = blockById(s.target);
     if (b && b.kind === "notify") { s.act = "on"; s.maxMin = 0; }
     if (b && b.kind === "servo") { s.act = "pwm"; if (!(Number(s.level) > 0)) s.level = 100; }
+    else if (b && b.kind === "stepper") { if (s.act !== "on" && s.act !== "off") { s.act = "pwm"; if (!(Number(s.level) > 0)) s.level = 50; } }
     else if (b && b.kind === "motor") { if (s.act !== "off") { s.act = "pwm"; if (!Number(s.level)) s.level = 60; } }
     else if (isPulseOut(b) || (b && b.kind === "buzzer")) { s.act = "on"; s.holdMin = 0; }
     else if (b && s.act === "pwm" && !isLevelOut(b)) s.act = "on";
@@ -6454,7 +6566,7 @@ function historyBox(block) {
  * Minulost pásu bere z historie desky (/api/history, 5min body, výstupy v %).
  * Budoucnost kreslí jen u věcí, které jdou podle času (křivka, časový spínač) — světlejší = plán. */
 const DECK_SENSORS = ["sensor", "temperature", "analog_channel"];
-const DECK_OUTS = ["digital_out", "digital_schedule", "thermostat", "pwm_curve", "pwm_map", "servo", "cover", "buzzer", "motor"];
+const DECK_OUTS = ["digital_out", "digital_schedule", "thermostat", "pwm_curve", "pwm_map", "servo", "cover", "buzzer", "motor", "stepper"];
 /** Výstup s plynulou úrovní 0–100 % (stmívač, servo, roleta…). */
 function isLevelOut(b) { return !!b && (b.kind === "pwm_curve" || b.kind === "pwm_map" || isMotionKind(b)); }
 const deck = { hist: {}, loadedAt: 0, loading: false, prev: {}, log: [], paintedMin: -1, dayKey: "" };
@@ -6506,6 +6618,7 @@ function deckBtnText(block) {
   if (block.kind === "servo") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(servoAngle(block, live.out)) + "°"), on: !!live.output };
   if (isPulseOut(block)) return { t: block.name + " · cvaknout", on: !!live.output };
   if (block.kind === "buzzer") return { t: block.name + " · ♪ zkusit", on: !!live.output };
+  if (block.kind === "stepper") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: !!live.output };
   if (block.kind === "motor") return { t: block.name + " · " + (live.out == null ? "—" : motorText(live.out)), on: !!live.output };
   if (block.kind === "cover") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: !!live.output };
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: Number(live.out) > 0 };

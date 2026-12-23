@@ -11,6 +11,10 @@ void motionAction(const Block &b, const Act &a);
 float motionPos(const String &id);        // poloha 0–100 %
 bool motionMoving(const String &id);
 float motionTarget(const String &id);
+// krokový motor
+void stepRebind();                      // po buzzRebind
+bool stepHomed(const String &id);       // ví, kde je
+int stepHoming(const String &id);       // 1 hledá nulu, −1 nenašel koncák, 0 nic
 // bzučák
 void buzzRebind();                      // po motionRebind (sdílí kanály LEDC)
 void buzzFast(uint32_t now);

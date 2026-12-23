@@ -68,6 +68,11 @@ export const LOOKS = {
   buzzer: [
     { id: "kompakt", name: "Kompakt" }
   ],
+  stepper: [
+    { id: "osa", name: "Osa" },
+    { id: "posuvnik", name: "Posuvník" },
+    { id: "kompakt", name: "Kompakt" }
+  ],
   motor: [
     { id: "vrtule", name: "Vrtule" },
     { id: "posuvnik", name: "Posuvník" },
@@ -87,7 +92,27 @@ export const LOOKS = {
 
 /* ---------- v3.1 Pohyb: servo, roleta, motory ---------- */
 /** Druhy, které řídí firmware motion.cpp. Poloha/výkon je 0–100 %. */
-export const MOTION_KINDS = new Set(["servo", "cover", "motor"]);
+export const MOTION_KINDS = new Set(["servo", "cover", "motor", "stepper"]);
+/** Další vlastní piny prvku navíc k pin/pin2 (krokový motor: EN, koncák nuly). */
+export function extraPins(b) {
+  if (!b || b.kind !== "stepper") return [];
+  return [Number(b.pin3), Number(b.pin4)].filter((p) => Number.isFinite(p) && p >= 0);
+}
+/** Krokový motor: kroky na celou dráhu, rychlost (kroků/s), zrychlení (kroků/s²). */
+export function normalizeStepper(b) {
+  const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);
+  b.stepCount = Math.round(clamp(num(b.stepCount, 3200), 10, 1000000));
+  b.speed = Math.round(clamp(num(b.speed, 800), 10, 10000));
+  b.accel = Math.round(clamp(num(b.accel, 1600), 10, 50000));
+  b.pin3 = Math.round(num(b.pin3, -1));
+  b.pin4 = Math.round(num(b.pin4, -1));
+  if (b.pin3 < 0) b.pin3 = -1;
+  if (b.pin4 < 0) b.pin4 = -1;
+  b.relax = !!b.relax && b.pin3 >= 0;
+  b.invert = !!b.invert;
+  b.manualValue = clamp(Number(b.manualValue) || 0, 0, 100);
+  return b;
+}
 /** Rozsah hodnoty pohybu: motor −100…100 % (záporné = dozadu), ostatní 0…100 %. */
 export function motionMin(b) { return b && b.kind === "motor" ? -100 : 0; }
 /** DC motor: driver in1in2 (L298N, DRV8833, L9110) nebo pwmdir (PWM + směr), rozjezd 0–30 s. */
@@ -652,6 +677,13 @@ export const PRESETS = [
     block: { kind: "digital_out", name: "Vrata", appearance: "spinac", pin: 5, on: false, activeLow: false, pulseMs: 500 }
   },
   {
+    id: "stepper",
+    group: "Pohyb",
+    name: "Krokový motor (A4988 / TMC2208)",
+    text: "Přesný posuv na zadané místo — šoupátko, posuvná osa, dávkovač. Volitelně najede na koncák nuly.",
+    block: { kind: "stepper", name: "Posuv", appearance: "osa", pin: 15, pin2: 16, pin3: -1, pin4: -1, stepCount: 3200, speed: 800, accel: 1600, manualValue: 0, relax: false, invert: false }
+  },
+  {
     id: "motor",
     group: "Pohyb",
     name: "DC motor (H-můstek)",
@@ -965,6 +997,11 @@ const W = {
     { label: "nožička 1", to: "pin", color: "#30c48d" },
     { label: "nožička 2", to: "GND", color: "#3b3f46" }
   ],
+  stepper: [
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "STEP", to: "pin", color: "#30c48d" },
+    { label: "DIR", to: "pin2", color: "#8AB4FF" }
+  ],
   motor: [
     { label: "GND", to: "GND", color: "#3b3f46" },
     { label: "IN1", to: "pin", color: "#30c48d" },
@@ -1098,6 +1135,12 @@ export function wiringFor(block) {
   } else if (block.kind === "i2c_expander" || block.kind === "ads1115") {
     wires = W.i2c;
     title = block.kind === "ads1115" ? "ADS1115" : "Expandér";
+  } else if (block.kind === "stepper") {
+    wires = W.stepper.slice();
+    if (Number(block.pin3) >= 0) wires.push({ label: "EN (zapnout)", to: "pin3", color: "#FFB547" });
+    if (Number(block.pin4) >= 0) wires.push({ label: "Koncák nuly", to: "pin4", color: "#FF8A7A" });
+    title = "Driver krokového motoru (A4988, DRV8825, TMC2208)";
+    notes = ["Motor (4 dráty, dvě cívky) jde do 1A 1B 2A 2B driveru. Cívku najdeš multimetrem — dva dráty s malým odporem patří k sobě.", "Driver potřebuje napájení motoru 8–35 V (VMOT + GND) a logiku 3,3 V z desky (VDD). Bez kondenzátoru 100 µF u VMOT se driver může zničit.", "Na driveru nastav trimrem proud podle motoru — jinak se motor přehřívá nebo ztrácí kroky.", "Koncák nuly: mikrospínač mezi pin a GND (deska si zapne vnitřní pull-up)."];
   } else if (block.kind === "motor") {
     wires = block.mode === "pwmdir" ? W.motorDir : W.motor;
     title = block.mode === "pwmdir" ? "Driver s PWM a DIR (Cytron, BTS7960…)" : "H-můstek (L298N, DRV8833, L9110)";
@@ -1127,6 +1170,7 @@ export function wiringFor(block) {
     let toText = w.to;
     if (w.to === "pin") toText = pin >= 0 ? "GPIO " + pin : "pin";
     else if (w.to === "pin2") toText = pin2 >= 0 ? "GPIO " + pin2 : "druhý pin";
+    else if (w.to === "pin3" || w.to === "pin4") toText = Number(block[w.to]) >= 0 ? "GPIO " + Number(block[w.to]) : "nepoužito";
     return { ...w, toText };
   });
   return { title, wires: out, notes };
@@ -1658,7 +1702,7 @@ export function pinRole(block) {
   if (!block) return "none";
   if (block.kind === "rule" || block.kind === "pwm_group" || block.kind === "schedule" || block.kind === "analog_channel" || block.kind === "notify") return "none";
   if (block.kind === "board_rgb") return "exclusive";
-  if (block.kind === "cover" || block.kind === "motor") return "dual";
+  if (block.kind === "cover" || block.kind === "motor" || block.kind === "stepper") return "dual";
   if (block.kind === "pixel_strip") return "exclusive";
   if (block.kind === "binary_sensor") return "exclusive";
   if (block.kind === "i2c_bus" || block.kind === "ads1115") return "i2c";
@@ -1989,6 +2033,7 @@ export function validate(config) {
     if (b.kind === "cover") normalizeCover(b);
     if (b.kind === "buzzer") normalizeBuzzer(b);
     if (b.kind === "motor") normalizeMotor(b);
+    if (b.kind === "stepper") normalizeStepper(b);
     if (b.kind === "digital_out") { if (clampPulseMs(b.pulseMs)) b.pulseMs = clampPulseMs(b.pulseMs); else delete b.pulseMs; }
     if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
       b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));
@@ -2021,6 +2066,12 @@ export function validate(config) {
       } else if (exclusive.has(pin)) {
         return "GPIO " + pin + " je u „" + exclusive.get(pin) + "“ i u „" + b.name + "“.";
       } else exclusive.set(pin, b.name);
+    }
+    for (const p of extraPins(b)) {
+      if (!USABLE.includes(p)) return "GPIO " + p + " u „" + b.name + "“ nelze použít.";
+      if (p === Number(b.pin) || p === Number(b.pin2)) return "„" + b.name + "“ má jeden pin dvakrát.";
+      if (exclusive.has(p)) return "GPIO " + p + " je u „" + exclusive.get(p) + "“ i u „" + b.name + "“.";
+      exclusive.set(p, b.name);
     }
     if (b.kind === "thermostat") {
       const src = config.blocks.find((x) => x.id === b.input && isTempSource(x));
@@ -2335,6 +2386,7 @@ function motionSim(config, out, memory, simSeconds) {
       if (Number(b.speed) > 0 && span >= 1) pctPerSec = Number(b.speed) / span * 100;
     }
     if (b.kind === "cover") pctPerSec = 100 / clamp(Number(b.travel) || 20, 2, 300);
+    if (b.kind === "stepper") pctPerSec = clamp(Number(b.speed) || 800, 10, 10000) / clamp(Number(b.stepCount) || 3200, 10, 1000000) * 100;
     const diff = target - mm.pos;
     const step = pctPerSec * dt;
     mm.pos = Math.abs(diff) <= step ? target : mm.pos + Math.sign(diff) * step;
@@ -2927,6 +2979,7 @@ export function sentenceText(s, config) {
   if (tgt && tgt.kind === "notify") doIt = "pošli zprávu „" + tgtName + "“";
   else if (isPulseOut(tgt)) doIt = "cvakni " + tgtName;
   else if (tgt && tgt.kind === "buzzer") doIt = "spusť " + tgtName + " (" + buzzPattern(tgt).name.toLowerCase() + ")";
+  else if (tgt && tgt.kind === "stepper") doIt = s.act === "off" ? "vrať " + tgtName + " na nulu" : s.act === "on" ? "posuň " + tgtName + " na konec" : "posuň " + tgtName + " na " + fmtNum(s.level) + " %";
   else if (tgt && tgt.kind === "motor") doIt = s.act === "off" || (s.act === "pwm" && !Number(s.level)) ? "zastav " + tgtName : s.act === "on" ? "roztoč " + tgtName + " naplno" : Number(s.level) < 0 ? "roztoč " + tgtName + " dozadu na " + fmtNum(-Number(s.level)) + " %" : "roztoč " + tgtName + " dopředu na " + fmtNum(s.level) + " %";
   else if (tgt && tgt.kind === "cover") doIt = s.act === "off" ? "zavři " + tgtName : s.act === "pwm" ? "nastav " + tgtName + " na " + fmtNum(s.level) + " %" : "otevři " + tgtName;
   else if (tgt && tgt.kind === "servo") doIt = "natoč " + tgtName + " na " + fmtNum(Math.round(servoAngle(tgt, s.act === "off" ? 0 : s.act === "on" ? 100 : s.level))) + "°";

@@ -319,6 +319,8 @@ static void coverNewTarget(MotionMem &m, float want) {
   }
 }
 
+static void stepperStep(const Block &b, MotionMem &m, uint32_t now);
+
 void motionFast(uint32_t now) {
   static uint32_t last = 0;
   if (now - last < 10) return;
@@ -331,6 +333,7 @@ void motionFast(uint32_t now) {
     if (b.kind == Kind::Servo) servoStep(b, *m, now);
     else if (b.kind == Kind::Cover) coverStep(b, *m, now);
     else if (b.kind == Kind::Motor) motorStep(b, *m, now);
+    else if (b.kind == Kind::Stepper) stepperStep(b, *m, now);
   }
 }
 
@@ -343,6 +346,9 @@ struct PulseMem {
   uint32_t until = 0;
 };
 static PulseMem pulses[8];
+void stepRebind();
+bool stepMoving(const String &id);
+bool stepCommand(Block &b, MotionMem &m, const String &cmd, String &err);
 bool buzzTest(const String &id);
 void buzzFast(uint32_t now);
 
@@ -438,6 +444,7 @@ bool motionMoving(const String &id) {
   const Block *b = blockOf(id);
   if (b && b->kind == Kind::Cover) return m->dir != 0;
   if (b && b->kind == Kind::Motor) return m->pos != 0;
+  if (b && b->kind == Kind::Stepper) return stepMoving(id);
   return fabsf(m->target - m->pos) > 0.05f;
 }
 
@@ -479,6 +486,11 @@ bool motionCommand(const String &id, const String &cmd, float value, String &err
       m->frozen = false;
       requestSave();
       return true;
+    }
+    if (b->kind == Kind::Stepper && (cmd == "home" || cmd == "zero" || cmd == "stop")) {
+      bool ok = stepCommand(*b, *m, cmd, err);
+      if (ok && cmd == "stop") m->frozen = m->lastRuleSet, m->frozenRule = m->lastRuleTarget;
+      return ok;
     }
     if (cmd == "stop" && b->kind == Kind::Motor) {
       b->manualValue = 0;
@@ -682,4 +694,295 @@ bool buzzTest(const String &id) {
   z->start = millis();
   z->testUntil = millis() + 3000;
   return true;
+}
+
+/* ---------- Krokový motor ----------
+ * STEP (pin), DIR (pin2), EN (pin3, nepovinný, LOW = zapnuto), koncový spínač nuly
+ * (pin4, nepovinný, spíná na GND). Kroky generuje časovač 20 kHz (max 10 000 kroků/s),
+ * hlavní smyčka jen řídí rychlost (rozjezd a brzdění) a hlídá koncák. Poloha 0–100 %
+ * = 0…b.steps kroků. S koncákem po startu nejdřív najede na nulu. */
+#include "soc/gpio_struct.h"
+
+struct StepIsr {
+  volatile int pin = -1;
+  volatile uint32_t rate = 0;   // kroků/s
+  volatile uint32_t acc = 0;
+  volatile int32_t pos = 0;
+  volatile int8_t dir = 1;
+  volatile bool high = false;
+  volatile int32_t stopAt = 0;  // dál v tomto směru nekrokuj
+};
+static StepIsr sisr[2];
+static hw_timer_t *stepTimer = nullptr;
+static const uint32_t kStepHz = 20000;
+
+static inline void IRAM_ATTR gpioFast(int pin, bool hi) {
+  if (pin < 32) {
+    if (hi) GPIO.out_w1ts = (1UL << pin);
+    else GPIO.out_w1tc = (1UL << pin);
+  } else {
+    if (hi) GPIO.out1_w1ts.val = (1UL << (pin - 32));
+    else GPIO.out1_w1tc.val = (1UL << (pin - 32));
+  }
+}
+
+static void IRAM_ATTR stepIsr() {
+  for (int i = 0; i < 2; i++) {
+    StepIsr &s = sisr[i];
+    if (s.pin < 0) continue;
+    if (s.high) {
+      gpioFast(s.pin, false);
+      s.high = false;
+      continue;
+    }
+    if (!s.rate) continue;
+    s.acc += s.rate;
+    if (s.acc < kStepHz) continue;
+    s.acc -= kStepHz;
+    if (s.dir > 0 ? s.pos >= s.stopAt : s.pos <= s.stopAt) continue;
+    gpioFast(s.pin, true);
+    s.high = true;
+    s.pos += s.dir;
+  }
+}
+
+struct StepMem {
+  String id;
+  int slot = -1;
+  float v = 0;               // aktuální rychlost (kroků/s, se znaménkem)
+  int32_t keepPos = 0;       // poloha přes přenastavení
+  bool keep = false;
+  bool known = false;        // ví, kde je (najel na nulu / bez koncáku)
+  int homing = 0;            // 1 = hledá koncák
+  int32_t homeStart = 0;
+  bool homeFail = false;
+  uint32_t lastMs = 0, idleSince = 0;
+  bool enOff = false;
+  bool booted = false;
+};
+static StepMem steps_[2];
+
+static StepMem *stepOf(const String &id) {
+  for (auto &s : steps_) if (s.id.length() && s.id == id) return &s;
+  return nullptr;
+}
+
+static bool endstopHit(const Block &b) { return b.pin4 >= 0 && digitalRead(b.pin4) == LOW; }
+
+static void stepEnable(const Block &b, StepMem &s, bool on) {
+  if (b.pin3 < 0) return;
+  if (on == !s.enOff) return;
+  digitalWrite(b.pin3, on ? LOW : HIGH);
+  s.enOff = !on;
+}
+
+void stepRebind() {
+  // zastav a zapamatuj polohy
+  for (auto &s : steps_) {
+    if (!s.id.length()) continue;
+    if (s.slot >= 0) {
+      sisr[s.slot].rate = 0;
+      s.keepPos = sisr[s.slot].pos;
+      s.keep = true;
+      sisr[s.slot].pin = -1;
+    }
+    s.slot = -1;
+    s.v = 0;
+    const Block *b = blockOf(s.id);
+    if (!b || b->kind != Kind::Stepper) s = StepMem();
+  }
+  int slot = 0;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Stepper || b.pin < 0 || b.pin2 < 0) continue;
+    if (slot >= 2) {
+      Serial.printf("Krokovy motor %s: nejvys 2\n", b.name.c_str());
+      continue;
+    }
+    StepMem *s = stepOf(b.id);
+    if (!s) {
+      for (auto &x : steps_) if (!x.id.length()) { x = StepMem(); x.id = b.id; s = &x; break; }
+    }
+    if (!s) continue;
+    pinMode(b.pin, OUTPUT);
+    digitalWrite(b.pin, LOW);
+    pinMode(b.pin2, OUTPUT);
+    if (b.pin3 >= 0) { pinMode(b.pin3, OUTPUT); digitalWrite(b.pin3, LOW); }
+    if (b.pin4 >= 0) pinMode(b.pin4, INPUT_PULLUP);
+    s->enOff = false;
+    s->slot = slot;
+    StepIsr &q = sisr[slot++];
+    q.rate = 0;
+    q.acc = 0;
+    q.high = false;
+    q.pos = s->keep ? s->keepPos : 0;
+    q.dir = 1;
+    q.stopAt = q.pos;
+    q.pin = b.pin;
+  }
+  if (slot && !stepTimer) {
+    stepTimer = timerBegin(1, 80, true);  // 1 MHz
+    timerAttachInterrupt(stepTimer, &stepIsr, true);
+    timerAlarmWrite(stepTimer, 1000000 / kStepHz, true);
+    timerAlarmEnable(stepTimer);
+  }
+}
+
+static void stepSetDir(const Block &b, StepIsr &q, int8_t d) {
+  if (q.dir == d) return;
+  q.rate = 0;
+  digitalWrite(b.pin2, (d > 0) != b.invert ? HIGH : LOW);
+  q.dir = d;
+}
+
+static void stepperStep(const Block &b, MotionMem &m, uint32_t now) {
+  StepMem *s = stepOf(b.id);
+  if (!s || s->slot < 0) return;
+  StepIsr &q = sisr[s->slot];
+  float dt = s->lastMs ? (now - s->lastMs) / 1000.0f : 0;
+  s->lastMs = now;
+  int32_t total = b.stepCount > 0 ? b.stepCount : 1;
+  float vmax = b.speed > 0 ? b.speed : 800;
+  float acc = b.accel > 0 ? b.accel : 1600;
+  if (!s->booted) {
+    s->booted = true;
+    if (b.pin4 < 0) {
+      // bez koncáku: věř poslední uložené poloze
+      if (!s->keep) q.pos = q.stopAt = (int32_t)(b.manualValue / 100.0f * total);
+      s->known = true;
+    } else if (!s->keep) {
+      s->homing = 1;
+      s->homeStart = q.pos;
+    }
+  }
+  int32_t pos = q.pos;
+  // koncák nuly: při jízdě dolů nebo hledání = tady je 0
+  if (b.pin4 >= 0 && q.dir < 0 && endstopHit(b) && (s->homing || q.rate)) {
+    q.rate = 0;
+    s->v = 0;
+    q.pos = 0;
+    pos = 0;
+    q.stopAt = 0;
+    s->known = true;
+    s->homing = 0;
+    s->homeFail = false;
+  }
+  if (s->homing) {
+    // hledej nulu pomalu (třetina rychlosti), nejvýš 1,2× celá dráha
+    stepEnable(b, *s, true);
+    stepSetDir(b, q, -1);
+    q.stopAt = INT32_MIN / 2;
+    if (abs(s->homeStart - pos) > total + total / 5) {
+      q.rate = 0;
+      s->v = 0;
+      s->homing = 0;
+      s->homeFail = true;
+      s->known = false;
+      q.stopAt = pos;
+      return;
+    }
+    float hv = vmax / 3 < 100 ? 100 : vmax / 3;
+    s->v = s->v - acc * dt;
+    if (s->v < -hv) s->v = -hv;
+    q.rate = (uint32_t)(-s->v);
+    m.pos = pos * 100.0f / total;
+    return;
+  }
+  if (!s->known) {
+    q.rate = 0;
+    s->v = 0;
+    m.pos = pos * 100.0f / total;
+    return;
+  }
+  int32_t goal = (int32_t)lroundf(m.target / 100.0f * total);
+  int32_t dist = goal - pos;
+  float v = s->v;
+  if (dist == 0) v = 0;  // je v cíli (časovač dál nekrokuje)
+  else {
+    float want = dist > 0 ? 1 : -1;
+    float brake = sqrtf(2.0f * acc * (float)abs(dist));
+    bool wrongWay = v != 0 && ((v > 0) != (want > 0));
+    if (wrongWay || fabsf(v) > brake) {
+      float nv = fabsf(v) - acc * dt;
+      v = nv <= 0 ? 0 : (v > 0 ? nv : -nv);
+      if (!wrongWay && fabsf(v) < 40) v = want * 40;  // dojeď posledních pár kroků
+    } else {
+      float nv = fabsf(v) + acc * dt;
+      if (nv > vmax) nv = vmax;
+      if (nv < 40) nv = 40;
+      v = want * nv;
+    }
+  }
+  s->v = v;
+  if (v != 0) {
+    stepEnable(b, *s, true);
+    s->idleSince = now;
+    stepSetDir(b, q, v > 0 ? 1 : -1);
+    q.stopAt = (q.dir > 0) == (dist > 0) ? goal : pos;
+    q.rate = (uint32_t)fabsf(v);
+  } else {
+    q.rate = 0;
+    q.stopAt = pos;
+    if (b.relax && now - s->idleSince > 1500) stepEnable(b, *s, false);
+  }
+  m.pos = pos * 100.0f / total;
+}
+
+bool stepHomed(const String &id) {
+  StepMem *s = stepOf(id);
+  return s && s->known;
+}
+int stepHoming(const String &id) {
+  StepMem *s = stepOf(id);
+  if (!s) return 0;
+  return s->homing ? 1 : (s->homeFail ? -1 : 0);
+}
+bool stepMoving(const String &id) {
+  StepMem *s = stepOf(id);
+  return s && s->slot >= 0 && (s->homing || sisr[s->slot].rate > 0);
+}
+bool stepCommand(Block &b, MotionMem &m, const String &cmd, String &err) {
+  StepMem *s = stepOf(b.id);
+  if (!s || s->slot < 0) {
+    err = "Krokový motor není připojený (STEP a DIR).";
+    return false;
+  }
+  StepIsr &q = sisr[s->slot];
+  int32_t total = b.stepCount > 0 ? b.stepCount : 1;
+  if (cmd == "home") {
+    if (b.pin4 < 0) {
+      err = "Bez koncového spínače nejde najet na nulu — použij „Tady je nula“.";
+      return false;
+    }
+    s->homing = 1;
+    s->homeStart = q.pos;
+    s->homeFail = false;
+    return true;
+  }
+  if (cmd == "zero") {
+    q.rate = 0;
+    s->v = 0;
+    q.pos = 0;
+    q.stopAt = 0;
+    s->known = true;
+    s->homing = 0;
+    b.manualValue = 0;
+    m.target = 0;
+    requestSave();
+    return true;
+  }
+  if (cmd == "stop") {
+    // zabrzdi: cíl = kam dojede při brzdění
+    float acc = b.accel > 0 ? b.accel : 1600;
+    float d = s->v * s->v / (2 * acc);
+    int32_t at = q.pos + (int32_t)(s->v > 0 ? d : -d);
+    if (at < 0) at = 0;
+    if (at > total) at = total;
+    s->homing = 0;
+    b.manualValue = roundf(at * 100.0f / total);
+    m.target = at * 100.0f / total;
+    requestSave();
+    return true;
+  }
+  err = "Tenhle prvek příkaz nezná.";
+  return false;
 }

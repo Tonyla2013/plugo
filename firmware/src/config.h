@@ -30,11 +30,12 @@ enum class Kind : uint8_t {
   Servo,    // v3.1: servo motor (poloha 0–100 % mezi mezními úhly)
   Cover,    // v3.1: roleta / žaluzie — relé NAHORU (pin) a DOLŮ (pin2), poloha 0–100 %
   Buzzer,   // v3.1: bzučák — aktivní (HIGH = píská) nebo pasivní (tón freq Hz), melodie v mode
-  Motor     // v3.1: DC motor přes H-můstek — otáčky −100…100 %, mode in1in2 / pwmdir
+  Motor,    // v3.1: DC motor přes H-můstek — otáčky −100…100 %, mode in1in2 / pwmdir
+  Stepper   // v3.1: krokový motor — STEP (pin), DIR (pin2), EN (pin3), koncák nuly (pin4)
 };
 
 /** v3.1: druhy, které řídí motion.cpp (servo, roleta, motor, krokový motor…). */
-inline bool isMotionKind(Kind k) { return k == Kind::Servo || k == Kind::Cover || k == Kind::Motor; }
+inline bool isMotionKind(Kind k) { return k == Kind::Servo || k == Kind::Cover || k == Kind::Motor || k == Kind::Stepper; }
 
 struct Panel {
   String id;
@@ -198,6 +199,8 @@ struct Block {
   bool relax;        // servo: po dojetí přestat posílat pulzy (nebzučí)
   float travel;      // roleta: doba jízdy zdola nahoru (s); motor: rozjezd 0→100 % (s)
   bool passive;      // bzučák: pasivní (umí tóny)
+  int stepCount;     // krokový motor: kroků na celou dráhu (0→100 %)
+  float accel;       // krokový motor: zrychlení (kroků/s²); speed = max kroků/s
   int pulseMs;       // spínač: >0 = impulz (cvaknutí) této délky místo trvalého zapnutí
   String layoutJson;
   String uxJson;  // v3: data jen pro UI (věta automatizace…), deska je jen uloží a vrátí
