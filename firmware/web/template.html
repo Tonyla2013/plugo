@@ -790,6 +790,14 @@ button:disabled { opacity: .4; cursor: default; }
 .quick-tile.more { border-style: dashed; }
 .ntfy-box { margin: 12px 0; padding: 12px 14px; border-radius: 16px; background: #132a1f; border: 1px solid #2fa36b; }
 .ntfy-box ol { margin: 0; padding-left: 20px; line-height: 1.6; }
+svg.servo-dial { width: 100%; max-width: 150px; aspect-ratio: 200 / 108; height: auto; flex: none; display: block; margin: 6px auto -4px; }
+.servo-row { display: flex; align-items: center; gap: 12px; flex: none; }
+.servo-row svg.servo-dial { width: 46%; max-width: 130px; margin: 0; }
+.servo-row .num { margin: 0; }
+.card-body > input[type=range], .card-body > .servo-set, .card-body > .servo-quick { flex: none; }
+.servo-quick { display: flex; gap: 6px; margin-top: 8px; }
+.servo-quick button { flex: 1; min-height: 34px; padding: 4px 6px; font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; font-size: 16px; }
+.servo-set { font-size: 13px; color: #A3A19B; }
 .pins-wrap { overflow-x: auto; margin: 10px 0 4px; }
 table.pintab { width: 100%; border-collapse: collapse; font-size: 15px; }
 table.pintab th { text-align: left; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #A3A19B; font-weight: 600; padding: 6px 10px; border-bottom: 1px solid #2E2E2C; }
@@ -1414,7 +1422,9 @@ function cardHtml(block, free) {
   const look = lookOf(block);
   const pin = pinLine(block);
   let body = "";
-  if (block.kind === "rule") {
+  if (block.kind === "servo") {
+    body = servoCardBody(block, look);
+  } else if (block.kind === "rule") {
     body = rulePicture(block);
   } else if (block.kind === "pwm_group") {
     const members = (block.members || []).map((mid) => blockById(mid)).filter((m) => m && (m.kind === "pwm_curve" || m.kind === "pwm_map"));
@@ -1758,7 +1768,7 @@ function ruleActText(list) {
   }).join(", ");
 }
 function ruleCanDrive(block) {
-  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "board_rgb" || block.kind === "notify");
+  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "board_rgb" || block.kind === "notify" || isMotionKind(block));
 }
 function isNotifyBlock(block) { return !!block && block.kind === "notify"; }
 function isSwitchBlock(block) {
@@ -2452,7 +2462,7 @@ function actMenuHtml(n) {
       ).join("") + "</div></div>";
     if (notifyCard) body += '<p class="muted">Zpráva odejde ve chvíli, kdy podmínka <b>začne</b> platit. Dokud platí, další nechodí (a mezi zprávami je pauza nastavená na kartě zprávy).</p>';
     if (!switchCard && !notifyCard && act === "pwm") {
-      body += '<div class="sheet-section"><span class="sec-label">3 · Jas</span><label>Procenta</label>' +
+      body += '<div class="sheet-section"><span class="sec-label">3 · ' + (isMotionKind(target) ? "Poloha" : "Jas") + '</span><label>Procenta</label>' +
         '<input type="number" data-field="graph-value"' + mark + ' min="0" max="100" step="1" value="' + (n.value ?? 50) + '"></div>';
     }
   }
@@ -2757,6 +2767,8 @@ function editHtml() {
       '<option value="pcf8574"' + (block.source !== "pcf8575" ? " selected" : "") + ">PCF8574 (8 kanálů)</option>" +
       '<option value="pcf8575"' + (block.source === "pcf8575" ? " selected" : "") + ">PCF8575 (16 kanálů)</option></select></label>" +
       numField(block, "offset", "I2C adresa (např. 32 = 0x20)", "1", "3", "119");
+  } else if (block.kind === "servo") {
+    extra = servoEditorHtml(block);
   } else if (block.kind === "doser") {
     extra = expanderSelectHtml(block) +
       (!block.expanderId ? pinSelect(block) : "") +
@@ -3108,6 +3120,73 @@ function journalLogHtml() {
   return items.slice(-20).map((e) => "<div>" + esc(e.type || "") + ": " + esc(e.msg || "") + "</div>").join("");
 }
 /* ===================================================================
+ * v3.1 Pohyb — servo
+ * =================================================================== */
+const MOTION_NUM_FIELDS = ["angleMin", "angleMax", "rangeDeg", "usMin", "usMax", "speed"];
+/** Bod na půlkruhu ciferníku: f = 0 vlevo, 1 vpravo. */
+function dialPt(f, r) {
+  const a = Math.PI * (1 - f);
+  return [Math.round((100 + r * Math.cos(a)) * 10) / 10, Math.round((100 - r * Math.sin(a)) * 10) / 10];
+}
+function servoDialSvg(block) {
+  const range = Number(block.rangeDeg) || 180;
+  const f0 = (Number(block.angleMin) || 0) / range;
+  const f1 = (Number(block.angleMax != null ? block.angleMax : range)) / range;
+  const arc = (a, b, r) => { const p = dialPt(a, r), q = dialPt(b, r); return "M" + p[0] + " " + p[1] + " A" + r + " " + r + " 0 0 1 " + q[0] + " " + q[1]; };
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => { const p = dialPt(f, 88), q = dialPt(f, 80); return '<line x1="' + p[0] + '" y1="' + p[1] + '" x2="' + q[0] + '" y2="' + q[1] + '" stroke="#4A4A47" stroke-width="2"/>'; }).join("");
+  const n = dialPt(f0, 66);
+  return '<svg class="servo-dial" viewBox="0 0 200 108" aria-hidden="true">' +
+    '<path d="' + arc(0, 1, 80) + '" fill="none" stroke="#2E2E2C" stroke-width="10"/>' +
+    '<path d="' + arc(f0, f1, 80) + '" fill="none" stroke="#5A4A2E" stroke-width="10"/>' + ticks +
+    '<circle data-servo-target="' + esc(block.id) + '" cx="' + n[0] + '" cy="' + n[1] + '" r="0" fill="#FFB547" opacity=".5"/>' +
+    '<line data-servo-needle="' + esc(block.id) + '" x1="100" y1="100" x2="' + n[0] + '" y2="' + n[1] + '" stroke="#FFB547" stroke-width="4" stroke-linecap="round"/>' +
+    '<circle cx="100" cy="100" r="7" fill="#E8E6E1"/></svg>';
+}
+function servoCardBody(block, look) {
+  const id = esc(block.id);
+  const lo = Math.round(Number(block.angleMin) || 0);
+  const hi = Math.round(Number(block.angleMax != null ? block.angleMax : 180));
+  const set = Math.round(servoAngle(block, block.manualValue));
+  if (look === "kompakt") return '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong data-live="angle:' + id + '">—</strong><span class="muted">→ <span data-live="servo-set:' + id + '">' + set + "°</span></span></div>";
+  const num = '<div class="num" data-live="angle:' + id + '">—</div>';
+  const slider = '<input type="range" data-field="servo-angle" data-id="' + id + '" min="' + lo + '" max="' + hi + '" step="1" value="' + set + '" aria-label="Úhel serva">' +
+    '<div class="servo-set">Nastaveno <span data-live="servo-set:' + id + '">' + set + "°</span></div>";
+  const quick = '<div class="servo-quick">' + [0, 50, 100].map((p) => '<button type="button" data-act="servo-go" data-id="' + id + '" data-pct="' + p + '">' + Math.round(servoAngle(block, p)) + "°</button>").join("") + "</div>";
+  if (look === "posuvnik") return num + slider + quick;
+  return '<div class="servo-row">' + servoDialSvg(block) + num + "</div>" + slider + quick;
+}
+function paintServo(block, live) {
+  const id = block.id;
+  const ang = live && live.out != null ? servoAngle(block, live.out) : null;
+  document.querySelectorAll('[data-live="angle:' + id + '"]').forEach((el) => { el.textContent = ang == null ? "—" : Math.round(ang) + "°"; });
+  if (ang == null) return;
+  const range = Number(block.rangeDeg) || 180;
+  const p = dialPt(clamp(ang / range, 0, 1), 66);
+  document.querySelectorAll('[data-servo-needle="' + id + '"]').forEach((el) => { el.setAttribute("x2", p[0]); el.setAttribute("y2", p[1]); });
+  const tgt = live.target != null ? live.target : block.manualValue;
+  const tp = dialPt(clamp(servoAngle(block, tgt) / range, 0, 1), 80);
+  document.querySelectorAll('[data-servo-target="' + id + '"]').forEach((el) => { el.setAttribute("cx", tp[0]); el.setAttribute("cy", tp[1]); el.setAttribute("r", live.output ? 6 : 0); });
+}
+function servoEditorHtml(block) {
+  const id = esc(block.id);
+  const range = Number(block.rangeDeg) || 180;
+  return '<div class="servo-test">' + servoCardBody(block, "poloha") + "</div>" +
+    '<p class="muted">Posuň jezdcem — servo se natočí hned. Na tuhle polohu se vrátí, když ho zrovna neřídí žádná automatizace.</p>' +
+    "<h3>Meze " + helpDot("servo.limits") + "</h3>" +
+    numField(block, "angleMin", "Nejmenší úhel (°)", "1", "0", String(range)) +
+    numField(block, "angleMax", "Největší úhel (°)", "1", "0", String(range)) +
+    '<label>Typ serva<select data-field="rangeDeg" data-id="' + id + '">' +
+      [[180, "Běžné 180° (SG90, MG996R)"], [270, "Široké 270°"], [90, "Úzké 90°"]].map(([v, t]) => '<option value="' + v + '"' + (range === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select></label>" +
+    "<h3>Pohyb " + helpDot("servo.speed") + "</h3>" +
+    numField(block, "speed", "Rychlost (°/s, 0 = co nejrychleji)", "5", "0", "2000") +
+    '<label class="inline"><input type="checkbox" data-field="relax" data-id="' + id + '"' + (block.relax ? " checked" : "") + "> Po dojetí uvolnit (nebzučí, ale nedrží sílu) " + helpDot("servo.relax") + "</label>" +
+    '<details class="adv"><summary>Pokročilé: délka pulzu ' + helpDot("servo.us") + "</summary>" +
+      numField(block, "usMin", "Pulz pro 0° (µs)", "10", "300", "1500") +
+      numField(block, "usMax", "Pulz pro " + range + "° (µs)", "10", "1500", "2800") + "</details>" +
+    '<p class="muted">V automatizaci vyber větu a „natoč ' + esc(block.name) + ' na … °“.</p>';
+}
+
+/* ===================================================================
  * Zapojení — seznam: který pin, co na něm je, kde to fyzicky je
  * =================================================================== */
 function whereOf(block) { return (block && block.ux && typeof block.ux.where === "string") ? block.ux.where : ""; }
@@ -3445,6 +3524,7 @@ function paintLive() {
       el.textContent = v ? v.text : "";
       el.style.display = v ? "" : "none";
     });
+    if (block.kind === "servo") paintServo(block, live);
     if (block.kind === "thermostat") {
       document.querySelectorAll('[data-live="mode:' + id + '"]').forEach((el) => {
         el.textContent = !live.output ? "Vypnuto" : block.mode === "cool" ? "Chladí" : "Topí";
@@ -3690,8 +3770,23 @@ function onField(ev) {
     return;
   }
   if (field === "manual") { block.manual = el.checked; scheduleSave(); render(); return; }
-  if (field === "invert" || field === "activeLow") {
+  if (field === "invert" || field === "activeLow" || field === "relax") {
     block[field] = el.checked;
+    scheduleSave();
+    return;
+  }
+  if (field === "servo-angle") {
+    block.manualValue = servoPct(block, el.value);
+    document.querySelectorAll('[data-live="servo-set:' + block.id + '"]').forEach((x) => { x.textContent = Math.round(Number(el.value)) + "°"; });
+    scheduleSave();
+    return;
+  }
+  if (MOTION_NUM_FIELDS.includes(field)) {
+    block[field] = Number(el.value);
+    if (ev.type === "change") {
+      if (block.kind === "servo") normalizeServo(block);
+      render();
+    }
     scheduleSave();
     return;
   }
@@ -4282,6 +4377,14 @@ async function onClick(ev) {
     return;
   }
   if (act === "guide") { ui.view = "guide"; render(); return; }
+  if (act === "servo-go") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    b.manualValue = clamp(Number(el.dataset.pct) || 0, 0, 100);
+    scheduleSave();
+    render();
+    return;
+  }
   if (act === "pins") { ui.view = "pins"; render(); window.scrollTo(0, 0); return; }
   if (act === "pins-print") { window.print(); return; }
   if (act === "pins-txt") { pinsDownload(); return; }
@@ -5280,6 +5383,11 @@ async function poll() {
  * Texty jsou v HELP — klíč = co se vysvětluje.
  * =================================================================== */
 const HELP = {
+  "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
+  "servo.speed": { t: "Rychlost natáčení", b: "<p>Kolik stupňů za sekundu se servo smí otočit. <b>0</b> = co nejrychleji (servo cukne). Menší číslo = plynulý, tichý pohyb.</p>", ex: "90 °/s → z kraje na kraj (180°) za 2 sekundy." },
+  "servo.relax": { t: "Uvolnit po dojetí", b: "<p>Když servo dojede, deska mu přestane posílat signál. Servo pak <b>nebzučí a nehřeje se</b>, ale páčku nedrží silou — jde rukou pootočit.</p><p>Zapni u klapek a ukazatelů. Vypni, když servo něco drží (zámek, rameno).</p>" },
+  "servo.us": { t: "Délka pulzu", b: "<p>Servo pozná úhel podle toho, jak dlouhý je pulz (v mikrosekundách). Většina serv: <b>500 µs = 0°</b> a <b>2500 µs = 180°</b>. Některá jen 1000–2000.</p><p>Když servo nedojede až na kraj nebo na kraji drnčí, uprav tato čísla po malých krocích.</p>" },
+  "servo.what": { t: "Co je servo", b: "<p>Malý motor s převodovkou, který se <b>natočí na zadaný úhel a drží ho</b>. Nejběžnější jsou modrá SG90 (malá, plast) a černá MG996R (silná, kov).</p><p>Hodí se na klapky, ventily, krmítka, ukazatele nebo zámky.</p>" },
   "app.rules": { t: "Automatizace", b: "<p>Automatizace je <b>pravidlo, které deska hlídá sama</b> — i když máš prohlížeč zavřený.</p><p>Skládá se ze tří částí: <b>Když</b> (co se hlídá), <b>funkce</b> (jak se rozhoduje) a <b>Tak</b> (co se má stát).</p>", ex: "Když teplota vody klesne pod 24 °C, zapni topení." },
   "app.add": { t: "Přidat", b: "<p>Tady přidáš na plochu novou věc: čidlo (teploměr, vlhkoměr…), světlo, zásuvku přes relé nebo displej.</p><p>Nebo zvolíš <b>recept</b> — hotové řešení, které přidá všechno potřebné najednou.</p>" },
   "app.guide": { t: "Návod", b: "<p>Podrobný návod k celé aplikaci. Najdeš tam i tlačítko, které znovu spustí <b>prohlídku</b> pro nováčky.</p>" },
@@ -5446,6 +5554,7 @@ function blockWhat(block) {
     temperature: "Teploměr.",
     display: "Displej: ukáže vybrané hodnoty přímo na desce.",
     doser: "Dávkovač: čerpadlo, které nadávkuje přesné množství (ml).",
+    servo: "Servo: natočí páčku na zadaný úhel a drží ho — klapka, ventil, krmítko.",
     schedule: "Plán: v určitých časech „platí“, jinak „neplatí“. Použiješ v automatizacích.",
     pwm_group: "Skupina světel: více kanálů v jedné kartě.",
     board_rgb: "Barevná LED přímo na desce — signalizace stavu.",
@@ -5766,10 +5875,13 @@ function sentenceEditor(rule) {
   const pickSrc = (list) => sentSelect(rule, "src", [["", "— vyber —"]].concat(list.map((b) => [b.id, b.name])), s.src);
   const tgt = blockById(s.target);
   const actOpts = tgt && tgt.kind === "notify" ? [["on", "pošli zprávu"]]
+    : tgt && tgt.kind === "servo" ? [["pwm", "natoč"]]
     : tgt && (tgt.kind === "pwm_curve" || tgt.kind === "pwm_map") ? [["on", "zapni"], ["pwm", "nastav na"], ["off", "vypni"]]
     : [["on", "zapni"], ["off", "vypni"]];
-  const doPart = sentSelect(rule, "act", actOpts, s.act) + " " + sentSelect(rule, "target", [["", "— vyber —"]].concat(targets.map((b) => [b.id, b.name])), s.target) +
-    (s.act === "pwm" ? " " + sentNumber(rule, "level", s.level, 1) + " %" : "");
+  const levelPart = tgt && tgt.kind === "servo"
+    ? " na " + '<input class="s-num" type="number" step="1" data-field="s-level-deg" data-id="' + id + '" value="' + Math.round(servoAngle(tgt, s.level)) + '"> °'
+    : s.act === "pwm" ? " " + sentNumber(rule, "level", s.level, 1) + " %" : "";
+  const doPart = sentSelect(rule, "act", actOpts, s.act) + " " + sentSelect(rule, "target", [["", "— vyber —"]].concat(targets.map((b) => [b.id, b.name])), s.target) + levelPart;
   let line = "";
   if (s.type === "time") {
     line = "Každý den od " + '<input type="time" class="s-num" data-field="s-start" data-id="' + id + '" value="' + hhmm(s.start) + '">' +
@@ -5842,6 +5954,7 @@ function onSentenceField(field, el, rule) {
   else if (key === "hold-on") s.holdMin = el.checked ? 2 : 0;
   else if (key === "max-on") s.maxMin = el.checked ? 5 : 0;
   else if (["value", "value2", "level", "holdMin", "maxMin"].includes(key)) s[key] = Number(el.value);
+  else if (key === "level-deg") { const t = blockById(s.target); s.level = t ? Math.round(servoPct(t, el.value) * 10) / 10 : 0; }
   else s[key] = el.value;
   if (key === "src") {
     const b = blockById(s.src);
@@ -5851,6 +5964,8 @@ function onSentenceField(field, el, rule) {
   if (key === "target") {
     const b = blockById(s.target);
     if (b && b.kind === "notify") { s.act = "on"; s.maxMin = 0; }
+    if (b && b.kind === "servo") { s.act = "pwm"; if (!(Number(s.level) > 0)) s.level = 100; }
+    else if (b && s.act === "pwm" && b.kind !== "pwm_curve" && b.kind !== "pwm_map") s.act = "on";
   }
   applySentence(rule, s);
   scheduleSave();
@@ -6015,7 +6130,9 @@ function historyBox(block) {
  * Minulost pásu bere z historie desky (/api/history, 5min body, výstupy v %).
  * Budoucnost kreslí jen u věcí, které jdou podle času (křivka, časový spínač) — světlejší = plán. */
 const DECK_SENSORS = ["sensor", "temperature", "analog_channel"];
-const DECK_OUTS = ["digital_out", "digital_schedule", "thermostat", "pwm_curve", "pwm_map"];
+const DECK_OUTS = ["digital_out", "digital_schedule", "thermostat", "pwm_curve", "pwm_map", "servo"];
+/** Výstup s plynulou úrovní 0–100 % (stmívač, servo, roleta…). */
+function isLevelOut(b) { return !!b && (b.kind === "pwm_curve" || b.kind === "pwm_map" || isMotionKind(b)); }
 const deck = { hist: {}, loadedAt: 0, loading: false, prev: {}, log: [], paintedMin: -1, dayKey: "" };
 const hostDay = {};
 function deckHidden() { try { return localStorage.getItem("espos-deck-hide") === "1"; } catch (e) { return false; } }
@@ -6062,6 +6179,7 @@ function deckSensorState(block) {
 }
 function deckBtnText(block) {
   const live = liveOf(block.id);
+  if (block.kind === "servo") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(servoAngle(block, live.out)) + "°"), on: !!live.output };
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: Number(live.out) > 0 };
   if (block.kind === "thermostat") return { t: block.name + " · " + (live.output ? (block.mode === "cool" ? "chladí" : "topí") : "vyp"), on: !!live.output };
   return { t: block.name + " · " + (live.output ? "zap" : "vyp"), on: !!live.output };
@@ -6125,7 +6243,7 @@ function deckPast(block) {
 }
 function deckDaySvg(block, nowMin) {
   const X = (m) => (m / 1440) * 960;
-  const dim = block.kind === "pwm_curve" || block.kind === "pwm_map";
+  const dim = isLevelOut(block);
   const past = deckPast(block);
   const nowSlot = Math.floor(nowMin / 5);
   let g = '<rect width="960" height="36" fill="#1E1E1D"/>';
@@ -6215,7 +6333,7 @@ function hostDayTick() {
   for (const b of config.blocks) {
     if (!DECK_OUTS.includes(b.kind)) continue;
     const live = (state.blocks && state.blocks[b.id]) || {};
-    const v = b.kind === "pwm_curve" || b.kind === "pwm_map" ? Number(live.out) || 0 : (live.output ? 100 : 0);
+    const v = isLevelOut(b) ? Number(live.out) || 0 : (live.output ? 100 : 0);
     const arr = hostDay[b.id] || (hostDay[b.id] = []);
     arr[i] = arr[i] == null ? v : Math.max(arr[i], v);
   }

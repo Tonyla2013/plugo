@@ -59,7 +59,16 @@ Block::Block()
       lat(0),
       lon(0),
       daylight(false),
-      nCooldown(10) {}
+      nCooldown(10),
+      pin3(-1),
+      pin4(-1),
+      angleMin(0),
+      angleMax(180),
+      rangeDeg(180),
+      usMin(500),
+      usMax(2500),
+      speed(0),
+      relax(false) {}
 
 const char *kindName(Kind kind) {
   switch (kind) {
@@ -86,6 +95,7 @@ const char *kindName(Kind kind) {
     case Kind::OneWireBus: return "onewire_bus";
     case Kind::SpiBus: return "spi_bus";
     case Kind::Notify: return "notify";
+    case Kind::Servo: return "servo";
   }
   return "digital_out";
 }
@@ -115,6 +125,7 @@ static bool kindFrom(const char *name, Kind &kind) {
   if (!strcmp(name, "onewire_bus")) { kind = Kind::OneWireBus; return true; }
   if (!strcmp(name, "spi_bus")) { kind = Kind::SpiBus; return true; }
   if (!strcmp(name, "notify")) { kind = Kind::Notify; return true; }
+  if (!strcmp(name, "servo")) { kind = Kind::Servo; return true; }
   return false;
 }
 
@@ -189,6 +200,7 @@ static const char *defaultLook(Kind kind) {
     case Kind::I2cBus: return "kompakt";
     case Kind::OneWireBus: return "kompakt";
     case Kind::SpiBus: return "kompakt";
+    case Kind::Servo: return "poloha";
     default: return "spinac";
   }
 }
@@ -661,6 +673,17 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.kh = clampRange(item["cs"] | item["kh"] | -1.0f, -1.0f, 48.0f);
     }
 
+    if (b.kind == Kind::Servo) {
+      b.rangeDeg = clampRange(item["rangeDeg"] | 180.0f, 90, 360);
+      b.angleMin = clampRange(item["angleMin"] | 0.0f, 0, b.rangeDeg);
+      b.angleMax = clampRange(item["angleMax"] | b.rangeDeg, 0, b.rangeDeg);
+      if (b.angleMax < b.angleMin) { float t = b.angleMin; b.angleMin = b.angleMax; b.angleMax = t; }
+      b.usMin = (int)clampRange(item["usMin"] | 500.0f, 300, 1500);
+      b.usMax = (int)clampRange(item["usMax"] | 2500.0f, 1500, 2800);
+      b.speed = clampRange(item["speed"] | 0.0f, 0, 2000);
+      b.relax = item["relax"] | false;
+    }
+
     if (b.kind == Kind::Doser) {
       if (b.scale < 0.01f) b.scale = 1.0f;
       if (b.kh < 0.1f) b.kh = 500.0f;
@@ -991,9 +1014,9 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
           if (!a.id.length()) continue;
           const Block *target = nullptr;
           for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify);
+          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify || isMotionKind(target->kind));
           if (!writable) {
-            err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
+            err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
             return false;
           }
         }
@@ -1004,9 +1027,9 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (!a.id.length()) continue;
         const Block *target = nullptr;
         for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify);
+        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify || isMotionKind(target->kind));
         if (!writable) {
-          err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
+          err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
           return false;
         }
       }
@@ -1234,6 +1257,16 @@ String configToJson(const AppConfig &cfg) {
     if (b.kind == Kind::Doser) {
       o["scale"] = b.scale;
       o["kh"] = b.kh;
+    }
+    if (b.kind == Kind::Servo) {
+      o["manualValue"] = b.manualValue;
+      o["angleMin"] = b.angleMin;
+      o["angleMax"] = b.angleMax;
+      o["rangeDeg"] = b.rangeDeg;
+      o["usMin"] = b.usMin;
+      o["usMax"] = b.usMax;
+      o["speed"] = b.speed;
+      o["relax"] = b.relax;
     }
     if (b.uxJson.length()) {
       JsonDocument ux;

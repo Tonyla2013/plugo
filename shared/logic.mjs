@@ -64,8 +64,44 @@ export const LOOKS = {
   ],
   notify: [
     { id: "kompakt", name: "Kompakt" }
+  ],
+  servo: [
+    { id: "poloha", name: "Ručička" },
+    { id: "posuvnik", name: "Posuvník" },
+    { id: "kompakt", name: "Kompakt" }
   ]
 };
+
+/* ---------- v3.1 Pohyb: servo, roleta, motory ---------- */
+/** Druhy, které řídí firmware motion.cpp. Poloha/výkon je 0–100 %. */
+export const MOTION_KINDS = new Set(["servo"]);
+export function isMotionKind(block) { return !!block && MOTION_KINDS.has(block.kind); }
+/** Servo: % → úhel ve stupních (mezi mezními úhly). */
+export function servoAngle(block, pct) {
+  const lo = Number(block.angleMin != null ? block.angleMin : 0);
+  const hi = Number(block.angleMax != null ? block.angleMax : 180);
+  return lo + (hi - lo) * clamp(Number(pct) || 0, 0, 100) / 100;
+}
+/** Servo: úhel → %. */
+export function servoPct(block, angle) {
+  const lo = Number(block.angleMin != null ? block.angleMin : 0);
+  const hi = Number(block.angleMax != null ? block.angleMax : 180);
+  if (hi <= lo) return 0;
+  return clamp((Number(angle) - lo) / (hi - lo) * 100, 0, 100);
+}
+/** Sjednotí pole serva (stejné meze jako firmware). */
+export function normalizeServo(b) {
+  b.rangeDeg = clamp(Number(b.rangeDeg) || 180, 90, 360);
+  b.angleMin = clamp(Number(b.angleMin) || 0, 0, b.rangeDeg);
+  b.angleMax = clamp(b.angleMax == null ? b.rangeDeg : Number(b.angleMax), 0, b.rangeDeg);
+  if (b.angleMax < b.angleMin) { const t = b.angleMin; b.angleMin = b.angleMax; b.angleMax = t; }
+  b.usMin = Math.round(clamp(Number(b.usMin) || 500, 300, 1500));
+  b.usMax = Math.round(clamp(Number(b.usMax) || 2500, 1500, 2800));
+  b.speed = clamp(Number(b.speed) || 0, 0, 2000);
+  b.relax = !!b.relax;
+  b.manualValue = clamp(Number(b.manualValue) || 0, 0, 100);
+  return b;
+}
 
 export const PRESETS = [
   {
@@ -540,6 +576,13 @@ export const PRESETS = [
     }
   },
   {
+    id: "servo",
+    group: "Pohyb",
+    name: "Servo motor",
+    text: "Natočí páčku na zvolený úhel — klapka, ventil, krmítko, zámek. Signál z jednoho pinu, napájení 5 V zvlášť.",
+    block: { kind: "servo", name: "Servo", appearance: "poloha", pin: 7, manualValue: 50, angleMin: 0, angleMax: 180, rangeDeg: 180, usMin: 500, usMax: 2500, speed: 90, relax: false }
+  },
+  {
     id: "doser",
     group: "Výstupy",
     name: "Dávkovač",
@@ -824,6 +867,11 @@ const W = {
   button: [
     { label: "nožička 1", to: "pin", color: "#30c48d" },
     { label: "nožička 2", to: "GND", color: "#3b3f46" }
+  ],
+  servo: [
+    { label: "hnědý / černý (−)", to: "GND", color: "#3b3f46", note: "společná zem se zdrojem" },
+    { label: "červený (+)", to: "5V", color: "#e5484d", note: "ze zdroje 5 V, ne z desky" },
+    { label: "oranžový / žlutý (signál)", to: "pin", color: "#f5c542" }
   ]
 };
 
@@ -932,6 +980,10 @@ export function wiringFor(block) {
   } else if (block.kind === "i2c_expander" || block.kind === "ads1115") {
     wires = W.i2c;
     title = block.kind === "ads1115" ? "ADS1115" : "Expandér";
+  } else if (block.kind === "servo") {
+    wires = W.servo;
+    title = "Servo";
+    notes = ["Servo ber proud ze samostatného zdroje 5 V (pro malé SG90 stačí 1 A, pro velká MG996R 2–3 A). Z pinu 5V desky by se deska při rozjezdu restartovala.", "Minus zdroje propoj s GND desky — bez společné země servo nereaguje.", "Když servo na krajích drnčí, zmenši mezní úhly v nastavení."];
   } else if (block.kind === "doser") {
     wires = W.mosfet;
     title = "Peristaltické čerpadlo přes MOSFET";
@@ -1537,6 +1589,9 @@ export function watchProfile(block) {
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") {
     return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Jas" };
   }
+  if (isMotionKind(block)) {
+    return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Poloha" };
+  }
   if (block.kind === "display") return none;
   if (block.kind === "sensor" && V3_SOURCES.has(block.source)) {
     const m = specMetric(block);
@@ -1745,7 +1800,8 @@ export function validate(config) {
     "digital_out", "digital_schedule", "schedule",
     "temperature", "thermostat", "sensor", "binary_sensor",
     "ads1115", "analog_mux", "analog_channel",
-    "display", "rule", "i2c_expander", "i2c_bus", "onewire_bus", "spi_bus", "doser", "notify"
+    "display", "rule", "i2c_expander", "i2c_bus", "onewire_bus", "spi_bus", "doser", "notify",
+    ...MOTION_KINDS
   ]);
   let boardRgbCount = 0;
   const sensorSources = new Set(["dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341", ...V3_SOURCES]);
@@ -1793,6 +1849,7 @@ export function validate(config) {
       b.channel = Math.round(ch);
       b.pin = -1;
     }
+    if (b.kind === "servo") normalizeServo(b);
     if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
       b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));
       b.fadeStep = Math.round(clamp(Number(b.fadeStep) || 0, 0, 100));
@@ -1908,8 +1965,8 @@ export function validate(config) {
           if (!n.cardId) continue;
           if (!ids.has(n.cardId)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
           const target = config.blocks.find((x) => x.id === n.cardId);
-          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify");
-          if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
+          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify" || isMotionKind(target));
+          if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
           if (n.act && !acts.has(n.act)) return "„" + b.name + "“ má neznámou akci.";
         }
       }
@@ -1939,8 +1996,8 @@ export function validate(config) {
       if (!row.id) continue;
       if (!ids.has(row.id)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
       const target = config.blocks.find((x) => x.id === row.id);
-      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify");
-      if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač nebo signalní LED.";
+      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify" || isMotionKind(target));
+      if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
       if (row.act && !acts.has(row.act)) return "„" + b.name + "“ má neznámou akci.";
     }
   }
@@ -2052,6 +2109,9 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
       out[b.id] = { output: false, ml: 0 };
     } else if (b.kind === "notify") {
       out[b.id] = { output: false, valid: true };
+    } else if (isMotionKind(b)) {
+      const mm = memory ? (memory["mo:" + b.id] || (memory["mo:" + b.id] = { pos: Number(b.manualValue) || 0, t: simSeconds })) : { pos: Number(b.manualValue) || 0 };
+      out[b.id] = { out: mm.pos, output: false, valid: true, target: clamp(Number(b.manualValue) || 0, 0, 100) };
     } else if (b.kind === "i2c_expander") {
       out[b.id] = { ready: true };
     } else if (b.kind === "rule") {
@@ -2059,7 +2119,32 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
     }
   }
   applyRules(config, out, memory, secondOfDay, simSeconds);
+  motionSim(config, out, memory, simSeconds);
   return out;
+}
+
+/** Náhled pohybu: poloha jede k cíli rychlostí prvku (jako motion.cpp). */
+function motionSim(config, out, memory, simSeconds) {
+  for (const b of config.blocks) {
+    if (!isMotionKind(b)) continue;
+    const lv = out[b.id];
+    if (!lv) continue;
+    const mm = memory && memory["mo:" + b.id];
+    if (!mm) { lv.out = lv.target; continue; }
+    const dt = Math.max(0, Math.min(5, (Number(simSeconds) || 0) - (Number(mm.t) || 0)));
+    mm.t = Number(simSeconds) || 0;
+    const target = clamp(Number(lv.target) || 0, 0, 100);
+    let pctPerSec = Infinity;
+    if (b.kind === "servo") {
+      const span = Math.abs((Number(b.angleMax) || 180) - (Number(b.angleMin) || 0));
+      if (Number(b.speed) > 0 && span >= 1) pctPerSec = Number(b.speed) / span * 100;
+    }
+    const diff = target - mm.pos;
+    const step = pctPerSec * dt;
+    mm.pos = Math.abs(diff) <= step ? target : mm.pos + Math.sign(diff) * step;
+    lv.out = Math.round(mm.pos * 10) / 10;
+    lv.output = Math.abs(target - mm.pos) > 0.05;
+  }
 }
 
 function ruleFn(rule) {
@@ -2338,6 +2423,13 @@ function applyAction(act, blocks, out) {
     if (act.act === "own") return;
     const lv = out[target.id] || (out[target.id] = {});
     lv.output = act.act === "on" || (act.act === "pwm" && Number(act.value) > 0);
+    return;
+  }
+  if (isMotionKind(target)) {
+    const lv = out[target.id] || (out[target.id] = {});
+    if (act.act === "pwm") lv.target = clamp(Number(act.value) || 0, 0, 100);
+    else if (act.act === "on") lv.target = 100;
+    else if (act.act === "off") lv.target = 0;
     return;
   }
   const writable = target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "doser";
@@ -2629,6 +2721,7 @@ export function sentenceText(s, config) {
   const u = unit ? " " + unit : "";
   let doIt;
   if (tgt && tgt.kind === "notify") doIt = "pošli zprávu „" + tgtName + "“";
+  else if (tgt && tgt.kind === "servo") doIt = "natoč " + tgtName + " na " + fmtNum(Math.round(servoAngle(tgt, s.act === "off" ? 0 : s.act === "on" ? 100 : s.level))) + "°";
   else if (s.act === "off") doIt = "vypni " + tgtName;
   else if (s.act === "pwm") doIt = "nastav " + tgtName + " na " + fmtNum(s.level) + " %";
   else doIt = "zapni " + tgtName;

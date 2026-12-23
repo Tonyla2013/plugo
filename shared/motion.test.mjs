@@ -1,0 +1,60 @@
+// Testy pohybu ESP OS v3.1 (servo, roleta, motory).
+import assert from "node:assert/strict";
+import * as L from "./logic.mjs";
+
+const preset = (id) => JSON.parse(JSON.stringify(L.PRESETS.find((p) => p.id === id).block));
+const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "b" + i }, b)) });
+
+/* ---------- Servo ---------- */
+{
+  const s = preset("servo");
+  assert.equal(L.validate(cfg(s)), "", "předvolba servo");
+  assert.equal(L.pinRole(s), "exclusive");
+  // úhel ↔ %
+  const b = { angleMin: 20, angleMax: 160 };
+  assert.equal(L.servoAngle(b, 0), 20);
+  assert.equal(L.servoAngle(b, 50), 90);
+  assert.equal(L.servoPct(b, 160), 100);
+  // nesmyslné meze se srovnají jako ve firmwaru
+  const bad = cfg(Object.assign(preset("servo"), { angleMin: 170, angleMax: 10, usMin: 50, rangeDeg: 999 }));
+  assert.equal(L.validate(bad), "");
+  assert.equal(bad.blocks[0].angleMin, 10);
+  assert.equal(bad.blocks[0].angleMax, 170);
+  assert.equal(bad.blocks[0].usMin, 300);
+  assert.equal(bad.blocks[0].rangeDeg, 360);
+  // zapojení: 3 drátky, signál na zvoleném pinu, plus z 5 V
+  const w = L.wiringFor(Object.assign(preset("servo"), { pin: 12 }));
+  assert.equal(w.wires.length, 3);
+  assert.ok(w.wires.some((x) => x.toText === "GPIO 12"));
+  assert.ok(w.wires.some((x) => x.to === "5V"));
+
+  // automatizace natočí servo; pohyb jede rychlostí 90 °/s
+  const c = cfg(
+    Object.assign(preset("servo"), { manualValue: 0, speed: 90 }),
+    { kind: "binary_sensor", name: "Tlačítko", pin: 5 }
+  );
+  c.blocks.push({ id: "r", kind: "rule", name: "Otevři", ...ruleFromSentence({ type: "state", src: "b1", state: "on", target: "b0", act: "pwm", level: 100, holdMin: 0 }) });
+  assert.equal(L.validate(c), "");
+  const mem = {};
+  const on = { simValues: { b1: 1 } };
+  let out = L.evaluate(c, 0, 0, mem, on);
+  assert.equal(out.b0.out, 0, "start v ruční poloze");
+  out = L.evaluate(c, 0, 1, mem, on);
+  assert.equal(out.b0.out, 50, "za 1 s ujede 90° z 180° = 50 %");
+  assert.equal(out.b0.output, true, "jede");
+  out = L.evaluate(c, 0, 3, mem, on);
+  assert.equal(out.b0.out, 100);
+  assert.equal(out.b0.output, false, "dojelo");
+  // tlačítko puštěné → zpět na ruční polohu
+  out = L.evaluate(c, 0, 10, mem, { simValues: { b1: 0 } });
+  assert.equal(out.b0.out, 0);
+  // věta pro laika ukazuje stupně
+  assert.equal(L.sentenceText({ type: "state", src: "b1", state: "on", target: "b0", act: "pwm", level: 50 }, c), "Když Tlačítko hlásí „Zapnuto“, natoč Servo na 90°.");
+}
+
+function ruleFromSentence(s) {
+  const r = L.applySentence({}, Object.assign(L.defaultSentence(s.type), s));
+  return r;
+}
+
+console.log("motion ok");

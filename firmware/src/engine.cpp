@@ -7,6 +7,7 @@
 #include "ws.h"
 
 #include "doser.h"
+#include "motion.h"
 #include "expander.h"
 #include "daylight.h"
 
@@ -545,6 +546,11 @@ static void rebind() {
     bound[boundCount++] = {b.pin, freq, channel};
     channel++;
   }
+  {
+    int cf[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    for (int i = 0; i < boundCount; i++) if (bound[i].channel >= 0 && bound[i].channel < 8) cf[bound[i].channel] = bound[i].freq;
+    motionRebind(cf);
+  }
   setupBuses();
   sensorsRebind();
   expanderRebind();
@@ -823,6 +829,10 @@ static bool readingOf(const Block &b, const Live &lv, float &n) {
     n = lv.temp;
     return true;
   }
+  if (isMotionKind(b.kind)) {
+    n = lv.out;
+    return true;
+  }
   return false;
 }
 
@@ -849,6 +859,10 @@ static void applyAction(const Act &a) {
   Block *target = findBlockMut(a.id);
   Live *lv = liveById(a.id);
   if (!target || !lv) return;
+  if (isMotionKind(target->kind)) {
+    motionAction(*target, a);
+    return;
+  }
   if (target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip) {
     if (a.act == "own") return;
     // Živě přepiš pole board_rgb prvku — engine je čte každý tick (bez zápisu
@@ -1433,6 +1447,7 @@ void engineTick() {
   }
   sensorsSetWater(water, waterKnown);
   sensorsPoll(now);
+  motionFast(now);
   uint32_t tickMs = boardRgbNeedsFastTick() ? 40 : 100;
   if (!kick && now - lastTick < tickMs) return;
   kick = false;
@@ -1590,6 +1605,11 @@ void engineTick() {
       lv.flags = HasOutput;
     } else if (b.kind == Kind::I2cExpander) {
       lv.valid = true;
+    } else if (isMotionKind(b.kind)) {
+      lv.out = motionPos(b.id);
+      lv.output = motionMoving(b.id);
+      lv.valid = true;
+      lv.flags = HasOut | HasOutput;
     }
   }
   liveCount = n;
@@ -1608,6 +1628,7 @@ void engineTick() {
     lives[i].valid = count > 0;
   }
   applyRules();
+  motionTick(now);
   // v3: zprávy na mobil — po vyhodnocení automatizací
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::Notify) continue;
@@ -1803,7 +1824,7 @@ static uint32_t histLongMs = 0;
 
 static bool histIsOutput(const Block &b) {
   return b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat ||
-         b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap;
+         b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap || isMotionKind(b.kind);
 }
 static bool histWanted(const Block &b) {
   return b.kind == Kind::Sensor || b.kind == Kind::Temperature || b.kind == Kind::AnalogChannel || histIsOutput(b);
