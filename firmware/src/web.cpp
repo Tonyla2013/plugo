@@ -4,6 +4,8 @@
 #include <LittleFS.h>
 #include <Update.h>
 #include <WebServer.h>
+
+#include "board.h"
 #include <WiFi.h>
 
 #include "app.h"
@@ -156,7 +158,9 @@ static const char APP_MANIFEST[] PROGMEM = R"JSON({"name":"ESP OS","short_name":
 
 static void handleIndex() {
   server.sendHeader("Cache-Control", "no-store");
-  server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
+  // stránka je v desce zkomprimovaná (gzip) — šetří ~440 kB flash, ať se vejde i na 4MB desky
+  server.sendHeader("Content-Encoding", "gzip");
+  server.send_P(200, "text/html; charset=utf-8", (const char *)INDEX_HTML_GZ, INDEX_HTML_GZ_LEN);
 }
 
 static void handleConfigGet() {
@@ -231,6 +235,8 @@ static void handleState() {
   doc["ap"] = netApName();
   doc["sta"] = netConnected();
   doc["version"] = ESP_OS_VERSION;
+  doc["board"] = boardId();
+  doc["chip"] = boardChipName();
   doc["heap"] = ESP.getFreeHeap();
   JsonObject sim = doc["pwmSim"].to<JsonObject>();
   sim["active"] = enginePwmSimActive();

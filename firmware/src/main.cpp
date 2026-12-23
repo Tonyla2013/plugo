@@ -1,9 +1,6 @@
 #include <Arduino.h>
 #include <sdkconfig.h>
 
-#if !defined(CONFIG_IDF_TARGET_ESP32S3)
-#error ESP OS se preklada jen pro ESP32-S3
-#endif
 
 #include "app.h"
 #include "config.h"

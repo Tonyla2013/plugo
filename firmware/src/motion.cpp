@@ -1,6 +1,7 @@
 #include "motion.h"
 
 #include "config.h"
+#include "board.h"
 
 /* v3.1 — POHYB
  * Servo: poloha 0–100 % = úhel mezi angleMin a angleMax. Cíl je ruční poloha
@@ -43,7 +44,8 @@ struct MotionMem {
 
 static const int kMem = 12;
 static MotionMem mem[kMem];
-static int chanFreq[8];
+static int chanFreq[16];
+static int chanCount = 8;
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -71,7 +73,7 @@ static MotionMem *memOf(const String &id, bool create) {
 
 /** Kanál LEDC odshora (dole jsou stmívače). Dvojice kanálů sdílí časovač → stejná frekvence. */
 static int allocChannel(int freq) {
-  for (int c = 7; c >= 0; c--) {
+  for (int c = chanCount - 1; c >= 0; c--) {
     if (chanFreq[c]) continue;
     int pair = c ^ 1;
     if (chanFreq[pair] && chanFreq[pair] != freq) continue;
@@ -94,7 +96,9 @@ static void coverRelays(const Block &b, MotionMem &m, int dir) {
 }
 
 void motionRebind(const int *ledcFreq8) {
-  for (int c = 0; c < 8; c++) chanFreq[c] = ledcFreq8 ? ledcFreq8[c] : 0;
+  chanCount = boardLedcChannels();
+  if (chanCount > 16) chanCount = 16;
+  for (int c = 0; c < 16; c++) chanFreq[c] = (ledcFreq8 && c < chanCount) ? ledcFreq8[c] : (c < chanCount ? 0 : -1);
   // uvolni staré piny a zapomeň smazané prvky
   for (auto &m : mem) {
     if (!m.used) continue;
@@ -602,7 +606,7 @@ void buzzRebind() {
     }
     // tón mění frekvenci časovače → potřebuje celou dvojici kanálů pro sebe
     int ch = -1;
-    for (int c = 6; c >= 0; c -= 2) {
+    for (int c = (chanCount & ~1) - 2; c >= 0; c -= 2) {
       if (chanFreq[c] || chanFreq[c + 1]) continue;
       chanFreq[c] = chanFreq[c + 1] = b.freq;
       ch = c;
@@ -701,7 +705,6 @@ bool buzzTest(const String &id) {
  * (pin4, nepovinný, spíná na GND). Kroky generuje časovač 20 kHz (max 10 000 kroků/s),
  * hlavní smyčka jen řídí rychlost (rozjezd a brzdění) a hlídá koncák. Poloha 0–100 %
  * = 0…b.steps kroků. S koncákem po startu nejdřív najede na nulu. */
-#include "soc/gpio_struct.h"
 
 struct StepIsr {
   volatile int pin = -1;
@@ -716,15 +719,7 @@ static StepIsr sisr[2];
 static hw_timer_t *stepTimer = nullptr;
 static const uint32_t kStepHz = 20000;
 
-static inline void IRAM_ATTR gpioFast(int pin, bool hi) {
-  if (pin < 32) {
-    if (hi) GPIO.out_w1ts = (1UL << pin);
-    else GPIO.out_w1tc = (1UL << pin);
-  } else {
-    if (hi) GPIO.out1_w1ts.val = (1UL << (pin - 32));
-    else GPIO.out1_w1tc.val = (1UL << (pin - 32));
-  }
-}
+static inline void IRAM_ATTR gpioFast(int pin, bool hi) { boardGpioWrite(pin, hi); }
 
 static void IRAM_ATTR stepIsr() {
   for (int i = 0; i < 2; i++) {

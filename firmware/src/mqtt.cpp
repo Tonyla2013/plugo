@@ -6,6 +6,7 @@
 #include <ArduinoJson.h>
 
 #include "app.h"
+#include "board.h"
 #include "config.h"
 #include "engine.h"
 #include "net.h"
@@ -80,7 +81,7 @@ static void publishDiscovery() {
     dev["identifiers"][0] = topic("device");
     dev["name"] = "ESP OS";
     dev["sw_version"] = ESP_OS_VERSION;
-    dev["model"] = "ESP32-S3";
+    dev["model"] = boardChipName();
     dev["manufacturer"] = "ESP OS";
     String t = String("homeassistant/") + comp + "/" + uid + "/config";
     String payload;

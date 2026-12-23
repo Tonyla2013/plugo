@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "baked_config.h"
+#include "board.h"
 
 AppConfig gCfg;
 static bool fsOk = false;
@@ -142,10 +143,26 @@ static bool kindFrom(const char *name, Kind &kind) {
   return false;
 }
 
-static bool pinOk(int pin) {
-  static const int kPins[] = {1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47, 48};
-  for (int p : kPins) if (p == pin) return true;
+static bool pinOk(int pin) { return boardPinOk(pin); }
+
+/** Smí být pin (1 = pin, 2 = pin2, 3 = pin3, 4 = pin4) jen vstup? Ostatní piny musí umět výstup. */
+static bool pinMayBeInputOnly(const Block &b, int which) {
+  if (b.kind == Kind::BinarySensor || b.kind == Kind::AnalogMux) return which == 1;
+  if (b.kind == Kind::Stepper) return which == 4;
+  if (b.kind == Kind::Sensor) {
+    const String &s = b.source;
+    if (s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "flow" || s == "counter") return which == 1;
+    if (s == "encoder") return true;
+    if (s == "hx711") return which == 1;
+    if (s == "hcsr04") return which == 2;
+  }
   return false;
+}
+static bool needsAnalog(const Block &b) {
+  if (b.kind == Kind::AnalogMux) return true;
+  if (b.kind != Kind::Sensor) return false;
+  const String &s = b.source;
+  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq";
 }
 
 static float clampRange(float v, float lo, float hi) {
@@ -884,7 +901,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         return false;
       }
     }
-    if (b.kind == Kind::BoardRgb) b.pin = (b.pin == 38) ? 38 : 48;
+    if (b.kind == Kind::BoardRgb && !boardRgbPinOk(b.pin)) b.pin = boardRgbDefault();
 
     if (b.kind == Kind::PwmMap && !(b.inMax > b.inMin)) {
       err = "„" + b.name + "“ má horní teplotu nižší než spodní.";
@@ -895,7 +912,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   }
 
   {
-    static const int kBoardPin = 48;
+    const int kBoardPin = boardRgbDefault();
     bool haveRgb = false;
     for (auto &b : next.blocks) if (b.kind == Kind::BoardRgb) haveRgb = true;
   std::vector<String> dropIds;
@@ -948,14 +965,33 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   int busScl = -2;
   String busName;
   for (auto &b : next.blocks) {
-    if ((b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) && b.pin == 48) {
-      err = "GPIO 48 je jen pro signalní LED desky (board_rgb).";
+    if (b.kind == Kind::BoardRgb) {
+      if (boardRgbDefault() < 0) {
+        err = String("Deska ") + boardChipName() + " nemá barevnou LED — použij LED pásek na volném pinu.";
+        return false;
+      }
+      continue;
+    }
+    if ((b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) && boardRgbPinOk(b.pin)) {
+      err = "GPIO " + String(b.pin) + " je jen pro signalní LED desky (board_rgb).";
       return false;
     }
     PinUse use = pinUse(b);
     if (use == PinUse::None) continue;
     if (!pinOk(b.pin)) {
-      err = "GPIO " + String(b.pin) + " u „" + b.name + "“ nelze použít.";
+      err = "GPIO " + String(b.pin) + " u „" + b.name + "“ na desce " + boardChipName() + " nelze použít. Volné jsou: " + boardPinsText() + ".";
+      return false;
+    }
+    if (boardPinInputOnly(b.pin) && !pinMayBeInputOnly(b, 1)) {
+      err = "GPIO " + String(b.pin) + " umí jen vstup — „" + b.name + "“ potřebuje pin, který umí i výstup.";
+      return false;
+    }
+    if (b.pin2 >= 0 && boardPinInputOnly(b.pin2) && !pinMayBeInputOnly(b, 2)) {
+      err = "GPIO " + String(b.pin2) + " umí jen vstup — u „" + b.name + "“ nejde.";
+      return false;
+    }
+    if (needsAnalog(b) && !boardPinAnalog(b.pin)) {
+      err = String("„") + b.name + "“ měří napětí — na desce " + boardChipName() + " to jde jen na analogových pinech.";
       return false;
     }
     if (use == PinUse::I2c) {
@@ -1008,8 +1044,13 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     int n = ownExtraPins(b, ex);
     for (int i = 0; i < n; i++) {
       int p = ex[i];
-      if (!pinOk(p) || p == 48) {
-        err = "Druhý pin u „" + b.name + "“ nelze použít.";
+      if (!pinOk(p) || boardRgbPinOk(p)) {
+        err = "GPIO " + String(p) + " u „" + b.name + "“ na desce " + boardChipName() + " nelze použít.";
+        return false;
+      }
+      int which = (b.kind == Kind::Stepper && p == b.pin4) ? 4 : (p == b.pin3 ? 3 : 2);
+      if (boardPinInputOnly(p) && !pinMayBeInputOnly(b, which)) {
+        err = "GPIO " + String(p) + " umí jen vstup — u „" + b.name + "“ nejde.";
         return false;
       }
       if (p == b.pin) {

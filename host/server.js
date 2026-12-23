@@ -3,11 +3,24 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { BOARDS, DEFAULT_BOARD } from "../shared/logic.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const firmwareDir = path.join(root, "firmware");
-const buildDir = path.join(firmwareDir, ".pio", "build", "esp32s3");
+// v3.2: deska se vybírá v návrhu (project.json → board); každá má vlastní prostředí PlatformIO.
+function boardId() {
+  try {
+    const p = readProject();
+    return BOARDS[p.board] ? p.board : DEFAULT_BOARD;
+  } catch {
+    return DEFAULT_BOARD;
+  }
+}
+function boardInfo() { return BOARDS[boardId()]; }
+function buildDirFor(id) { return path.join(firmwareDir, ".pio", "build", BOARDS[id].env); }
+// zavaděč: ESP32 a S2 od 0x1000, S3 a C3 od 0x0
+const BOOTLOADER_AT = { esp32: 0x1000, esp32s2: 0x1000, esp32s3: 0x0, esp32c3: 0x0 };
 // ESP_OS_PROJECT: jiný soubor návrhu (např. pro testování bez zásahu do vlastního návrhu).
 const projectPath = process.env.ESP_OS_PROJECT ? path.resolve(process.env.ESP_OS_PROJECT) : path.join(__dirname, "project.json");
 const defaultPath = path.join(root, "shared", "default.json");
@@ -68,7 +81,7 @@ function frameworkBootApp() {
 }
 
 function firmwareFile(name) {
-  const local = path.join(buildDir, name);
+  const local = path.join(buildDirFor(boardId()), name);
   if (fs.existsSync(local)) return local;
   if (name === "boot_app0.bin" && fs.existsSync(frameworkBootApp())) return frameworkBootApp();
   return null;
@@ -80,7 +93,7 @@ function binsReady() {
 
 function manifest() {
   const parts = [
-    ["bootloader.bin", 0],
+    ["bootloader.bin", BOOTLOADER_AT[boardId()] ?? 0],
     ["partitions.bin", 0x8000],
     ["boot_app0.bin", 0xe000],
     ["firmware.bin", 0x10000]
@@ -93,7 +106,7 @@ function manifest() {
     new_install_prompt_erase: true,
     builds: [
       {
-        chipFamily: "ESP32-S3",
+        chipFamily: boardInfo().chipFamily,
         parts: parts.map(([name, offset]) => ({ path: name, offset }))
       }
     ]
@@ -113,8 +126,9 @@ function startBuild() {
   fs.writeFileSync(path.join(firmwareDir, "baked.json"), JSON.stringify(project, null, 2));
   building = true;
   buildOk = false;
-  buildLog = "Sestavuji ESP OS pro ESP32-S3…\n";
-  const child = spawn(pio.cmd, [...pio.prefix, "run", "-e", "esp32s3"], {
+  const id = BOARDS[project.board] ? project.board : DEFAULT_BOARD;
+  buildLog = "Sestavuji ESP OS pro " + BOARDS[id].name + "…\n";
+  const child = spawn(pio.cmd, [...pio.prefix, "run", "-e", BOARDS[id].env], {
     cwd: firmwareDir,
     env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }
   });
@@ -137,9 +151,28 @@ function safeHost(value) {
   return /^(\d{1,3}\.){3}\d{1,3}$/.test(value) || value === "esp-os.local";
 }
 
-function pushOta(ip) {
-  const bin = path.join(buildDir, "firmware.bin");
-  if (!fs.existsSync(bin)) return Promise.reject(new Error("Nejdřív firmware sestav."));
+/** Jaký čip má deska na adrese ip (null = nevíme — starší firmware nebo neodpovídá). */
+function remoteBoard(ip) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: ip, port: 80, path: "/api/state", timeout: 4000 }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")).board || null); } catch { resolve(null); }
+      });
+    });
+    req.on("timeout", () => { req.destroy(); resolve(null); });
+    req.on("error", () => resolve(null));
+  });
+}
+
+async function pushOta(ip) {
+  const bin = path.join(buildDirFor(boardId()), "firmware.bin");
+  if (!fs.existsSync(bin)) throw Object.assign(new Error("Nejdřív firmware sestav."), { plain: true });
+  const there = await remoteBoard(ip);
+  if (there && BOARDS[there] && there !== boardId()) {
+    throw Object.assign(new Error("Deska na " + ip + " je " + BOARDS[there].name + ", ale firmware je sestavené pro " + boardInfo().name + ". Změň desku v návrhu (Systém → Deska) a sestav znovu."), { plain: true });
+  }
   const data = fs.readFileSync(bin);
   return new Promise((resolve, reject) => {
     const req = http.request({
@@ -286,6 +319,8 @@ const server = http.createServer(async (req, res) => {
         building,
         ok: buildOk,
         ready: !!manifest(),
+        board: boardId(),
+        boardName: boardInfo().name,
         pio: !!pio,
         log: buildLog
       }));
@@ -303,7 +338,7 @@ const server = http.createServer(async (req, res) => {
         const ok = result.status >= 200 && result.status < 300;
         send(res, ok ? 200 : 502, JSON.stringify({ ok, status: result.status, body: result.body }));
       } catch (err) {
-        send(res, 502, JSON.stringify({ ok: false, error: "Deska neodpověděla. Je na stejné síti? " + err.message }));
+        send(res, 502, JSON.stringify({ ok: false, error: err.plain ? err.message : "Deska neodpověděla. Je na stejné síti? " + err.message }));
       }
       return;
     }
@@ -341,7 +376,7 @@ readProject();
 pio = detectPio();
 if (binsReady()) {
   buildOk = true;
-  buildLog = "Na disku je sestavené firmware pro ESP32-S3.\n";
+  buildLog = "Na disku je sestavené firmware pro " + boardInfo().name + ".\n";
 }
 server.listen(port, "0.0.0.0", () => {
   console.log("ESP OS host: http://localhost:" + port);

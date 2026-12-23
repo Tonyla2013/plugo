@@ -10,6 +10,7 @@
 #include "motion.h"
 #include "expander.h"
 #include "daylight.h"
+#include "board.h"
 
 #include <Arduino.h>
 #include <new>
@@ -23,8 +24,7 @@
 // + strip.show(). Výchozí pin je fyzické GPIO 48 (DevKitC-1 v1.0 / klony),
 // volitelně GPIO 38 (v1.1). Záměrně NE makro RGB_BUILTIN — to je zakódované jako
 // (actual_pin + SOC_GPIO_PIN_COUNT) a při špatné hodnotě LED tiše mlčí.
-static const int kBoardRgbDefaultPin = 48;
-static int gBoardRgbPin = kBoardRgbDefaultPin;  // z configu (48 nebo 38)
+static int gBoardRgbPin = -1;  // pin barevné LED desky (podle čipu, z configu)
 
 static Adafruit_NeoPixel *gStrip = nullptr;  // vlastní strip objekt pro adresaci
 static int gStripPin = -1;
@@ -43,7 +43,7 @@ static int lastShownG = -1;
 static int lastShownB = -1;
 static int lastShownBri = -1;
 
-static bool isBoardRgbPin(int pin) { return pin == gBoardRgbPin; }
+static bool isBoardRgbPin(int pin) { return pin >= 0 && pin == gBoardRgbPin; }
 
 static void boardRgbResetCache() {
   lastShownIdx = -2;
@@ -532,16 +532,17 @@ static void rebind() {
     }
   }
   if (rgb) {
-    gBoardRgbPin = (rgb->pin == 38) ? 38 : kBoardRgbDefaultPin;
-    ensureStrip(gBoardRgbPin, rgb->pixelCount < 1 ? 1 : rgb->pixelCount);
+    gBoardRgbPin = boardRgbPinOk(rgb->pin) ? rgb->pin : boardRgbDefault();
+    if (gBoardRgbPin >= 0) ensureStrip(gBoardRgbPin, rgb->pixelCount < 1 ? 1 : rgb->pixelCount);
   } else {
-    gBoardRgbPin = kBoardRgbDefaultPin;
+    gBoardRgbPin = -1;
     destroyStrip();
   }
+  const int nCh = boardLedcChannels();
   int channel = 0;
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::PwmCurve && b.kind != Kind::PwmMap) continue;
-    if (boundCount >= 16 || b.pin < 0) continue;
+    if (boundCount >= 16 || b.pin < 0 || channel >= nCh) continue;
     if (isBoardRgbPin(b.pin)) continue;
     int freq = b.freq < 100 ? 5000 : b.freq;
     if (ledcSetup(channel, freq, 12) <= 0) {
@@ -553,8 +554,8 @@ static void rebind() {
     channel++;
   }
   {
-    int cf[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    for (int i = 0; i < boundCount; i++) if (bound[i].channel >= 0 && bound[i].channel < 8) cf[bound[i].channel] = bound[i].freq;
+    int cf[16] = {0};
+    for (int i = 0; i < boundCount; i++) if (bound[i].channel >= 0 && bound[i].channel < 16) cf[bound[i].channel] = bound[i].freq;
     motionRebind(cf);
     buzzRebind();
     stepRebind();
@@ -1818,6 +1819,7 @@ void engineTick() {
     doc["timeSource"] = engineTimeSource();
     doc["uptime"] = millis() / 1000;
     doc["version"] = ESP_OS_VERSION;
+    doc["board"] = boardId();
     engineWriteState(doc["blocks"].to<JsonObject>());
     String out;
     serializeJson(doc, out);

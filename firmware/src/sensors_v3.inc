@@ -254,7 +254,7 @@ static bool isPulseSource(const String &s) { return s == "flow" || s == "counter
  * A = pin, B = pin2, tlačítko = pin3 (nepovinné). Kvadratura v přerušení (oba kanály, obě hrany).
  * Hodnota inMin…inMax, krok scale na cvaknutí, v4 = impulzů na cvaknutí (KY-040: 4).
  * Stisk přepne zapnuto/vypnuto — vypnutý knoflík hlásí inMin (stmívač: zhasnuto). */
-#include "soc/gpio_struct.h"
+#include "board.h"
 struct EncMem {
   volatile int32_t raw = 0;
   volatile uint8_t st = 0;
@@ -267,9 +267,7 @@ struct EncMem {
   bool used = false;
 };
 static EncMem encs[2];
-static inline int IRAM_ATTR gpioIn(int pin) {
-  return pin < 32 ? (GPIO.in >> pin) & 1 : (GPIO.in1.val >> (pin - 32)) & 1;
-}
+static inline int IRAM_ATTR gpioIn(int pin) { return boardGpioRead(pin); }
 static void IRAM_ATTR encIsr(void *arg) {
   static const int8_t q[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
   EncMem *e = (EncMem *)arg;

@@ -1,15 +1,129 @@
 export const CURVE_W = 1000;
 export const CURVE_H = 300;
 
-export const BOARD_RGB_PIN = 48;
+/* ---------- v3.2 Desky ----------
+ * Stejné tabulky jako firmware/src/board.cpp — drž je v souladu.
+ * pins = volné GPIO (bez flash, USB, UART0, BOOT), inputOnly = umí jen vstup,
+ * analog = ADC1 (funguje i s Wi-Fi), rgb = barevná LED na desce (první = výchozí),
+ * i2c = doporučené SDA/SCL, ledc = počet PWM kanálů. Desku vybírá jen aplikace na PC;
+ * stránka v desce použije čip, na kterém běží. */
+export const BOARDS = {
+  esp32s3: {
+    name: "ESP32-S3", env: "esp32s3", chipFamily: "ESP32-S3", flash: "8 MB",
+    boards: "DevKitC-1, N16R8 a klony",
+    pins: [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47],
+    inputOnly: [], analog: [1, 2, 4, 5, 6, 7, 8, 9, 10], rgb: [48, 38], i2c: [8, 9], ledc: 8,
+    notes: {},
+    rgbNames: { 48: "GPIO 48 — DevKitC-1 v1.0 / klony", 38: "GPIO 38 — DevKitC-1 v1.1" }
+  },
+  esp32: {
+    name: "ESP32 (klasická)", env: "esp32", chipFamily: "ESP32", flash: "4 MB",
+    boards: "ESP32-WROOM-32, DevKit V1 (30/38 pinů), NodeMCU-32S",
+    pins: [2, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39],
+    inputOnly: [34, 35, 36, 39], analog: [32, 33, 34, 35, 36, 39], rgb: [], i2c: [21, 22], ledc: 16,
+    notes: { 2: "LED na desce", 5: "při startu HIGH", 12: "při startu nesmí být HIGH", 15: "při startu HIGH", 16: "u WROVER zabraný", 17: "u WROVER zabraný", 34: "jen vstup", 35: "jen vstup", 36: "jen vstup (VP)", 39: "jen vstup (VN)" },
+    rgbNames: {}
+  },
+  esp32s2: {
+    name: "ESP32-S2", env: "esp32s2", chipFamily: "ESP32-S2", flash: "4 MB",
+    boards: "Lolin/Wemos S2 mini, Saola-1 (bez Bluetooth)",
+    pins: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42],
+    inputOnly: [], analog: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], rgb: [18], i2c: [33, 35], ledc: 8,
+    notes: { 15: "LED na S2 mini" },
+    rgbNames: { 18: "GPIO 18 — Saola-1" }
+  },
+  esp32c3: {
+    name: "ESP32-C3", env: "esp32c3", chipFamily: "ESP32-C3", flash: "4 MB",
+    boards: "SuperMini, XIAO ESP32C3, DevKitM-1",
+    pins: [0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21],
+    inputOnly: [], analog: [0, 1, 2, 3, 4], rgb: [8], i2c: [4, 5], ledc: 6,
+    notes: { 2: "při startu HIGH", 20: "RX", 21: "TX" },
+    rgbNames: { 8: "GPIO 8 — LED na desce (DevKitM-1: barevná, SuperMini: modrá)" }
+  }
+};
+export const DEFAULT_BOARD = "esp32s3";
+let boardNow = DEFAULT_BOARD;
+export function boardOf(config) { return BOARDS[config && config.board] ? config.board : DEFAULT_BOARD; }
+export function currentBoard() { return BOARDS[boardNow]; }
+export function currentBoardId() { return boardNow; }
 
-/** Volné GPIO pro běžné výstupy a čidla — vestavěná WS2812 (48) je jen u board_rgb. */
-export const USABLE = [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47];
+/** Volné GPIO aktuální desky (pole se přepisuje na místě — odkazy na něj zůstávají platné). */
+export const USABLE = BOARDS.esp32s3.pins.slice();
 
-/** Poznámky k jednotlivým GPIO v nabídce pinů. Prázdné = bez poznámky.
+/** Poznámky k jednotlivým GPIO v nabídce pinů (podle desky).
  *  Pozor: template.html čte PIN_NOTES[p] v pinOptions() i v průvodci, takže
  *  tenhle symbol musí vždy existovat, jinak render edit/průvodce spadne. */
 export const PIN_NOTES = {};
+
+/** Výchozí pin barevné LED desky (−1 = deska ji nemá). */
+export let BOARD_RGB_PIN = 48;
+
+/** Přepne tabulky pinů na jinou desku. */
+export function setBoard(id) {
+  boardNow = BOARDS[id] ? id : DEFAULT_BOARD;
+  const b = BOARDS[boardNow];
+  USABLE.length = 0;
+  USABLE.push(...b.pins);
+  for (const k of Object.keys(PIN_NOTES)) delete PIN_NOTES[k];
+  Object.assign(PIN_NOTES, b.notes);
+  BOARD_RGB_PIN = b.rgb.length ? b.rgb[0] : -1;
+  return b;
+}
+export function pinInputOnly(pin) { return currentBoard().inputOnly.includes(Number(pin)); }
+export function pinAnalog(pin) { return currentBoard().analog.includes(Number(pin)); }
+/** „1–18, 21, 38–42“ — souvislé řady zkrátí. */
+export function pinListText(list) {
+  const a = list.slice().sort((x, y) => x - y);
+  const out = [];
+  for (let i = 0; i < a.length;) {
+    let j = i;
+    while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++;
+    out.push(j > i + 1 ? a[i] + "–" + a[j] : j === i + 1 ? a[i] + ", " + a[j] : String(a[i]));
+    i = j + 1;
+  }
+  return out.join(", ");
+}
+export function analogPinsText() { return "GPIO " + pinListText(currentBoard().analog.filter((p) => USABLE.includes(p))); }
+/** Smí být pin jen vstupní? which: 1 = pin, 2 = pin2, 3 = pin3, 4 = pin4. (Shodné s firmwarem.) */
+export function pinMayBeInputOnly(b, which) {
+  if (!b) return false;
+  if (b.kind === "binary_sensor" || b.kind === "analog_mux") return which === 1;
+  if (b.kind === "stepper") return which === 4;
+  if (b.kind === "sensor") {
+    const s = b.source;
+    if (["ph", "tds", "ntc", "soil", "mq", "flow", "counter"].includes(s)) return which === 1;
+    if (s === "encoder") return true;
+    if (s === "hx711") return which === 1;
+    if (s === "hcsr04") return which === 2;
+  }
+  return false;
+}
+/** Prvek měří napětí (musí být na analogovém pinu). */
+export function pinNeedsAnalog(b) {
+  if (!b) return false;
+  if (b.kind === "analog_mux") return true;
+  return b.kind === "sensor" && ["ph", "tds", "ntc", "soil", "mq"].includes(b.source);
+}
+/** Piny, které na nové desce nejdou — [{block, field, pin}] (pro přechod na jinou desku). */
+export function pinsInvalidFor(config, boardId) {
+  const b = BOARDS[boardId] || BOARDS[DEFAULT_BOARD];
+  const bad = [];
+  for (const blk of (config && config.blocks) || []) {
+    const role = pinRole(blk);
+    if (role === "none") continue;
+    if (blk.kind === "board_rgb") { if (!b.rgb.length) bad.push({ block: blk, field: "pin", pin: Number(blk.pin) }); continue; }
+    const fields = ["pin"];
+    if (role === "i2c" || role === "dual") fields.push("pin2");
+    for (const f of ["pin3", "pin4"]) if (Number(blk[f]) >= 0 && (blk.kind === "stepper" || blk.source === "encoder")) fields.push(f);
+    for (const f of fields) {
+      const p = Number(blk[f]);
+      const which = { pin: 1, pin2: 2, pin3: 3, pin4: 4 }[f];
+      const ok = b.pins.includes(p) && !(b.inputOnly.includes(p) && !pinMayBeInputOnly(blk, which)) && !(f === "pin" && pinNeedsAnalog(blk) && !b.analog.includes(p));
+      if (!ok) bad.push({ block: blk, field: f, pin: p });
+    }
+  }
+  return bad;
+}
 
 export const LOOKS = {
   pwm_curve: [
@@ -503,7 +617,7 @@ export const PRESETS = [
     id: "ph",
     group: "Čidla",
     name: "pH",
-    text: "PH-4502C: Po 0–5 V, pH 0–14. Kalibrace dvěma body (napětí v pufru pH 4 a pH 7). Pin Po na GPIO 1–10.",
+    text: "PH-4502C: Po 0–5 V, pH 0–14. Kalibrace dvěma body (napětí v pufru pH 4 a pH 7). Pin Po na analogový pin.",
     block: sensorBlock("pH", "ph", 1, { v4: 3, v7: 2.5, kh: 0 })
   },
   {
@@ -517,7 +631,7 @@ export const PRESETS = [
     id: "ntc",
     group: "Čidla",
     name: "Teplota modulu pH",
-    text: "NTC 10 kΩ / β≈3950 z vývodu To na PH-4502C. Rozsah cca −20…80 °C. Pin na GPIO 1–10.",
+    text: "NTC 10 kΩ / β≈3950 z vývodu To na PH-4502C. Rozsah cca −20…80 °C. Pin na analogový pin.",
     block: sensorBlock("Teplota modulu", "ntc", 10, { metric: "temp" })
   },
   {
@@ -602,12 +716,12 @@ export const PRESETS = [
   },
   {
     id: "soil", group: "Čidla", name: "Vlhkost půdy",
-    text: "Kapacitní čidlo do květináče. 0 % = sucho, 100 % = ve vodě. Analog GPIO 1–10.",
+    text: "Kapacitní čidlo do květináče. 0 % = sucho, 100 % = ve vodě. Na analogový pin.",
     block: sensorBlock("Vlhkost půdy", "soil", 4, { v4: 2.8, v7: 1.3, place: "plant" })
   },
   {
     id: "mq", group: "Čidla", name: "Plyn / kouř (MQ)",
-    text: "MQ-2 / MQ-135: relativní míra plynu nebo kouře v %. Analog GPIO 1–10.",
+    text: "MQ-2 / MQ-135: relativní míra plynu nebo kouře v %. Na analogový pin.",
     block: sensorBlock("Kvalita vzduchu", "mq", 5, { scale: 1 })
   },
   {
@@ -1371,7 +1485,7 @@ export function sensorTrouble(block) {
     tips.push(bus === "onewire" ? "Chybí rezistor 4,7 kΩ mezi DATA a 3V3?" : "U holého čidla chybí rezistor 10 kΩ mezi DATA a VCC?");
     tips.push("DHT čidla potřebují 2 sekundy po zapnutí — chvíli počkej.");
   } else if (bus === "analog") {
-    tips.push("Signál (AOUT) musí být na GPIO 1–10 — teď je na GPIO " + pin + ".");
+    tips.push("Signál (AOUT) musí být na " + analogPinsText() + " — teď je na GPIO " + pin + ".");
     tips.push("Napětí na pinu nesmí přesáhnout 3,3 V.");
   } else if (bus === "dual") {
     tips.push("Dva datové drátky: GPIO " + pin + " a GPIO " + pin2 + " — nejsou prohozené?");
@@ -2030,6 +2144,7 @@ export function curvePath(points) {
 export function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
+  setBoard(boardOf(config));
   const kinds = new Set([
     "pwm_curve", "pwm_map", "pwm_group", "board_rgb", "pixel_strip",
     "digital_out", "digital_schedule", "schedule",
@@ -2054,7 +2169,8 @@ export function validate(config) {
     if (b.kind === "board_rgb") {
       boardRgbCount += 1;
       if (boardRgbCount > 1) return "Vestavěnou RGB LED lze mít jen jednou.";
-      b.pin = Number(b.pin) === 38 ? 38 : BOARD_RGB_PIN;
+      if (BOARD_RGB_PIN < 0) return "Deska " + currentBoard().name + " nemá barevnou LED — použij LED pásek (katalog Signál) na volném pinu.";
+      b.pin = currentBoard().rgb.includes(Number(b.pin)) ? Number(b.pin) : BOARD_RGB_PIN;
       b.r = Math.round(clamp(Number(b.r) || 0, 0, 255));
       b.g = Math.round(clamp(Number(b.g) || 0, 0, 255));
       b.b = Math.round(clamp(Number(b.b) || 0, 0, 255));
@@ -2066,8 +2182,8 @@ export function validate(config) {
       b.rgbAll = !!b.rgbAll;
       b.manual = true;
     }
-    if ((b.kind === "pwm_curve" || b.kind === "pwm_map") && Number(b.pin) === BOARD_RGB_PIN) {
-      return "GPIO 48 je jen pro prvek Signalní LED desky (katalog Signál) — ne pro PWM.";
+    if ((b.kind === "pwm_curve" || b.kind === "pwm_map") && currentBoard().rgb.includes(Number(b.pin))) {
+      return "GPIO " + b.pin + " je jen pro prvek Signalní LED desky (katalog Signál) — ne pro PWM.";
     }
     if (b.kind === "sensor" && !sensorSources.has(b.source)) return "Neznámé čidlo u „" + b.name + "“.";
     if (b.kind === "display" && b.source && !displaySources.has(b.source)) return "Neznámý displej u „" + b.name + "“.";
@@ -2100,8 +2216,13 @@ export function validate(config) {
     const role = pinRole(b);
     if (role !== "none") {
       const pin = Number(b.pin);
-      const pinOk = b.kind === "board_rgb" ? pin === BOARD_RGB_PIN : USABLE.includes(pin);
-      if (!pinOk) return "GPIO " + b.pin + " u „" + b.name + "“ nelze použít.";
+      const pinOk = b.kind === "board_rgb" ? currentBoard().rgb.includes(pin) : USABLE.includes(pin);
+      if (!pinOk) return "GPIO " + b.pin + " u „" + b.name + "“ na desce " + currentBoard().name + " nelze použít. Volné jsou GPIO " + pinListText(USABLE) + ".";
+      if (b.kind !== "board_rgb") {
+        if (pinInputOnly(pin) && !pinMayBeInputOnly(b, 1)) return "GPIO " + pin + " umí jen vstup — „" + b.name + "“ potřebuje pin, který umí i výstup.";
+        if ((role === "dual" || role === "i2c") && pinInputOnly(b.pin2) && !pinMayBeInputOnly(b, 2)) return "GPIO " + b.pin2 + " umí jen vstup — u „" + b.name + "“ nejde.";
+        if (pinNeedsAnalog(b) && !pinAnalog(pin)) return "„" + b.name + "“ měří napětí — na desce " + currentBoard().name + " to jde jen na " + analogPinsText() + ".";
+      }
       if (role === "i2c") {
         const scl = Number(b.pin2);
         if (!USABLE.includes(scl)) return "SCL u „" + b.name + "“ nelze použít.";
@@ -2125,7 +2246,8 @@ export function validate(config) {
       } else exclusive.set(pin, b.name);
     }
     for (const p of extraPins(b)) {
-      if (!USABLE.includes(p)) return "GPIO " + p + " u „" + b.name + "“ nelze použít.";
+      if (!USABLE.includes(p)) return "GPIO " + p + " u „" + b.name + "“ na desce " + currentBoard().name + " nelze použít.";
+      if (pinInputOnly(p) && !pinMayBeInputOnly(b, p === Number(b.pin4) && b.kind === "stepper" ? 4 : 3)) return "GPIO " + p + " umí jen vstup — u „" + b.name + "“ nejde.";
       if (p === Number(b.pin) || p === Number(b.pin2)) return "„" + b.name + "“ má jeden pin dvakrát.";
       if (exclusive.has(p)) return "GPIO " + p + " je u „" + exclusive.get(p) + "“ i u „" + b.name + "“.";
       exclusive.set(p, b.name);
@@ -3315,19 +3437,20 @@ function usedPins(config, exceptId) {
     if (role === "none") continue;
     if (Number(b.pin) >= 0) used.add(Number(b.pin));
     if ((role === "i2c" || role === "dual") && Number(b.pin2) >= 0) used.add(Number(b.pin2));
+    for (const p of extraPins(b)) used.add(p);
   }
   return used;
 }
-const ANALOG_OK = [1, 2, 4, 5, 6, 7, 8, 9, 10];
 /** Najde piny pro nový blok. Vrací "" nebo lidskou chybu. */
 export function assignPins(config, block) {
   const role = pinRole(block);
   if (role === "none") { block.pin = -1; return ""; }
   const used = usedPins(config, block.id);
   if (role === "i2c") {
-    const bus = config.blocks.find((b) => b.id !== block.id && pinRole(b) === "i2c");
+    const bus = config.blocks.find((b) => b.id !== block.id && pinRole(b) === "i2c" && USABLE.includes(Number(b.pin)) && USABLE.includes(Number(b.pin2)));
     if (bus) { block.pin = Number(bus.pin); block.pin2 = Number(bus.pin2); return ""; }
-    const pref = [[8, 9], ...USABLE.map((p, i) => [p, USABLE[i + 1]])];
+    for (const b of config.blocks) if (b.id !== block.id && pinRole(b) === "i2c") { used.delete(Number(b.pin)); used.delete(Number(b.pin2)); }
+    const pref = [currentBoard().i2c, ...USABLE.map((p, i) => [p, USABLE[i + 1]])];
     for (const [a, b] of pref) {
       if (a == null || b == null || used.has(a) || used.has(b)) continue;
       block.pin = a; block.pin2 = b; return "";
@@ -3336,17 +3459,18 @@ export function assignPins(config, block) {
   }
   const spec = sensorSpec(block);
   const analog = spec && spec.bus === "analog";
-  const pool = analog ? ANALOG_OK.filter((p) => USABLE.includes(p)) : USABLE;
+  const pool = analog ? currentBoard().analog.filter((p) => USABLE.includes(p)) : USABLE.filter((p) => !pinInputOnly(p) || pinMayBeInputOnly(block, 1));
   const dhtShare = role === "dht" ? config.blocks.find((b) => b.id !== block.id && b.kind === "sensor" && b.source === block.source && pinRole(b) === "dht") : null;
   if (dhtShare) { block.pin = Number(dhtShare.pin); return ""; }
   const prefer = Number(block.pin);
   const first = pool.includes(prefer) && !used.has(prefer) ? prefer : pool.find((p) => !used.has(p));
-  if (first == null) return analog ? "Nezbývá volný analogový pin (GPIO 1–10)." : "Nezbývá volný pin.";
+  if (first == null) return analog ? "Nezbývá volný analogový pin (" + analogPinsText() + ")." : "Nezbývá volný pin.";
   block.pin = first;
   if (role === "dual") {
     used.add(first);
     const p2pref = Number(block.pin2);
-    const second = USABLE.includes(p2pref) && !used.has(p2pref) ? p2pref : USABLE.find((p) => !used.has(p));
+    const ok2 = (p) => !used.has(p) && (!pinInputOnly(p) || pinMayBeInputOnly(block, 2));
+    const second = USABLE.includes(p2pref) && ok2(p2pref) ? p2pref : USABLE.find(ok2);
     if (second == null) return "Nezbývá druhý volný pin.";
     block.pin2 = second;
   }

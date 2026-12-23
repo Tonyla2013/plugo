@@ -13,9 +13,16 @@ page = (
     .replace("__ESP_OS_MODE__", "device", 1)
     .replace("/*__DEMO_DEFAULT__*/null", "null", 1)
 )
+# v3.2: stejně jako extra_script.py — stránka jde do desky zkomprimovaná (gzip)
+import gzip
+raw = page.encode("utf-8")
+gz = gzip.compress(raw, compresslevel=9, mtime=0)
+rows = [",".join(str(b) for b in gz[i:i + 32]) for i in range(0, len(gz), 32)]
 out = root / "src" / "web_page.h"
 out.write_text(
-    '#pragma once\nstatic const char INDEX_HTML[] = R"HTML(\n' + page + '\n)HTML";\n',
+    "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n"
+    "static const uint8_t INDEX_HTML_GZ[] = {\n" + ",\n".join(rows) + "\n};\n"
+    "static const size_t INDEX_HTML_GZ_LEN = " + str(len(gz)) + ";\n",
     encoding="utf-8",
 )
-print("web_page.h", len(page), "bytes")
+print("web_page.h", len(raw), "bytes, gzip", len(gz))

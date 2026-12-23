@@ -1380,6 +1380,38 @@ function boardGridCols(width) {
   if (width >= 700) return 3;
   return 2;
 }
+/** v3.2: aktivní deska. Na PC ji určuje návrh (Systém → Deska), v desce čip, na kterém běží. */
+function syncBoard() {
+  if (!config) return;
+  if (!HOST && state && BOARDS[state.board]) config.board = state.board;
+  setBoard(boardOf(config));
+}
+function rgbPinOf(block) {
+  const rgb = currentBoard().rgb;
+  return rgb.includes(Number(block.pin)) ? Number(block.pin) : BOARD_RGB_PIN;
+}
+/** Smí pin být u prvku (jen-vstupní piny, analog)? which: 1–4 jako u firmware. */
+function pinFits(block, p, which) {
+  if (pinInputOnly(p) && !pinMayBeInputOnly(block, which)) return false;
+  if (which === 1 && pinNeedsAnalog(block) && !pinAnalog(p)) return false;
+  return true;
+}
+function boardPickHtml() {
+  const id = boardOf(config);
+  const b = BOARDS[id];
+  const bad = pinsInvalidFor(config, id);
+  const opts = Object.keys(BOARDS).map((k) =>
+    '<option value="' + k + '"' + (k === id ? " selected" : "") + ">" + esc(BOARDS[k].name) + " — " + esc(BOARDS[k].boards) + "</option>"
+  ).join("");
+  return "<h2>Deska" + helpDot("board") + "</h2>" +
+    '<label>Pro jakou desku návrh dělám<select data-field="board">' + opts + "</select></label>" +
+    '<p class="muted">Flash ' + esc(b.flash) + " · volné piny GPIO " + esc(pinListText(b.pins)) +
+    (b.inputOnly.length ? " · jen vstup GPIO " + esc(pinListText(b.inputOnly)) : "") +
+    " · analog " + esc(pinListText(b.analog)) +
+    (b.rgb.length ? " · barevná LED GPIO " + b.rgb.join(" / ") : " · bez barevné LED") + "</p>" +
+    (bad.length ? '<p class="bad">Na téhle desce nejdou piny: ' + bad.map((x) => esc(x.block.name) + " (GPIO " + x.pin + ")").join(", ") + ". Oprav je v nastavení prvků, jinak firmware nepůjde sestavit.</p>" : "") +
+    '<p class="muted">Firmware se sestaví a nahraje pro vybranou desku. Deska pak sama ví, jaký je čip — tady se to vybírá jen při návrhu.</p>';
+}
 function applyBoard() {
   const board = document.querySelector(".board");
   if (!board || !config) return;
@@ -1606,8 +1638,10 @@ function pinOptions(block, field) {
   const current = Number(field === "pin2" ? block.pin2 : block.pin);
   return USABLE.map((p) => {
     const used = field === "pin2" ? sclBusy(block, p) : pinBusy(block, p);
+    const fits = pinFits(block, p, field === "pin2" ? 2 : 1);
     const note = PIN_NOTES[p] ? " · " + PIN_NOTES[p] : "";
-    return '<option value="' + p + '"' + (current === p ? " selected" : "") + (used ? " disabled" : "") + ">GPIO " + p + note + (used ? " · obsazeno" : "") + "</option>";
+    const off = used || (!fits && current !== p);
+    return '<option value="' + p + '"' + (current === p ? " selected" : "") + (off ? " disabled" : "") + ">GPIO " + p + note + (used ? " · obsazeno" : !fits ? (pinInputOnly(p) ? (note ? "" : " · jen vstup") : " · není analog") : "") + "</option>";
   }).join("");
 }
 function sclBusy(block, pin) {
@@ -1655,8 +1689,10 @@ function boardRgbEditor(block, id) {
   const r = Math.round(block.r);
   const g = Math.round(block.g);
   const b = Math.round(block.b);
-  const pin = Number(block.pin) === 38 ? 38 : BOARD_RGB_PIN;
-  return '<p class="muted">WS2812 se ovládá <b>indexem (adresou) pixelu</b> a barvou — jako NeoPixel (<code>setPixelColor(n, barva)</code> + <code>show()</code>), ne jako tři PWM diody.</p>' +
+  const pin = rgbPinOf(block);
+  const rgbOpts = currentBoard().rgb.map((p) => '<option value="' + p + '"' + (pin === p ? " selected" : "") + ">" + esc(currentBoard().rgbNames[p] || "GPIO " + p) + "</option>").join("");
+  return (BOARD_RGB_PIN < 0 ? '<p class="bad">Deska ' + esc(currentBoard().name) + " nemá barevnou LED. Použij LED pásek (katalog Signál) na volném pinu.</p>" : "") +
+    '<p class="muted">WS2812 se ovládá <b>indexem (adresou) pixelu</b> a barvou — jako NeoPixel (<code>setPixelColor(n, barva)</code> + <code>show()</code>), ne jako tři PWM diody.</p>' +
     '<div class="rgb-editor-preview" data-swatch="' + id + '" style="background:' + hex + '"></div>' +
     '<label>Počet LED ve stripu <span class="muted">(deska má 1)</span><input type="number" data-field="pixelCount" data-id="' + id + '" min="1" max="64" step="1" value="' + count + '"></label>' +
     '<label>Adresa pixelu <span class="muted">(0 = první LED na desce)</span><input type="number" data-field="pixelIndex" data-id="' + id + '" min="0" max="' + (count - 1) + '" step="1" value="' + Math.round(block.pixelIndex) + '"></label>' +
@@ -1680,16 +1716,16 @@ function boardRgbEditor(block, id) {
     '<input type="range" data-field="b" data-id="' + id + '" min="0" max="255" step="1" value="' + b + '"></label>' +
     '<label>Jas (%) <span class="muted">NeoPixel setBrightness</span><input type="range" data-field="brightness" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.brightness) + '"></label>' +
     '<label>GPIO WS2812<select data-field="rgbPin" data-id="' + id + '">' +
-    '<option value="48"' + (pin === 48 ? " selected" : "") + ">GPIO 48 — DevKitC-1 v1.0 / klony</option>" +
-    '<option value="38"' + (pin === 38 ? " selected" : "") + ">GPIO 38 — DevKitC-1 v1.1</option></select></label>" +
+    rgbOpts + "</select></label>" +
     "</details>" +
     '<p class="muted">Jedna adresovatelná LED (WS2812) má uvnitř R/G/B diody na jednom datovém pinu — adresuješ pixel a mícháš barvu, ne tři GPIO. V katalogu pod <b>Signál</b>.</p>';
 }
 function pinSelect(block) {
   if (!needsPin(block)) return "";
   if (isBoardRgbBlock(block)) {
-    const pin = Number(block.pin) === 38 ? 38 : BOARD_RGB_PIN;
-    return '<p class="muted">Datový pin WS2812: <b>GPIO ' + pin + "</b> (výchozí 48 pro DevKitC-1 v1.0; změna v Pokročilé).</p>";
+    if (BOARD_RGB_PIN < 0) return '<p class="bad">Deska ' + esc(currentBoard().name) + " nemá barevnou LED.</p>";
+    const pin = rgbPinOf(block);
+    return '<p class="muted">Datový pin WS2812: <b>GPIO ' + pin + "</b>" + (currentBoard().rgb.length > 1 ? " (jiná verze desky? změna v Pokročilé)" : "") + ".</p>";
   }
   const role = pinRole(block);
   const spec = sensorSpec(block);
@@ -1716,15 +1752,15 @@ function sensorFields(block) {
     return numField(block, "v4", "Napětí Po při pH 4,00 (V)", "0.01", "0.05", "3.3") +
       numField(block, "v7", "Napětí Po při pH 7,00 (V)", "0.01", "0.05", "3.3") +
       numField(block, "kh", "KH (°dKH) pro odhad CO₂. 0 = vypnuto", "0.1", "0", "30") +
-      '<p class="muted">PH-4502C: změř Po v pufrech 4 a 7. ESP32 ADC max ~3,3 V — pin GPIO 1–10.</p>';
+      '<p class="muted">PH-4502C: změř Po v pufrech 4 a 7. ESP32 ADC max ~3,3 V — pin ' + analogPinsText() + '.</p>';
   }
   if (source === "tds") {
     return numField(block, "scale", "Kalibrační k (Gravity SEN0244)", "0.01", "0.5", "2") +
-      '<p class="muted">Rozsah 0–1000 ppm. Typická kalibrace 707 ppm @ 25 °C. Teplota z teploměru, jinak 25 °C. GPIO 1–10.</p>';
+      '<p class="muted">Rozsah 0–1000 ppm. Typická kalibrace 707 ppm @ 25 °C. Teplota z teploměru, jinak 25 °C. ' + analogPinsText() + '.</p>';
   }
   if (source === "ntc") {
     return numField(block, "offset", "Posun (°C)", "0.1", "-20", "20") +
-      '<p class="muted">NTC 10 kΩ / β≈3950 z To na PH-4502C. Rozsah cca −20…80 °C. GPIO 1–10.</p>';
+      '<p class="muted">NTC 10 kΩ / β≈3950 z To na PH-4502C. Rozsah cca −20…80 °C. ' + analogPinsText() + '.</p>';
   }
   if (source === "bh1750") {
     return numField(block, "scale", "Korekce okénka (1 = bez)", "0.01", "0.5", "2") +
@@ -3087,13 +3123,13 @@ function addHtml() {
     const bus = config.blocks.find((b) => pinRole(b) === "i2c");
     const lock = pinRole(draft) === "i2c" && bus;
     const buttons = USABLE.map((p) => {
-      const used = pinBusy(draft, p) || (lock && Number(bus.pin) !== p);
+      const used = pinBusy(draft, p) || (lock && Number(bus.pin) !== p) || !pinFits(draft, p, 1);
       const note = PIN_NOTES[p] ? "<small>" + esc(PIN_NOTES[p]) + "</small>" : "";
       return '<button type="button" data-act="pick-pin" data-pin="' + p + '" class="' + (w.pin === p ? "on" : "") + '"' + (used ? " disabled" : "") + ">GPIO " + p + note + "</button>";
     }).join("");
     const hint = pinRole(draft) === "i2c"
-      ? (bus ? "<p class=\"muted\">Sběrnice už je na SDA " + bus.pin + " a SCL " + bus.pin2 + ".</p>" : "<p class=\"muted\">Tohle je SDA. SCL se doladí v nastavení, výchozí je GPIO 9.</p>")
-      : (draft.source === "ph" || draft.source === "tds" || draft.source === "ntc" ? "<p class=\"muted\">Pro analog je jistý GPIO 1–10.</p>" : "");
+      ? (bus ? "<p class=\"muted\">Sběrnice už je na SDA " + bus.pin + " a SCL " + bus.pin2 + ".</p>" : "<p class=\"muted\">Tohle je SDA. SCL se doladí v nastavení, na téhle desce je obvykle GPIO " + currentBoard().i2c[1] + ".</p>")
+      : (draft.source === "ph" || draft.source === "tds" || draft.source === "ntc" ? "<p class=\"muted\">Napětí jde měřit jen na " + analogPinsText() + " — ostatní piny jsou zašedlé.</p>" : "");
     const title = pinRole(draft) === "i2c" ? "Na který pin SDA?" : "Na který pin?";
     return '<section class="panel">' + wizardStepsHtml(1) + "<h2>" + title + helpDot(pinRole(draft) === "i2c" ? "i2c" : "wizard.pin") + "</h2>" +
       (preset ? '<p class="muted">' + esc(preset.name) + "</p>" : "") +
@@ -3287,7 +3323,8 @@ function extraPinSelect(block, field, label, help) {
   const other = field === "pin3" ? Number(block.pin4) : Number(block.pin3);
   const opts = '<option value="-1"' + (cur < 0 ? " selected" : "") + ">— nepoužito —</option>" + USABLE.map((p) => {
     const used = pinBusy(block, p) || p === Number(block.pin) || p === Number(block.pin2) || p === other;
-    return '<option value="' + p + '"' + (cur === p ? " selected" : "") + (used && cur !== p ? " disabled" : "") + ">GPIO " + p + (used && cur !== p ? " · obsazeno" : "") + "</option>";
+    const fits = pinFits(block, p, field === "pin4" ? 4 : 3);
+    return '<option value="' + p + '"' + (cur === p ? " selected" : "") + ((used || !fits) && cur !== p ? " disabled" : "") + ">GPIO " + p + (used && cur !== p ? " · obsazeno" : !fits ? " · jen vstup" : PIN_NOTES[p] ? " · " + PIN_NOTES[p] : "") + "</option>";
   }).join("");
   return "<label>" + label + " " + helpDot(help) + '<select data-field="' + field + '" data-id="' + esc(block.id) + '">' + opts + "</select></label>";
 }
@@ -3507,7 +3544,7 @@ function setWhere(block, text) {
 /** Piny, které prvek zabírá na desce: [{gpio, label, color}]. */
 function pinUses(block) {
   if (!block) return [];
-  if (block.kind === "board_rgb") return [{ gpio: Number(block.pin) === 38 ? 38 : BOARD_RGB_PIN, label: "LED na desce", color: "" , onboard: true }];
+  if (block.kind === "board_rgb") return BOARD_RGB_PIN < 0 ? [] : [{ gpio: rgbPinOf(block), label: "LED na desce", color: "" , onboard: true }];
   const role = pinRole(block);
   if (role === "none") return [];
   const w = wiringFor(block);
@@ -3614,6 +3651,7 @@ function systemHtml() {
   return healthHtml(false) + shareHtml() + '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Systém</h2><button type="button" data-act="dash">Plocha</button></div>' +
     "<p>Plocha běží v tomto prohlížeči. Křivky, termostat i spínače běží dál v desce, i když stránku zavřeš.</p>" +
     '<div class="muted" id="sys-meta"></div>' +
+    (HOST ? boardPickHtml() : "") +
     "<h2>Připojená čidla</h2>" + discoverHtml() +
     "<h2>Čas</h2>" +
     (HOST ? "<p class=\"muted\">V náhledu se používá čas tohoto počítače. Na desce se čas vezme sám ze sítě, jakmile je deska přihlášená k Wi-Fi.</p>" :
@@ -3758,6 +3796,7 @@ function shell() {
     main + '</main><div id="toast"' + (ui.toast ? ' class="show"' : "") + ">" + esc(ui.toast) + "</div>";
 }
 function render() {
+  syncBoard();
   document.getElementById("app").innerHTML = shell();
   applyBoard();
   paintLive();
@@ -3800,7 +3839,7 @@ function paintLive() {
     net.textContent = DEMO ? "Ukázka · prohlížeč" : HOST ? "Návrh na tomto počítači" : (state.sta && state.staIp) ? state.staIp : ((state.ap || "ESP-OS") + " · 192.168.4.1");
   }
   const meta = document.getElementById("sys-meta");
-  if (meta) meta.textContent = "Verze " + (state.version || "0.1.0") + (state.heap ? " · volná paměť " + state.heap + " B" : "") + (state.ap ? " · " + state.ap : "");
+  if (meta) meta.textContent = "Verze " + (state.version || "0.1.0") + " · " + currentBoard().name + (state.heap ? " · volná paměť " + state.heap + " B" : "") + (state.ap ? " · " + state.ap : "");
   document.querySelectorAll('[data-live="pwm-sim"]').forEach((el) => {
     if (!simOn) { el.textContent = ""; return; }
     const left = state.pwmSim && state.pwmSim.active
@@ -4002,6 +4041,47 @@ function onField(ev) {
       next.focus();
       try { next.setSelectionRange(keep, keep); } catch (e) {}
     }
+    return;
+  }
+  if (field === "board") {
+    if (!HOST || !BOARDS[el.value]) return;
+    const nb = BOARDS[el.value];
+    if (!nb.rgb.length && config.blocks.some((x) => x.kind === "board_rgb")) {
+      toast("Deska " + nb.name + " nemá barevnou LED — nejdřív smaž prvek Signalní LED.");
+      render();
+      return;
+    }
+    const oldBoard = boardOf(config);
+    const backup = JSON.stringify(config.blocks);
+    config.board = el.value;
+    setBoard(el.value);
+    // piny, které na nové desce nejdou, přesuň na volné (a řekni, které)
+    const moved = [];
+    const failed = new Set();
+    const seen = new Set();
+    for (const x of pinsInvalidFor(config, el.value)) {
+      if (seen.has(x.block.id) && x.field !== "pin3" && x.field !== "pin4") continue;
+      seen.add(x.block.id);
+      if (x.block.kind === "board_rgb") { x.block.pin = BOARD_RGB_PIN; continue; }
+      if (x.field === "pin3" || x.field === "pin4") { x.block[x.field] = -1; moved.push(x.block.name + " (" + (x.field === "pin4" ? "koncák" : "tlačítko") + " odpojen)"); continue; }
+      const before = x.block.pin + "/" + x.block.pin2;
+      if (x.field === "pin2") x.block.pin2 = -1;
+      const err = assignPins(config, x.block);
+      if (err) failed.add(x.block.name);
+      else if (before !== x.block.pin + "/" + x.block.pin2) moved.push(x.block.name + " → GPIO " + x.block.pin + (Number(x.block.pin2) >= 0 && pinRole(x.block) !== "single" ? "/" + x.block.pin2 : ""));
+    }
+    if (failed.size || validate(config)) {
+      const why = failed.size ? "nevejde se " + failed.size + "× prvek (" + [...failed].slice(0, 4).join(", ") + (failed.size > 4 ? "…" : "") + ")" : validate(config);
+      config.blocks = JSON.parse(backup);
+      config.board = oldBoard;
+      setBoard(oldBoard);
+      toast("Na " + nb.name + " (" + nb.pins.length + " volných pinů) návrh přepnout nejde: " + why + ". Uber prvky a zkus to znovu.");
+      render();
+      return;
+    }
+    toast(moved.length ? "Deska " + nb.name + " — přesunuté piny: " + moved.join(", ") + ". Zkontroluj zapojení." : "Návrh je teď pro " + nb.name + ".");
+    scheduleSave();
+    render();
     return;
   }
   if (field === "ssid") { config.wifi.ssid = el.value.slice(0, 32); scheduleSave(); return; }
@@ -4262,7 +4342,7 @@ function onField(ev) {
   }
   if (field === "rgbPin") {
     if (!isBoardRgbBlock(block)) return;
-    block.pin = Number(el.value) === 38 ? 38 : BOARD_RGB_PIN;
+    block.pin = currentBoard().rgb.includes(Number(el.value)) ? Number(el.value) : BOARD_RGB_PIN;
     scheduleSave();
     return;
   }
@@ -4494,6 +4574,7 @@ function openPreset(id) {
   const looks = LOOKS[draft.kind] || [];
   const pinNeeded = needsPin(draft);
   const boardPreset = id === "board-rgb" || draft.kind === "board_rgb";
+  if (boardPreset && BOARD_RGB_PIN < 0) { toast("Deska " + currentBoard().name + " nemá barevnou LED — použij LED pásek."); return; }
   const free = boardPreset ? BOARD_RGB_PIN : (pinNeeded ? firstFree(draft.pin, draft) : null);
   if (pinNeeded && free == null) { toast("Nezbývá volný pin."); return; }
   const skipPin = boardPreset || !pinNeeded;
@@ -5799,6 +5880,7 @@ async function poll() {
     const was = state.timeSource;
     const wasSim = !!(state.pwmSim && state.pwmSim.active);
     state = next;
+    if (!HOST && BOARDS[state.board] && config && config.board !== state.board) render();
     if (state.pwmSim && state.pwmSim.active) {
       if (!ui.pwmSim || !ui.pwmSim.running) {
         ui.pwmSim = {
@@ -5864,7 +5946,8 @@ const HELP = {
   "where": { t: "Kde je umístěné", b: "<p>Napiš vlastními slovy, <b>kde čidlo nebo spínač fyzicky je</b> — třeba „akvárium, levý roh“ nebo „sklep u kotle“.</p><p>Uvidíš to na kartě a hlavně v seznamu <b>Zapojení</b>, kde je přehled všech pinů. Až budeš za rok hledat, který drátek kam vede, budeš to mít černé na bílém.</p>" },
   "pin": { t: "Co je pin (GPIO)?", b: "<p>Pin je <b>jedna nožička na desce</b>, ke které připojíš drátek od čidla nebo relé. Každá má číslo, např. <b>GPIO 4</b> — to číslo je natištěné vedle nožičky na desce.</p><p>Na jeden pin patří jen jedna věc (výjimkou jsou sběrnice I²C a 1-Wire, ty se sdílí).</p>", ex: "Nevíš, který vybrat? Nech ten, co aplikace nabídla — je volný a vhodný." },
   "i2c": { t: "Sběrnice I²C (SDA + SCL)", b: "<p>I²C jsou <b>dva sdílené drátky</b>: SDA (data) a SCL (takt). Na ně můžeš připojit <b>více čidel najednou</b> — teploměr, luxmetr, displej… každé má svou „adresu“, takže si nepřekáží.</p><p>Stačí všechna čidla připojit paralelně na stejné dva piny.</p>", ex: "Displej i vlhkoměr: oba SDA → GPIO 8, oba SCL → GPIO 9." },
-  "analog": { t: "Analogový pin", b: "<p>Některá čidla neposílají číslo, ale <b>napětí</b> (třeba 0–3,3 V). Deska ho umí změřit jen na některých pinech — na ESP32-S3 spolehlivě na <b>GPIO 1 až 10</b>.</p>" },
+  "analog": { t: "Analogový pin", b: "<p>Některá čidla neposílají číslo, ale <b>napětí</b> (třeba 0–3,3 V). Deska ho umí změřit jen na některých pinech (analogových) — ESP32-S3 a S2 na <b>GPIO 1 až 10</b>, klasické ESP32 na <b>GPIO 32 až 39</b>, ESP32-C3 na <b>GPIO 0 až 4</b>. Nabídka pinů ukazuje jen ty, které na tvé desce jdou.</p>" },
+  "board": { t: "Deska", b: "<p>ESP OS běží na čtyřech druzích čipů ESP32. Liší se hlavně tím, <b>které piny</b> jsou volné.</p><ul><li><b>ESP32-S3</b> — nejvíc paměti a pinů, doporučená.</li><li><b>ESP32 (klasická)</b> — nejlevnější a nejrozšířenější (DevKit V1). Piny 34–39 umí jen číst (tlačítko, čidlo), nic nespínají.</li><li><b>ESP32-S2</b> — S2 mini; nemá Bluetooth.</li><li><b>ESP32-C3</b> — malinká SuperMini; jen 11 volných pinů.</li></ul><p>Jaký čip máš, poznáš z nápisu na plechovém krytu modulu (např. <code>ESP32-S3-WROOM-1</code>, <code>ESP32-WROOM-32</code>, <code>ESP32-C3</code>).</p>" },
   "pwm": { t: "PWM — plynulá regulace", b: "<p>PWM umí výstup <b>ztlumit</b>, ne jen zapnout/vypnout. Používá se pro LED světla a ventilátory: 0 % = vypnuto, 100 % = naplno.</p>" },
   "relay": { t: "Spínač / relé", b: "<p>Spínač umí jen <b>zapnout nebo vypnout</b>. Na desku se připojuje přes <b>relé modul</b>, který sepne třeba zásuvku, čerpadlo nebo topení.</p><p>⚠️ Síťové napětí 230 V zapojuj jen pokud víš, co děláš.</p>" },
   "activeLow": { t: "Obrácená logika (aktivní v nule)", b: "<p>Většina levných relé modulů z e-shopů <b>sepne, když dostane 0</b> — tedy obráceně. Když ti relé cvaká přesně naopak, než chceš, zaškrtni tuhle volbu.</p>" },
@@ -6117,27 +6200,27 @@ async function runDiscover() {
 const GUIDE_EXAMPLES = [
   {
     recipe: "aquarium", title: "Teploměr a topení do akvária",
-    parts: ["Deska ESP32-S3", "Vodotěsný teploměr DS18B20 (kovová trubička na kabelu)", "Rezistor 4,7 kΩ (často je přibalený)", "Modul relé 1 kanál, 5 V", "Topítko do akvária (zapojené přes relé)"],
+    parts: ["Deska ESP32 (S3, C3 nebo klasická)", "Vodotěsný teploměr DS18B20 (kovová trubička na kabelu)", "Rezistor 4,7 kΩ (často je přibalený)", "Modul relé 1 kanál, 5 V", "Topítko do akvária (zapojené přes relé)"],
     tips: ["Teploměr dej do vody daleko od topítka — jinak bude topení vypínat moc brzy.", "Relé spíná 230 V. Pokud si nejsi jistý, použij hotovou chytrou zásuvku s relé uvnitř, nebo to nech zapojit elektrikáře."]
   },
   {
     recipe: "watering", title: "Automatické zalévání květiny",
-    parts: ["Deska ESP32-S3", "Kapacitní čidlo vlhkosti půdy v1.2", "Modul relé 1 kanál", "Malé čerpadlo 5 V + hadička", "Nádoba s vodou"],
+    parts: ["Deska ESP32 (S3, C3 nebo klasická)", "Kapacitní čidlo vlhkosti půdy v1.2", "Modul relé 1 kanál", "Malé čerpadlo 5 V + hadička", "Nádoba s vodou"],
     tips: ["Čidlo zapíchni do hlíny jen po čáru — elektronika nahoře nesmí zmoknout.", "Čerpadlo má vlastní napájení 5 V; přes relé se jen přerušuje + drátek."]
   },
   {
     recipe: "motion", title: "Světlo, které se rozsvítí při pohybu",
-    parts: ["Deska ESP32-S3", "Pohybové čidlo PIR HC-SR501 (bílá kopulka)", "Modul relé 1 kanál", "Světlo / LED pásek"],
+    parts: ["Deska ESP32 (S3, C3 nebo klasická)", "Pohybové čidlo PIR HC-SR501 (bílá kopulka)", "Modul relé 1 kanál", "Světlo / LED pásek"],
     tips: ["PIR potřebuje po zapnutí asi minutu, než se uklidní — v tu dobu může hlásit pohyb.", "Na PIR jsou dva šroubky: citlivost a doba. Dobu stoč na minimum, dobu svícení nastavuješ v aplikaci."]
   },
   {
     recipe: "leak", title: "Hlídač vody pod pračkou",
-    parts: ["Deska ESP32-S3", "Čidlo zaplavení (destička s proužky) nebo dva drátky", "Telefon s aplikací ntfy (zdarma)"],
+    parts: ["Deska ESP32 (S3, C3 nebo klasická)", "Čidlo zaplavení (destička s proužky) nebo dva drátky", "Telefon s aplikací ntfy (zdarma)"],
     tips: ["Destičku polož proužky dolů na podlahu, kde by voda tekla první.", "Zprávy fungují, jen když je deska připojená k domácí Wi-Fi."]
   },
   {
     recipe: "room", title: "Meteostanice: teplota, vlhkost, tlak",
-    parts: ["Deska ESP32-S3", "Čidlo BME280 (malá destička se 4 piny, I²C)"],
+    parts: ["Deska ESP32 (S3, C3 nebo klasická)", "Čidlo BME280 (malá destička se 4 piny, I²C)"],
     tips: ["Nedávej čidlo hned vedle desky — deska hřeje a teplota by byla vyšší.", "Kupuj BME280, ne BMP280 — BMP neumí vlhkost."]
   }
 ];
@@ -7397,6 +7480,7 @@ async function boot() {
   if (!config.wifi) config.wifi = { ssid: "", password: "" };
   if (!Array.isArray(config.blocks)) config.blocks = [];
   ensurePanels();
+  syncBoard();
   if (migrateConfig(config)) {
     const err = validate(config);
     if (!err) scheduleSave();
