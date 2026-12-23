@@ -135,6 +135,7 @@ struct PwmBind {
 
 static Live lives[32];
 static void historyTick(uint32_t now);
+static void eventsTick(uint32_t now);
 static int liveCount = 0;
 static ThermoMem thermos[32];
 static int thermoCount = 0;
@@ -1635,6 +1636,7 @@ void engineTick() {
   }
   doserTick(now);
   historyTick(now);
+  eventsTick(now);
   for (auto &b : gCfg.blocks) {
     if (b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) pwmFadeTick(b);
   }
@@ -1782,8 +1784,9 @@ void engineTick() {
 
 /* ---------- v3 bod 7: historie měření (jen v RAM, po restartu začíná znovu) ----------
  * Krátká řada: 90 vzorků po 10 s (15 minut). Dlouhá: 288 průměrů po 5 min (24 h).
- * Až 12 čidel; volné místo po smazaném čidle se znovu použije. */
-#define HIST_SLOTS 12
+ * Až 16 řad (čidla i výstupy); volné místo po smazané kartě se znovu použije.
+ * Výstupy (spínače, termostat, stmívání) se zapisují v % (0 = vyp, 100 = zap) — z nich se kreslí pás „Dnešek“. */
+#define HIST_SLOTS 16
 #define HIST_SHORT 90
 #define HIST_LONG 288
 struct HistSeries {
@@ -1798,8 +1801,12 @@ static HistSeries *hist = nullptr;
 static uint32_t histShortMs = 0;
 static uint32_t histLongMs = 0;
 
+static bool histIsOutput(const Block &b) {
+  return b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule || b.kind == Kind::Thermostat ||
+         b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap;
+}
 static bool histWanted(const Block &b) {
-  return b.kind == Kind::Sensor || b.kind == Kind::Temperature || b.kind == Kind::AnalogChannel;
+  return b.kind == Kind::Sensor || b.kind == Kind::Temperature || b.kind == Kind::AnalogChannel || histIsOutput(b);
 }
 static HistSeries *histSlot(const String &id, bool create) {
   if (!hist) {
@@ -1830,10 +1837,14 @@ static void historyTick(uint32_t now) {
   if (doLong) histLongMs = now;
   for (int i = 0; i < liveCount; i++) {
     const Block *b = findBlock(lives[i].id);
-    if (!b || !histWanted(*b) || !(lives[i].flags & HasTemp)) continue;
+    if (!b || !histWanted(*b)) continue;
+    bool isOut = histIsOutput(*b);
+    if (!isOut && !(lives[i].flags & HasTemp)) continue;
     HistSeries *h = histSlot(lives[i].id, true);
     if (!h) continue;
-    float v = lives[i].valid ? lives[i].temp : NAN;
+    float v;
+    if (isOut) v = (lives[i].flags & HasOut) ? lives[i].out : (lives[i].output ? 100.0f : 0.0f);
+    else v = lives[i].valid ? lives[i].temp : NAN;
     h->s[h->sHead] = v;
     h->sHead = (h->sHead + 1) % HIST_SHORT;
     if (h->sCount < HIST_SHORT) h->sCount++;
@@ -1850,6 +1861,8 @@ static void historyTick(uint32_t now) {
 bool engineWriteHistory(const String &id, bool longRange, JsonObject out) {
   HistSeries *h = histSlot(id, false);
   out["step"] = longRange ? 300 : 10;
+  // stáří posledního bodu v sekundách — podle něj UI napasuje řadu na hodiny dne
+  out["age"] = (millis() - (longRange ? histLongMs : histShortMs)) / 1000UL;
   JsonArray arr = out["values"].to<JsonArray>();
   if (!h) return false;
   int len = longRange ? HIST_LONG : HIST_SHORT;
@@ -1862,6 +1875,62 @@ bool engineWriteHistory(const String &id, bool longRange, JsonObject out) {
     else arr.add(roundf(v * 10.0f) / 10.0f);
   }
   return true;
+}
+
+/* ---------- Hlášení pro panel „Palubní deska“ ----------
+ * Zapíše do žurnálu, když se výstup zapne/vypne nebo čidlo přestane / znovu začne odpovídat.
+ * Stmívání (PWM) se nehlásí — mění se plynule. Čidlo musí mlčet aspoň 30 s, ať nehlásíme každé zaváhání. */
+#define EV_SLOTS 24
+struct EvMem { String id; int8_t on; int8_t valid; uint32_t badSince; };
+static EvMem evMem[EV_SLOTS];
+static uint32_t evStartMs = 0;
+static void evPush(const char *type, const String &name, const char *what) {
+  String m = name + " " + what;
+  journalPush(type, m.c_str());
+  wsBroadcastJournal();
+}
+static EvMem *evSlot(const String &id) {
+  for (int i = 0; i < EV_SLOTS; i++) if (evMem[i].id == id) return &evMem[i];
+  for (int i = 0; i < EV_SLOTS; i++) {
+    if (!evMem[i].id.length() || !findBlock(evMem[i].id)) {
+      evMem[i].id = id; evMem[i].on = -1; evMem[i].valid = -1; evMem[i].badSince = 0;
+      return &evMem[i];
+    }
+  }
+  return nullptr;
+}
+static void eventsTick(uint32_t now) {
+  if (!evStartMs) evStartMs = now ? now : 1;
+  bool settled = now - evStartMs > 20000UL;  // po startu nejdřív nech čidla rozběhnout
+  for (int i = 0; i < liveCount; i++) {
+    const Block *b = findBlock(lives[i].id);
+    if (!b) continue;
+    bool sw = b->kind == Kind::DigitalOut || b->kind == Kind::DigitalSchedule || b->kind == Kind::Thermostat;
+    bool sens = b->kind == Kind::Sensor || b->kind == Kind::Temperature;
+    if (!sw && !sens) continue;
+    EvMem *m = evSlot(b->id);
+    if (!m) continue;
+    if (sw) {
+      int8_t on = lives[i].output ? 1 : 0;
+      if (m->on >= 0 && on != m->on && settled) evPush("out", b->name, on ? "zapnuto." : "vypnuto.");
+      m->on = on;
+    } else {
+      bool ok = lives[i].valid;
+      if (ok) {
+        if (m->valid == 0 && settled) evPush("ok", b->name, "zase měří.");
+        m->valid = 1;
+        m->badSince = 0;
+      } else {
+        if (!m->badSince) m->badSince = now ? now : 1;
+        if (m->valid != 0 && now - m->badSince > 30000UL && settled) {
+          if (m->valid == 1) evPush("sensor", b->name, "přestalo odpovídat.");
+          m->valid = 0;
+        } else if (m->valid < 0 && now - m->badSince > 30000UL) {
+          m->valid = 0;  // od startu nikdy neměřilo — nehlásíme, ukáže to kontrola zdraví
+        }
+      }
+    }
+  }
 }
 
 void engineWriteState(JsonObject blocks) {

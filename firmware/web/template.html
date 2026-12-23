@@ -816,6 +816,52 @@ svg.hist { width: 100%; max-width: 760px; display: block; height: auto; backgrou
 .health-list { display: flex; flex-direction: column; gap: 8px; }
 .health-list .verdict { display: block; }
 .found button { margin-left: auto; min-height: 36px; padding: 4px 14px; }
+
+/* ---------- Palubní deska (přehled nahoře na ploše) ---------- */
+.deck { background: #141414; color: #E8E6E1; border-radius: 6px; padding: 26px 28px 24px; margin: 0 0 18px; display: flex; flex-direction: column; gap: 28px; }
+.deck .cond { font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", sans-serif; font-stretch: condensed; }
+.deck-cap { display: flex; justify-content: space-between; align-items: center; gap: 12px; text-transform: uppercase; letter-spacing: .1em; font-size: 12px; font-weight: 600; color: #A3A19B; margin-bottom: 10px; }
+.deck-cap button { background: none; border: 0; color: #A3A19B; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; font-weight: 600; padding: 6px 0; }
+.deck-cap button:hover { color: #FFB547; }
+.deck-nums { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); row-gap: 26px; }
+.deck-num { padding: 0 22px; border-left: 1px solid #2E2E2C; min-width: 0; }
+.deck-num:nth-child(4n+1) { padding-left: 0; border-left: 0; }
+.deck-num .v { font-size: clamp(52px, 7.2vw, 88px); font-weight: 500; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.deck-num .v.accent { color: #FFB547; }
+.deck-num .v.bad { color: #FF8A7A; }
+.deck-num .v.idle { color: #6E6C67; }
+.deck-num .l { display: flex; justify-content: space-between; gap: 10px; margin-top: 10px; text-transform: uppercase; letter-spacing: .1em; font-size: 12px; font-weight: 600; color: #A3A19B; }
+.deck-num .l span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.deck-num .l span:last-child { white-space: nowrap; flex: none; }
+.deck-num .l .ok { color: #7DD3A0; } .deck-num .l .bad { color: #FF8A7A; } .deck-num .l .warn { color: #FFB547; }
+.deck-rows { display: flex; flex-direction: column; gap: 8px; }
+.deck-row { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 16px; }
+.deck-row > span { color: #C9C7C1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-row svg { width: 100%; height: 36px; display: block; }
+.deck-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 12px; color: #8A8883; }
+.deck-legend i { display: inline-block; width: 14px; height: 8px; margin-right: 6px; vertical-align: middle; background: #E8E6E1; }
+.deck-legend i.plan { opacity: .35; }
+.deck-bottom { display: flex; flex-wrap: wrap; gap: 28px 36px; }
+.deck-bottom > section { flex: 1 1 360px; min-width: 0; }
+.deck-btns { display: flex; flex-wrap: wrap; gap: 12px; }
+.deck-btns button, .deck-btns button.on { min-height: 56px; padding: 0 22px; border: 0; border-radius: 0; background: #2A2A28; color: #E8E6E1; font-weight: 600; font-size: 15px; border-bottom: 3px solid #3A3A38; box-shadow: none; outline: none; }
+.deck-btns button:focus-visible { outline: 2px solid #FFB547; outline-offset: 2px; }
+.deck-btns button small { display: block; font-size: 11px; font-weight: 500; color: #8A8883; letter-spacing: .04em; margin-top: 2px; }
+.deck-btns button.on { border-bottom-color: #FFB547; }
+.deck-btns button:hover { background: #333331; }
+.deck-log { display: flex; flex-direction: column; gap: 8px; font-size: 15px; }
+.deck-log div { display: flex; gap: 14px; }
+.deck-log time { color: #A3A19B; width: 44px; flex: none; }
+.deck-log .bad { color: #FF8A7A; } .deck-log .good { color: #7DD3A0; }
+.deck-off { display: flex; justify-content: flex-end; margin: -6px 0 12px; }
+@media (max-width: 640px) {
+  .deck { padding: 20px 16px; gap: 24px; }
+  .deck-num, .deck-num:nth-child(4n+1) { padding: 0 14px; border-left: 1px solid #2E2E2C; }
+  .deck-num:nth-child(2n+1) { padding-left: 0; border-left: 0; }
+  .deck-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .deck-num .l { flex-direction: column; gap: 4px; }
+  .deck-row { grid-template-columns: 76px 1fr; gap: 10px; }
+}
 </style>
 </head>
 <body>
@@ -1420,7 +1466,7 @@ function dashHtml() {
   ensureLayout();
   const list = dashList();
   const hidden = hiddenList();
-  let html = incomingHtml() + healthHtml(true) + quickStartHtml();
+  let html = incomingHtml() + healthHtml(true) + deckHtml() + quickStartHtml();
   if (!list.length) {
     html += '<p class="muted">Plocha je prázdná. Tlačítkem Přidat vybereš předvolbu, nebo znovu připni skrytou kartu.</p>';
   } else {
@@ -3178,6 +3224,7 @@ function paintLive() {
     el.textContent = "Simulovaný čas " + hhmm(Math.floor(minuteNow)) + " · zbývá " + Math.ceil(left / 1000) + " s";
   });
   if (!config) return;
+  paintDeck(false);
   for (const block of config.blocks) {
     let live = (state.blocks && state.blocks[block.id]) || {};
     if (ui.simOut && ui.simOut[block.id] && (block.kind === "rule" || simValues[block.id] != null || ruleCanDrive(block))) live = ui.simOut[block.id];
@@ -4552,6 +4599,11 @@ async function onClick(ev) {
     render();
     return;
   }
+  if (act === "deck-hide" || act === "deck-show") {
+    try { localStorage.setItem("espos-deck-hide", act === "deck-hide" ? "1" : "0"); } catch (e) {}
+    render();
+    return;
+  }
   if (act === "journal-refresh") {
     const data = await getJson("/api/journal");
     ui.journal = data.items || [];
@@ -5032,6 +5084,7 @@ const HELP = {
   "app.guide": { t: "Návod", b: "<p>Podrobný návod k celé aplikaci. Najdeš tam i tlačítko, které znovu spustí <b>prohlídku</b> pro nováčky.</p>" },
   "app.system": { t: "Systém", b: "<p>Nastavení samotné desky: připojení k domácí Wi-Fi, čas, aktualizace, záloha a obnovení návrhu.</p>" },
   "app.help": { t: "Nápověda zapnuta / vypnuta", b: "<p>Tímto tlačítkem schováš nebo ukážeš modré otazníky <span class=\"help-dot\" style=\"pointer-events:none\">?</span> po celé aplikaci.</p><p>Až se v aplikaci vyznáš, můžeš je vypnout, ať tě neruší.</p>" },
+  "deck.day": { t: "Dnešek", b: "<p>Každý řádek je jedna věc, kterou deska spíná — od půlnoci (vlevo) do půlnoci (vpravo).</p><ul><li><b>Plné pruhy</b> = opravdu to běželo. Deska si to pamatuje 24 hodin (do restartu).</li><li><b>Světlé pruhy</b> = plán podle času (křivka světla, časový spínač) — co teprve přijde.</li><li>U světla je výška plochy jas v %.</li><li><b>Svislá čára</b> je teď.</li></ul><p>Tlačítka pod tím přepnou spínač, nebo otevřou nastavení.</p>" },
   "app.dash": { t: "Plocha", b: "<p>Plocha je tvoje „nástěnka“. Každá karta je jedna věc: teploměr, světlo, spínač…</p><ul><li>Kartu přesuneš <b>tažením za horní okraj</b>.</li><li>Velikost změníš <b>tažením za roh</b>.</li><li><b>Skrýt</b> kartu jen schová z plochy — v návrhu zůstane.</li></ul>" },
   "card.live": { t: "Živá hodnota", b: "<p>Číslo se obnovuje samo každou chvíli. Když je tu napsáno <b>„čidlo na desce“</b>, jsi v náhledu na počítači — skutečnou hodnotu uvidíš, až návrh nahraješ do desky.</p>" },
   "pin": { t: "Co je pin (GPIO)?", b: "<p>Pin je <b>jedna nožička na desce</b>, ke které připojíš drátek od čidla nebo relé. Každá má číslo, např. <b>GPIO 4</b> — to číslo je natištěné vedle nožičky na desce.</p><p>Na jeden pin patří jen jedna věc (výjimkou jsou sběrnice I²C a 1-Wire, ty se sdílí).</p>", ex: "Nevíš, který vybrat? Nech ten, co aplikace nabídla — je volný a vhodný." },
@@ -5753,6 +5806,269 @@ function historyBox(block) {
     '<button type="button" data-act="hist" data-id="' + id + '" data-range="short" class="' + (range === "short" ? "on" : "") + '">15 minut</button>' +
     '<button type="button" data-act="hist" data-id="' + id + '" data-range="long" class="' + (range === "long" ? "on" : "") + '">24 hodin</button></div></div>' +
     '<div id="hist-body"><p class="muted">Načítám…</p></div></div>';
+}
+
+
+/* ---------- Palubní deska: velká čísla, pás „Dnešek“, ovládání, hlášení ----------
+ * Minulost pásu bere z historie desky (/api/history, 5min body, výstupy v %).
+ * Budoucnost kreslí jen u věcí, které jdou podle času (křivka, časový spínač) — světlejší = plán. */
+const DECK_SENSORS = ["sensor", "temperature", "analog_channel"];
+const DECK_OUTS = ["digital_out", "digital_schedule", "thermostat", "pwm_curve", "pwm_map"];
+const deck = { hist: {}, loadedAt: 0, loading: false, prev: {}, log: [], paintedMin: -1, dayKey: "" };
+const hostDay = {};
+function deckHidden() { try { return localStorage.getItem("espos-deck-hide") === "1"; } catch (e) { return false; } }
+function deckLists() {
+  const pinned = dashList();
+  const pick = (kinds, max) => {
+    let list = pinned.filter((b) => kinds.includes(b.kind));
+    if (!list.length) list = config.blocks.filter((b) => kinds.includes(b.kind));
+    return list.slice(0, max);
+  };
+  let outs = pinned.filter((b) => DECK_OUTS.includes(b.kind));
+  // kanály schované ve skupině světel taky patří do pásu
+  for (const g of pinned.filter((b) => b.kind === "pwm_group")) {
+    for (const mid of g.members || []) { const m = blockById(mid); if (m && DECK_OUTS.includes(m.kind) && !outs.includes(m)) outs.push(m); }
+  }
+  if (!outs.length) outs = config.blocks.filter((b) => DECK_OUTS.includes(b.kind));
+  return { sensors: pick(DECK_SENSORS, 8), outs: outs.slice(0, 8) };
+}
+function deckFmt(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "– –";
+  const r = Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10;
+  return String(r).replace(".", ",");
+}
+function deckHint(block) {
+  for (const r of config.blocks) {
+    const sn = r.kind === "rule" ? sentenceOf(r) : null;
+    if (!sn || sn.src !== block.id) continue;
+    const t = blockById(sn.target);
+    const who = t ? t.name : "";
+    if (sn.type === "threshold") return who + " " + (sn.op === "lt" ? "<" : ">") + deckFmt(sn.value);
+    if (sn.type === "range") return who + " " + deckFmt(Math.min(sn.value, sn.value2)) + "–" + deckFmt(Math.max(sn.value, sn.value2));
+  }
+  return "";
+}
+function deckSensorState(block) {
+  const live = liveOf(block.id);
+  if (HOST && block.source && block.source !== "sim" && !(live && live.sim)) return { v: "– –", cls: "idle", st: "na desce", stc: "" };
+  if (!live || !live.valid || live.temp == null) return { v: "– –", cls: "bad", st: "bez signálu", stc: "bad" };
+  const vd = verdictFor(block, live.temp);
+  const hint = deckHint(block);
+  if (vd && vd.level !== "ok") return { v: deckFmt(live.temp), cls: "accent", st: hint || "pozor", stc: "warn" };
+  return { v: deckFmt(live.temp), cls: "", st: hint || "OK", stc: hint ? "" : "ok" };
+}
+function deckBtnText(block) {
+  const live = liveOf(block.id);
+  if (block.kind === "pwm_curve" || block.kind === "pwm_map") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: Number(live.out) > 0 };
+  if (block.kind === "thermostat") return { t: block.name + " · " + (live.output ? (block.mode === "cool" ? "chladí" : "topí") : "vyp"), on: !!live.output };
+  return { t: block.name + " · " + (live.output ? "zap" : "vyp"), on: !!live.output };
+}
+function deckHtml() {
+  if (!config) return "";
+  if (deckHidden()) return '<div class="deck-off"><button type="button" data-act="deck-show">Ukázat palubní desku</button></div>';
+  const { sensors, outs } = deckLists();
+  if (!sensors.length && !outs.length) return "";
+  deck.paintedMin = -1;  // nové prázdné SVG → při nejbližším paintLive je hned vykreslit
+  if (!HOST && !DEMO && !ui.journalAsked) { ui.journalAsked = true; getJson("/api/journal").then((d) => { ui.journal = d.items || []; paintDeck(true); }).catch(() => {}); }
+  const nums = sensors.map((b) => {
+    const st = deckSensorState(b);
+    const u = unitOf(b);
+    return '<div class="deck-num" data-deck-num="' + esc(b.id) + '"><div class="v cond ' + st.cls + '">' + esc(st.v) + '</div>' +
+      '<div class="l"><span title="' + esc(b.name) + '">' + esc(b.name) + (u ? " " + esc(u) : "") + '</span><span class="' + st.stc + '">' + esc(st.st) + "</span></div></div>";
+  }).join("");
+  const rows = outs.map((b) => '<div class="deck-row"><span title="' + esc(b.name) + '">' + esc(b.name) + '</span><svg viewBox="0 0 960 36" preserveAspectRatio="none" aria-hidden="true" data-deck-day="' + esc(b.id) + '"></svg></div>').join("");
+  const btns = outs.map((b) => {
+    const t = deckBtnText(b);
+    // co řídí automatizace, by ruční klik hned zase přepsala — tlačítko radši vysvětlí proč
+    const auto = rulesDriving(b).length > 0;
+    const act = auto ? "why" : b.kind === "digital_out" || b.kind === "digital_schedule" ? "toggle" : "open";
+    const tip = auto ? "Řídí to automatizace — klikni a uvidíš proč" : act === "toggle" ? "Přepnout" : "Otevřít nastavení";
+    return '<button type="button" class="' + (t.on ? "on" : "") + '" data-act="' + act + '" data-id="' + esc(b.id) + '" title="' + tip + '" aria-pressed="' + t.on + '"><span data-deck-btn="' + esc(b.id) + '">' + esc(t.t) + "</span>" + (auto ? "<small>řídí automatika</small>" : "") + "</button>";
+  }).join("");
+  return '<section class="deck" aria-label="Palubní deska">' +
+    (nums ? '<div><div class="deck-cap"><span>Teď</span><button type="button" data-act="deck-hide" title="Schovat panel — vrátíš ho tlačítkem na ploše">Schovat</button></div><div class="deck-nums" style="--cols:' + Math.min(4, sensors.length) + '">' + nums + "</div></div>" : "") +
+    (rows ? '<div><div class="deck-cap"><span>Dnešek' + helpDot("deck.day") + '</span><span class="cond">0 — 6 — 12 — 18 — 24 h</span></div><div class="deck-rows">' + rows + "</div>" +
+      '<div class="deck-legend"><span><i></i>běželo</span><span><i class="plan"></i>naplánováno</span><span>svislá čára = teď</span></div></div>' : "") +
+    '<div class="deck-bottom">' +
+    (btns ? '<section><div class="deck-cap"><span>Ovládání</span></div><div class="deck-btns">' + btns + "</div></section>" : "") +
+    '<section><div class="deck-cap"><span>Hlášení</span></div><div class="deck-log" id="deck-log">' + deckLogHtml() + "</div></section>" +
+    "</div></section>";
+}
+function deckPlanAt(block, minute) {
+  if (block.kind === "pwm_curve" && !block.manual) return clamp(curveValue(block.points, minute), 0, 100);
+  if (block.kind === "digital_schedule" && !block.manual) return scheduleOn(block.windows, minute, 127) ? 100 : 0;
+  return null;
+}
+function deckPast(block) {
+  // vrací pole 288 hodnot (5min sloty dne) nebo null, kde nic nevíme
+  const out = new Array(288).fill(null);
+  if (HOST || DEMO) {
+    const d = hostDay[block.id];
+    if (d) d.forEach((v, i) => { out[i] = v; });
+    return out;
+  }
+  const h = deck.hist[block.id];
+  if (!h || !h.values) return out;
+  const endMin = h.minute - (Number(h.age) || 0) / 60;
+  const n = h.values.length;
+  h.values.forEach((v, k) => {
+    if (v == null) return;
+    const m = endMin - (n - 1 - k) * (h.step / 60);
+    if (m < 0 || m >= 1440) return;
+    const i = Math.floor(m / 5);
+    out[i] = out[i] == null ? Number(v) : Math.max(out[i], Number(v));
+  });
+  return out;
+}
+function deckDaySvg(block, nowMin) {
+  const X = (m) => (m / 1440) * 960;
+  const dim = block.kind === "pwm_curve" || block.kind === "pwm_map";
+  const past = deckPast(block);
+  const nowSlot = Math.floor(nowMin / 5);
+  let g = '<rect width="960" height="36" fill="#1E1E1D"/>';
+  const vals = [];
+  for (let i = 0; i < 288; i++) {
+    let v = i <= nowSlot ? past[i] : null;
+    let plan = false;
+    // kde deska nic nezapsala (budoucnost, nebo čas před zapnutím), ukážeme plán — světleji
+    if (v == null) { const p = deckPlanAt(block, i * 5 + 2.5); if (p != null) { v = p; plan = true; } }
+    vals.push({ v, plan });
+  }
+  if (dim) {
+    // plocha: výška = jas; souvislé úseky (minulost / plán) zvlášť
+    let run = null;
+    const flush = () => {
+      if (!run) return;
+      const pts = ["" + X(run.from) + ",36"].concat(run.pts).concat([X(run.to) + ",36"]);
+      g += '<polygon points="' + pts.join(" ") + '" fill="#FFB547" opacity="' + (run.plan ? ".3" : ".85") + '"/>';
+      run = null;
+    };
+    vals.forEach((o, i) => {
+      if (o.v == null) { flush(); return; }
+      if (run && run.plan !== o.plan) flush();
+      if (!run) run = { from: i * 5, plan: o.plan, pts: [] };
+      const y = (34 - (clamp(o.v, 0, 100) / 100) * 30).toFixed(1);
+      run.pts.push(X(i * 5) + "," + y, X(i * 5 + 5) + "," + y);
+      run.to = i * 5 + 5;
+    });
+    flush();
+  } else {
+    let from = -1, plan = false;
+    const close = (i) => {
+      if (from < 0) return;
+      g += '<rect x="' + X(from * 5).toFixed(1) + '" y="8" width="' + Math.max(3, X((i - from) * 5)).toFixed(1) + '" height="20" fill="#E8E6E1" opacity="' + (plan ? ".3" : "1") + '"/>';
+      from = -1;
+    };
+    vals.forEach((o, i) => {
+      const on = o.v != null && o.v > 0;
+      if (from >= 0 && (!on || o.plan !== plan)) close(i);
+      if (on && from < 0) { from = i; plan = o.plan; }
+    });
+    close(288);
+  }
+  const nx = X(nowMin).toFixed(1);
+  return g + '<line x1="' + nx + '" y1="0" x2="' + nx + '" y2="36" stroke="#E8E6E1" stroke-width="2"/>';
+}
+function deckLogHtml() {
+  let items;
+  if (HOST || DEMO) items = deck.log.slice(-5).reverse();
+  else {
+    const words = { config: "Uložené nastavení.", wifi: "Wi-Fi: ", ble: "Bluetooth: " };
+    items = (ui.journal || []).slice(-5).reverse().map((e) => ({
+      ts: Number(e.ts) > 1600000000 ? Number(e.ts) * 1000 : 0,
+      type: e.type,
+      msg: e.type === "config" ? words.config : (words[e.type] || "") + (e.msg || "")
+    }));
+  }
+  if (!items.length) return '<div class="muted">Zatím klid. Tady se objeví, když se něco zapne, vypne nebo čidlo přestane měřit.</div>';
+  return items.map((e) => {
+    const t = e.ts ? new Date(e.ts) : null;
+    const time = t ? String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0") : "—";
+    const cls = e.type === "sensor" ? "bad" : e.type === "ok" ? "good" : "";
+    return '<div><time class="cond">' + time + '</time><span class="' + cls + '">' + esc(e.msg) + "</span></div>";
+  }).join("");
+}
+function deckWatch() {
+  // v náhledu (bez desky) si hlášení skládáme sami z toho, co stránka vidí
+  if (!(HOST || DEMO) || !config) return;
+  for (const b of config.blocks) {
+    const sw = b.kind === "digital_out" || b.kind === "digital_schedule" || b.kind === "thermostat";
+    const sens = b.kind === "sensor" || b.kind === "temperature";
+    if (!sw && !sens) continue;
+    const live = (state.blocks && state.blocks[b.id]) || {};
+    const now = sw ? !!live.output : !!live.valid;
+    const was = deck.prev[b.id];
+    deck.prev[b.id] = now;
+    if (was == null || was === now) continue;
+    if (sens && HOST && b.source && b.source !== "sim") continue;
+    deck.log.push({ ts: Date.now(), type: sw ? "out" : now ? "ok" : "sensor", msg: b.name + " " + (sw ? (now ? "zapnuto." : "vypnuto.") : now ? "zase měří." : "přestalo odpovídat.") });
+    if (deck.log.length > 30) deck.log.shift();
+  }
+}
+function hostDayTick() {
+  if (!(HOST || DEMO) || !config) return;
+  const m = displayMinute();
+  const i = Math.floor(m / 5);
+  for (const b of config.blocks) {
+    if (!DECK_OUTS.includes(b.kind)) continue;
+    const live = (state.blocks && state.blocks[b.id]) || {};
+    const v = b.kind === "pwm_curve" || b.kind === "pwm_map" ? Number(live.out) || 0 : (live.output ? 100 : 0);
+    const arr = hostDay[b.id] || (hostDay[b.id] = []);
+    arr[i] = arr[i] == null ? v : Math.max(arr[i], v);
+  }
+}
+async function deckLoad() {
+  if (HOST || DEMO || deck.loading || !config) return;
+  deck.loading = true;
+  deck.loadedAt = Date.now();
+  try {
+    for (const b of deckLists().outs) {
+      const res = await fetch("/api/history?id=" + encodeURIComponent(b.id) + "&range=long");
+      const body = await res.json();
+      deck.hist[b.id] = { values: body.values || [], step: body.step || 300, age: body.age || 0, minute: displayMinute() };
+    }
+  } catch (e) {}
+  deck.loading = false;
+  paintDeck(true);
+}
+function paintDeck(force) {
+  if (ui.view !== "dash" || !document.querySelector(".deck")) return;
+  deckWatch();
+  hostDayTick();
+  if (!HOST && !DEMO && Date.now() - deck.loadedAt > 120000) deckLoad();
+  document.querySelectorAll("[data-deck-num]").forEach((el) => {
+    const b = blockById(el.dataset.deckNum);
+    if (!b) return;
+    const st = deckSensorState(b);
+    const v = el.querySelector(".v");
+    const s2 = el.querySelector(".l span:last-child");
+    if (v.textContent !== st.v) v.textContent = st.v;
+    v.className = "v cond " + st.cls;
+    if (s2.textContent !== st.st) s2.textContent = st.st;
+    s2.className = st.stc;
+  });
+  document.querySelectorAll("[data-deck-btn]").forEach((el) => {
+    const b = blockById(el.dataset.deckBtn);
+    if (!b) return;
+    const t = deckBtnText(b);
+    if (el.textContent !== t.t) el.textContent = t.t;
+    const btn = el.closest("button");
+    btn.classList.toggle("on", t.on);
+    btn.setAttribute("aria-pressed", String(t.on));
+  });
+  const waiting = !HOST && state.timeSource === "none";
+  const nowMin = displayMinute();
+  const mk = Math.floor(nowMin);
+  if (force || mk !== deck.paintedMin) {
+    deck.paintedMin = mk;
+    document.querySelectorAll("[data-deck-day]").forEach((el) => {
+      const b = blockById(el.dataset.deckDay);
+      if (b) el.innerHTML = waiting ? '<rect width="960" height="36" fill="#1E1E1D"/>' : deckDaySvg(b, nowMin);
+    });
+  }
+  const log = document.getElementById("deck-log");
+  if (log) { const h = deckLogHtml(); if (log.innerHTML !== h) log.innerHTML = h; }
 }
 
 /* ---------- Bod 8: kontrola zdraví a „Proč je zapnuto?“ ---------- */

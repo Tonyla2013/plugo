@@ -15,10 +15,12 @@ static Entry ring[48];
 static int ringHead = 0;
 static int ringCount = 0;
 static uint32_t lastSave = 0;
+static bool dirty = false;
 
-static void pushOne(const char *type, const char *msg) {
+static void pushOne(const char *type, const char *msg, uint32_t ts = 0) {
   Entry &e = ring[ringHead];
-  e.ts = time(nullptr) > 100000 ? (uint32_t)time(nullptr) : millis() / 1000;
+  // ts ze souboru zachováme — jinak by po restartu měla všechna hlášení čas startu
+  e.ts = ts ? ts : (time(nullptr) > 100000 ? (uint32_t)time(nullptr) : millis() / 1000);
   strncpy(e.type, type ? type : "info", sizeof(e.type) - 1);
   e.type[sizeof(e.type) - 1] = 0;
   strncpy(e.msg, msg ? msg : "", sizeof(e.msg) - 1);
@@ -42,12 +44,13 @@ void journalInit() {
     if (ringCount >= 48) break;
     char buf[96];
     snprintf(buf, sizeof(buf), "%s", o["msg"] | "");
-    pushOne(o["type"] | "info", buf);
+    pushOne(o["type"] | "info", buf, o["ts"] | 0u);
   }
 }
 
 void journalPush(const char *type, const char *msg) {
   pushOne(type, msg);
+  dirty = true;
 }
 
 void journalWriteJson(JsonArray arr, int maxItems) {
@@ -74,10 +77,11 @@ void journalPersist() {
   if (!f) return;
   serializeJson(doc, f);
   f.close();
+  dirty = false;
 }
 
 void journalLoop() {
-  if (ringCount == 0) return;
+  if (ringCount == 0 || !dirty) return;  // zapisuj jen novinky — šetří flash
   uint32_t now = millis();
   if (now - lastSave < 15000) return;
   lastSave = now;
