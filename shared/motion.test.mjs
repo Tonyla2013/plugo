@@ -207,6 +207,36 @@ const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "
   assert.deepEqual([bad.blocks[0].stepCount, bad.blocks[0].speed, bad.blocks[0].accel, bad.blocks[0].relax], [10, 10000, 10, false], "relax bez EN nejde");
 }
 
+/* ---------- Otočný knoflík a čítač pulzů ---------- */
+{
+  const k = preset("encoder");
+  assert.equal(L.validate(cfg(k)), "", "předvolba knoflík");
+  assert.equal(L.pinRole(k), "dual");
+  assert.deepEqual(L.extraPins(k), []);
+  const kb = Object.assign(preset("encoder"), { pin3: 6 });
+  assert.equal(L.validate(cfg(kb)), "");
+  assert.match(L.validate(cfg(Object.assign(preset("encoder"), { pin3: 6 }), { kind: "digital_out", name: "Relé", pin: 6 })), /GPIO 6/);
+  assert.ok(L.wiringFor(kb).wires.some((x) => /SW/.test(x.label) && x.toText === "GPIO 6"));
+  // podmínky znají rozsah knoflíku
+  const p = L.watchProfile(Object.assign(preset("encoder"), { inMin: 10, inMax: 30, scale: 2 }));
+  assert.deepEqual([p.min, p.max, p.step], [10, 30, 2]);
+  // knoflík jako vstup stmívače
+  const dim = cfg(k, { kind: "pwm_map", name: "Lampa", pin: 9, freq: 5000, input: "b0", inMin: 0, inMax: 100, outMin: 0, outMax: 100 });
+  assert.equal(L.validate(dim), "", "knoflík řídí stmívač");
+  const bad = cfg(Object.assign(preset("encoder"), { v4: 3, scale: 0 }));
+  L.validate(bad);
+  assert.deepEqual([bad.blocks[0].v4, bad.blocks[0].scale], [4, 0.001]);
+
+  const c = preset("counter");
+  assert.equal(L.validate(cfg(c)), "", "předvolba čítač");
+  assert.equal(L.pinRole(c), "exclusive");
+  assert.equal(L.validate(cfg(preset("s0meter"))), "", "elektroměr");
+  assert.equal(L.unitOf(preset("s0meter")), "/h");
+  const cb = cfg(Object.assign(preset("counter"), { metric: "xx", scale: -5 }));
+  L.validate(cb);
+  assert.deepEqual([cb.blocks[0].metric, cb.blocks[0].scale], ["min", 0.001]);
+}
+
 function ruleFromSentence(s) {
   const r = L.applySentence({}, Object.assign(L.defaultSentence(s.type), s));
   return r;

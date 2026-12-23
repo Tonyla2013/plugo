@@ -227,7 +227,7 @@ enum class PinUse : uint8_t { None, Exclusive, SharedDht, I2c };
 static bool knownSensor(const char *source) {
   if (!source) return false;
   static const char *ok[] = {"dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341",
-                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow"};
+                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter"};
   for (const char *s : ok) if (!strcmp(source, s)) return true;
   return false;
 }
@@ -238,10 +238,10 @@ bool sensorIsI2c(const String &s) {
          s == "vl53l0x" || s == "vl53l1x" || s == "as7341" || s == "bme280" || s == "scd40" || s == "ina219";
 }
 // v3: čidla se dvěma vlastními piny (HX711 DT+SCK, HC-SR04 Trig+Echo).
-bool sensorIsDual(const String &s) { return s == "hx711" || s == "hcsr04"; }
+bool sensorIsDual(const String &s) { return s == "hx711" || s == "hcsr04" || s == "encoder"; }
 // v3: čidla na jednom vlastním pinu (analog / pulzy).
 static bool sensorIsSolo(const String &s) {
-  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "flow" || sensorIsDual(s);
+  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "flow" || s == "counter" || sensorIsDual(s);
 }
 
 static bool usesExpander(const Block &b) {
@@ -282,6 +282,7 @@ static PinUse pinUse(const Block &b) {
 static int ownExtraPins(const Block &b, int *out) {
   int n = 0;
   if (b.kind == Kind::Cover || b.kind == Kind::Motor || b.kind == Kind::Stepper) out[n++] = b.pin2;
+  if (b.kind == Kind::Sensor && b.source == "encoder" && b.pin3 >= 0) out[n++] = b.pin3;
   if (b.kind == Kind::Stepper) {
     if (b.pin3 >= 0) out[n++] = b.pin3;
     if (b.pin4 >= 0) out[n++] = b.pin4;
@@ -570,6 +571,9 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     else if (!strcmp(metric, "volt")) b.metric = "volt";
     else if (!strcmp(metric, "curr")) b.metric = "curr";
     else if (!strcmp(metric, "power")) b.metric = "power";
+    else if (!strcmp(metric, "total")) b.metric = "total";
+    else if (!strcmp(metric, "min")) b.metric = "min";
+    else if (!strcmp(metric, "hour")) b.metric = "hour";
     else if (b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "ntc") b.metric = "temp";
     else b.metric = "value";
     b.v4 = clampRange(item["v4"] | 3.0f, 0.05f, 3.25f);
@@ -588,6 +592,16 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.offset = clampRange(item["offset"] | 0.0f, -100000, 100000);
     } else if (b.kind == Kind::Sensor && b.source == "flow") {
       b.scale = clampRange(item["scale"] | 450.0f, 1.0f, 100000.0f);  // pulzů na litr
+    } else if (b.kind == Kind::Sensor && b.source == "counter") {
+      b.scale = clampRange(item["scale"] | 1.0f, 0.001f, 100000.0f);  // pulzů na jednotku
+      if (b.metric != "total" && b.metric != "hour") b.metric = "min";
+    } else if (b.kind == Kind::Sensor && b.source == "encoder") {
+      b.inMin = clampRange(item["inMin"] | 0.0f, -100000, 100000);
+      b.inMax = clampRange(item["inMax"] | 100.0f, -100000, 100000);
+      b.scale = clampRange(item["scale"] | 5.0f, 0.001f, 10000.0f);   // krok na cvaknutí
+      b.offset = clampRange(item["offset"] | 0.0f, -100000, 100000);  // hodnota po zapnutí
+      b.v4 = clampRange(item["v4"] | 4.0f, 1, 4);                     // impulzů na cvaknutí
+      b.pin3 = item["pin3"] | -1;
     }
     b.expanderId = cleanText(item["expanderId"] | "", 16);
     b.busId = cleanText(item["busId"] | "", 16);
@@ -1326,6 +1340,12 @@ String configToJson(const AppConfig &cfg) {
       o["text"] = b.nText;
       o["cooldown"] = b.nCooldown;
       o["input"] = b.input;
+    }
+    if (b.kind == Kind::Sensor && b.source == "encoder") {
+      o["inMin"] = b.inMin;
+      o["inMax"] = b.inMax;
+      o["pin3"] = b.pin3;
+      o["invert"] = b.invert;
     }
     if (b.kind == Kind::Sensor || b.kind == Kind::Display) {
       o["source"] = b.source;

@@ -95,8 +95,29 @@ export const LOOKS = {
 export const MOTION_KINDS = new Set(["servo", "cover", "motor", "stepper"]);
 /** Další vlastní piny prvku navíc k pin/pin2 (krokový motor: EN, koncák nuly). */
 export function extraPins(b) {
+  if (b && b.kind === "sensor" && b.source === "encoder") return Number(b.pin3) >= 0 ? [Number(b.pin3)] : [];
   if (!b || b.kind !== "stepper") return [];
   return [Number(b.pin3), Number(b.pin4)].filter((p) => Number.isFinite(p) && p >= 0);
+}
+/** Otočný knoflík: rozsah inMin…inMax, krok scale na cvaknutí, start offset, v4 = impulzů na cvaknutí. */
+export function normalizeEncoder(b) {
+  const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);
+  b.inMin = clamp(num(b.inMin, 0), -100000, 100000);
+  b.inMax = clamp(num(b.inMax, 100), -100000, 100000);
+  b.scale = clamp(num(b.scale, 5), 0.001, 10000);
+  b.offset = clamp(num(b.offset, 0), -100000, 100000);
+  b.v4 = [1, 2, 4].includes(Number(b.v4)) ? Number(b.v4) : 4;
+  b.pin3 = Math.round(num(b.pin3, -1));
+  if (b.pin3 < 0) b.pin3 = -1;
+  b.invert = !!b.invert;
+  b.metric = "value";
+  return b;
+}
+/** Čítač pulzů: scale = pulzů na jednotku, metric total / min / hour. */
+export function normalizeCounter(b) {
+  b.scale = clamp(Number(b.scale) || 1, 0.001, 100000);
+  if (!["total", "min", "hour"].includes(b.metric)) b.metric = "min";
+  return b;
 }
 /** Krokový motor: kroky na celou dráhu, rychlost (kroků/s), zrychlení (kroků/s²). */
 export function normalizeStepper(b) {
@@ -600,6 +621,21 @@ export const PRESETS = [
     block: sensorBlock("Vzdálenost", "hcsr04", 17, { pin2: 18 })
   },
   {
+    id: "encoder", group: "Vstupy", name: "Otočný knoflík",
+    text: "KY-040: točením nastavíš číslo (jas, teplotu, rychlost), stiskem zapneš / vypneš.",
+    block: sensorBlock("Knoflík", "encoder", 4, { pin2: 5, pin3: -1, inMin: 0, inMax: 100, scale: 5, offset: 50, v4: 4, invert: false })
+  },
+  {
+    id: "counter", group: "Čidla", name: "Čítač pulzů",
+    text: "Počítá impulzy — vodoměr, anemometr, srážkoměr, otáčky. Ukáže celkem i za minutu.",
+    block: sensorBlock("Čítač", "counter", 14, { scale: 1, metric: "min" })
+  },
+  {
+    id: "s0meter", group: "Čidla", name: "Elektroměr (S0)",
+    text: "Výstup S0 elektroměru (1000 imp/kWh) — ukáže okamžitý příkon v kW.",
+    block: sensorBlock("Příkon", "counter", 14, { scale: 1000, metric: "hour" })
+  },
+  {
     id: "flow", group: "Čidla", name: "Průtokoměr vody",
     text: "YF-S201: litry za minutu a kolik vody proteklo.",
     block: sensorBlock("Průtok vody", "flow", 21, { scale: 450 })
@@ -988,6 +1024,17 @@ const W = {
     { label: "Echo", to: "pin2", color: "#f5c542", note: "přes dělič 1k/2k (5 V → 3,3 V)" },
     { label: "GND", to: "GND", color: "#3b3f46" }
   ],
+  encoder: [
+    { label: "+ (VCC)", to: "3V3", color: "#e5484d" },
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "CLK (A)", to: "pin", color: "#30c48d" },
+    { label: "DT (B)", to: "pin2", color: "#8AB4FF" },
+    { label: "SW (tlačítko)", to: "pin3", color: "#FFB547" }
+  ],
+  counter: [
+    { label: "signál (S0+ / kontakt)", to: "pin", color: "#30c48d" },
+    { label: "GND (S0− / kontakt)", to: "GND", color: "#3b3f46" }
+  ],
   flow: [
     { label: "červený (+)", to: "5V", color: "#e5484d" },
     { label: "černý (−)", to: "GND", color: "#3b3f46" },
@@ -1061,6 +1108,8 @@ export const SENSOR_SPECS = {
   mq: { name: "Plyn / kouř (MQ-2, MQ-135)", what: "Ucítí kouř, plyn nebo zkažený vzduch. Ukazuje relativní míru.", bus: "analog", wires: [{ label: "VCC", to: "5V", color: "#e5484d" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "AO", to: "pin", color: "#b57bff", note: "přes dělič 10k/20k" }], notes: ["Po zapnutí se 1–2 minuty nahřívá, hodnoty jsou zprvu vyšší.", "Není to certifikovaný detektor — chraň život skutečným hlásičem."], metrics: { value: { unit: "%", label: "Znečištění", min: 0, max: 100, step: 1, def: 30, def2: 60 } } },
   hx711: { name: "Váha (HX711 + tenzometr)", what: "Zváží krmivo, pelety, kanystr, včelí úl…", bus: "dual", wires: W.hx711, notes: ["Tenzometr (4 drátky) jde do svorek E+, E−, A+, A− na modulu HX711.", "Po zapojení stiskni „Vynulovat (tára)“ s prázdnou váhou, pak polož známé závaží a nastav násobič."], metrics: { value: { unit: "g", label: "Hmotnost", min: -100000, max: 200000, step: 1, def: 500, def2: 1000 } } },
   hcsr04: { name: "Ultrazvukový dálkoměr (HC-SR04)", what: "Levně změří vzdálenost — např. hladinu v nádrži.", bus: "dual", wires: W.hcsr04, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 30, def2: 100 } } },
+  encoder: { name: "Otočný knoflík (KY-040)", what: "Točením nastavíš číslo — jas lampy, cílovou teplotu, rychlost motoru. Stiskem zapneš / vypneš.", bus: "dual", wires: W.encoder, notes: ["Modul KY-040 má vlastní pull-up odpory, holý enkodér zapoj mezi piny a GND (deska si zapne vnitřní pull-up).", "Točí se obráceně? Prohoď CLK a DT, nebo zaškrtni „Obrátit směr“."], metrics: { value: { unit: "", label: "Hodnota", min: -100000, max: 100000, step: 1, def: 50, def2: 80 } } },
+  counter: { name: "Čítač pulzů", what: "Počítá impulzy — elektroměr (S0), vodoměr, anemometr, srážkoměr, otáčky.", bus: "pulse", wires: W.counter, notes: ["Elektroměr S0: S0+ na pin, S0− na GND. Vodoměr s jazýčkem: kontakt mezi pin a GND.", "Počet „celkem“ se počítá od zapnutí desky."], metrics: { min: { unit: "/min", label: "Za minutu", min: 0, max: 100000, step: 0.01, def: 1, def2: 10 }, hour: { unit: "/h", label: "Za hodinu", min: 0, max: 1000000, step: 0.01, def: 1, def2: 3 }, total: { unit: "", label: "Celkem", min: 0, max: 10000000, step: 0.01, def: 10, def2: 100 } } },
   flow: { name: "Průtokoměr vody (YF-S201)", what: "Kolik vody teče (litry za minutu) a kolik už proteklo.", bus: "pulse", wires: W.flow, notes: ["YF-S201 dává asi 450 pulzů na litr (nastav v „Pulzů na litr“)."], metrics: { value: { unit: "l/min", label: "Průtok", min: 0, max: 60, step: 0.1, def: 1, def2: 5 } } }
 };
 
@@ -1093,7 +1142,7 @@ export function specMetric(block) {
 }
 
 /** Zdroje, které jsou nové ve v3 — staré mají vlastní větve ve watchProfile. */
-export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow"]);
+export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter"]);
 
 /** Seznam metrik čidla pro výběr v nastavení: [{id,label,unit}]. */
 export function metricChoices(block) {
@@ -1726,8 +1775,8 @@ export function pinRole(block) {
     if (source === "sht31" || source === "aht10" || source === "htu21" || source === "ds3231" || source === "bh1750" || source === "veml7700" || source === "vl53l0x" || source === "vl53l1x" || source === "as7341") return "i2c";
     if (source === "ph" || source === "tds" || source === "ntc") return "exclusive";
     if (source === "bme280" || source === "scd40" || source === "ina219") return "i2c";
-    if (source === "hx711" || source === "hcsr04") return "dual";
-    if (source === "soil" || source === "mq" || source === "flow") return "exclusive";
+    if (source === "hx711" || source === "hcsr04" || source === "encoder") return "dual";
+    if (source === "soil" || source === "mq" || source === "flow" || source === "counter") return "exclusive";
     return "none";
   }
   return "exclusive";
@@ -1773,6 +1822,12 @@ export function watchProfile(block) {
     return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Poloha" };
   }
   if (block.kind === "display") return none;
+  if (block.kind === "sensor" && block.source === "encoder") {
+    const lo = Math.min(Number(block.inMin) || 0, Number(block.inMax ?? 100));
+    const hi = Math.max(Number(block.inMin) || 0, Number(block.inMax ?? 100));
+    const st = Number(block.scale) || 1;
+    return { mode: "number", unit: "", min: lo, max: hi, step: st, def: lo + (hi - lo) / 2, def2: lo + (hi - lo) * 0.8, ops: "number", label: "Hodnota" };
+  }
   if (block.kind === "sensor" && V3_SOURCES.has(block.source)) {
     const m = specMetric(block);
     if (m) return { mode: "number", unit: m.unit, min: m.min, max: m.max, step: m.step, def: m.def, def2: m.def2, ops: "number", label: m.label };
@@ -2034,6 +2089,8 @@ export function validate(config) {
     if (b.kind === "buzzer") normalizeBuzzer(b);
     if (b.kind === "motor") normalizeMotor(b);
     if (b.kind === "stepper") normalizeStepper(b);
+    if (b.kind === "sensor" && b.source === "encoder") normalizeEncoder(b);
+    if (b.kind === "sensor" && b.source === "counter") normalizeCounter(b);
     if (b.kind === "digital_out") { if (clampPulseMs(b.pulseMs)) b.pulseMs = clampPulseMs(b.pulseMs); else delete b.pulseMs; }
     if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
       b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));

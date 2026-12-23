@@ -490,7 +490,7 @@ static String signature() {
     s += b.pin2;
     s += ':';
     s += b.pixelCount;
-    if (b.kind == Kind::Stepper) {
+    if (b.kind == Kind::Stepper || (b.kind == Kind::Sensor && b.source == "encoder")) {
       s += ':';
       s += b.pin3;
       s += ':';

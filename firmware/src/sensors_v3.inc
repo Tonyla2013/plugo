@@ -248,6 +248,94 @@ static float flowTotal[4];
 static float flowRate[4];
 
 static void IRAM_ATTR flowIsr(void *arg) { (*(volatile uint32_t *)arg)++; }
+static bool isPulseSource(const String &s) { return s == "flow" || s == "counter"; }
+
+/* ---------- v3.1 Otočný knoflík (enkodér KY-040) ----------
+ * A = pin, B = pin2, tlačítko = pin3 (nepovinné). Kvadratura v přerušení (oba kanály, obě hrany).
+ * Hodnota inMin…inMax, krok scale na cvaknutí, v4 = impulzů na cvaknutí (KY-040: 4).
+ * Stisk přepne zapnuto/vypnuto — vypnutý knoflík hlásí inMin (stmívač: zhasnuto). */
+#include "soc/gpio_struct.h"
+struct EncMem {
+  volatile int32_t raw = 0;
+  volatile uint8_t st = 0;
+  int a = -1, b = -1, btn = -1;
+  int32_t seenDet = 0;
+  float value = 0;
+  bool on = true;
+  bool btnPrev = true;
+  uint32_t btnAt = 0;
+  bool used = false;
+};
+static EncMem encs[2];
+static inline int IRAM_ATTR gpioIn(int pin) {
+  return pin < 32 ? (GPIO.in >> pin) & 1 : (GPIO.in1.val >> (pin - 32)) & 1;
+}
+static void IRAM_ATTR encIsr(void *arg) {
+  static const int8_t q[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
+  EncMem *e = (EncMem *)arg;
+  uint8_t s = (uint8_t)(((e->st << 2) | (gpioIn(e->a) << 1) | gpioIn(e->b)) & 0x0f);
+  e->raw += q[s];
+  e->st = s & 3;
+}
+static void bindEnc() {
+  for (auto &e : encs) {
+    if (!e.used) continue;
+    detachInterrupt(digitalPinToInterrupt(e.a));
+    detachInterrupt(digitalPinToInterrupt(e.b));
+    e.used = false;
+  }
+  int n = 0;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Sensor || b.source != "encoder" || b.pin < 0 || b.pin2 < 0 || n >= 2) continue;
+    EncMem &e = encs[n++];
+    e = EncMem();
+    e.used = true;
+    e.a = b.pin;
+    e.b = b.pin2;
+    e.btn = b.pin3;
+    pinMode(e.a, INPUT_PULLUP);
+    pinMode(e.b, INPUT_PULLUP);
+    if (e.btn >= 0) pinMode(e.btn, INPUT_PULLUP);
+    e.st = (uint8_t)((digitalRead(e.a) << 1) | digitalRead(e.b));
+    e.value = b.offset;
+    attachInterruptArg(digitalPinToInterrupt(e.a), encIsr, &e, CHANGE);
+    attachInterruptArg(digitalPinToInterrupt(e.b), encIsr, &e, CHANGE);
+  }
+}
+static EncMem *encOf(int pin) {
+  for (auto &e : encs) if (e.used && e.a == pin) return &e;
+  return nullptr;
+}
+static void encUpdate(const Block &b, EncMem &e, uint32_t now) {
+  int cpd = (int)b.v4;
+  if (cpd < 1) cpd = 4;
+  int32_t det = e.raw / cpd;
+  int32_t d = det - e.seenDet;
+  if (d) {
+    e.seenDet = det;
+    float v = e.value + (b.invert ? -d : d) * b.scale;
+    float lo = b.inMin < b.inMax ? b.inMin : b.inMax;
+    float hi = b.inMin < b.inMax ? b.inMax : b.inMin;
+    e.value = v < lo ? lo : (v > hi ? hi : v);
+    if (!e.on && e.btn >= 0) e.on = true;  // otočením se zase „rozsvítí“
+  }
+  if (e.btn >= 0) {
+    bool up = digitalRead(e.btn) == HIGH;
+    if (!up && e.btnPrev && now - e.btnAt > 60) {
+      e.on = !e.on;
+      e.btnAt = now;
+    }
+    if (up != e.btnPrev) e.btnAt = up ? e.btnAt : now;
+    e.btnPrev = up;
+  }
+}
+static void encFill(const Block &b, EncMem &e, Reading &r) {
+  float lo = b.inMin < b.inMax ? b.inMin : b.inMax;
+  r.value = e.on ? e.value : lo;
+  r.extra = e.value;
+  r.hasExtra = true;
+  r.valid = true;
+}
 
 static void bindFlow() {
   for (int i = 0; i < 4; i++) {
@@ -257,7 +345,7 @@ static void bindFlow() {
   if (!wantFlow) return;
   int n = 0;
   for (auto &b : gCfg.blocks) {
-    if (b.kind != Kind::Sensor || b.source != "flow" || b.pin < 0 || n >= 4) continue;
+    if (b.kind != Kind::Sensor || !isPulseSource(b.source) || b.pin < 0 || n >= 4) continue;
     pinMode(b.pin, INPUT_PULLUP);
     flowCount[n] = 0;
     flowSeen[n] = 0;
@@ -296,7 +384,7 @@ static void v3ScanWants() {
     if (b.source == "bme280") wantBme = true;
     else if (b.source == "scd40") wantScd = true;
     else if (b.source == "ina219") wantIna = true;
-    else if (b.source == "flow") wantFlow = true;
+    else if (isPulseSource(b.source)) wantFlow = true;
   }
 }
 
@@ -315,6 +403,7 @@ static void v3Rebind() {
   bmeValid = scdValid = false;
   for (int i = 0; i < 32; i++) hxEma[i] = NAN;
   bindFlow();
+  bindEnc();
 }
 
 static void v3PollShared() {
@@ -390,6 +479,22 @@ static bool v3Read(Block &b, int ix, Reading &r) {
     float cm = readSonar(b.pin, b.pin2);
     if (isnan(cm)) return true;
     r.value = cm + b.offset;
+    r.valid = true;
+    return true;
+  }
+  if (s == "encoder") {
+    EncMem *e = encOf(b.pin);
+    if (e) encFill(b, *e, r);
+    return true;
+  }
+  if (s == "counter") {
+    // čítač pulzů: scale = pulzů na jednotku; metric total / min / hour
+    int fi = flowIndex(b.pin);
+    if (fi < 0) return true;
+    pollFlow(fi, b.scale > 0 ? b.scale : 1.0f);
+    r.value = b.metric == "total" ? flowTotal[fi] : (b.metric == "hour" ? flowRate[fi] * 60.0f : flowRate[fi]);
+    r.extra = flowTotal[fi];
+    r.hasExtra = true;
     r.valid = true;
     return true;
   }

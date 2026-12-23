@@ -502,6 +502,15 @@ static bool readHtu();
 #include "sensors_v3.inc"
 
 void sensorsPoll(uint32_t now) {
+  // knoflík reaguje hned, ne až po 2,5 s
+  for (int i = 0; i < (int)gCfg.blocks.size() && i < 32; i++) {
+    Block &b = gCfg.blocks[i];
+    if (b.kind != Kind::Sensor || b.source != "encoder") continue;
+    EncMem *e = encOf(b.pin);
+    if (!e) continue;
+    encUpdate(b, *e, now);
+    encFill(b, *e, readings[i]);
+  }
   if (lastPoll != 0 && now - lastPoll < 2500) return;
   lastPoll = now;
   tryInits(false);

@@ -1693,7 +1693,7 @@ function pinSelect(block) {
   }
   const role = pinRole(block);
   const spec = sensorSpec(block);
-  const dualLabel = block.kind === "stepper" ? "STEP (krok)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "PWM" : "IN1") : block.kind === "cover" ? "Relé NAHORU" : block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
+  const dualLabel = block.source === "encoder" ? "CLK (A)" : block.kind === "stepper" ? "STEP (krok)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "PWM" : "IN1") : block.kind === "cover" ? "Relé NAHORU" : block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
   const label = role === "i2c" ? "SDA" : role === "dual" ? dualLabel : "Pin";
   const help = role === "i2c" ? "i2c" : (spec && spec.bus === "analog") ? "analog" : "pin";
   return '<label>' + lab(label, help) + '<select data-field="pin" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin") + "</select></label>";
@@ -1701,7 +1701,7 @@ function pinSelect(block) {
 function sclSelect(block) {
   const role = pinRole(block);
   if (role !== "i2c" && role !== "dual") return "";
-  const label = role === "i2c" ? "SCL" : block.kind === "stepper" ? "DIR (směr)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "DIR (směr)" : "IN2") : block.kind === "cover" ? "Relé DOLŮ" : block.source === "hx711" ? "SCK (takt)" : "Echo";
+  const label = role === "i2c" ? "SCL" : block.source === "encoder" ? "DT (B)" : block.kind === "stepper" ? "DIR (směr)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "DIR (směr)" : "IN2") : block.kind === "cover" ? "Relé DOLŮ" : block.source === "hx711" ? "SCK (takt)" : "Echo";
   return '<label>' + label + '<select data-field="pin2" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin2") + "</select></label>";
 }
 function sensorFields(block) {
@@ -3263,6 +3263,25 @@ function paintStepper(block, live) {
   const set = Math.round(Number(block.manualValue) || 0);
   document.querySelectorAll('input[data-field="cover-pos"][data-id="' + id + '"]').forEach((el) => { if (document.activeElement !== el) el.value = set; });
 }
+function encoderFieldsHtml(block) {
+  const id = esc(block.id);
+  const n = (field, label, val, step, extra) => '<label>' + label + ' <input type="number" data-field="' + field + '" data-id="' + id + '" step="' + step + '" value="' + esc(val) + '"' + (extra || "") + "></label>";
+  return '<p class="muted">' + helpDot("enc.what") + " Teď nastaveno: <b data-live=\"extra:" + id + '">—</b></p>' +
+    extraPinSelect(block, "pin3", "SW (tlačítko)", "enc.btn") +
+    '<div class="inline">' + n("enc-min", "Od", block.inMin, "any") + n("enc-max", "Do", block.inMax, "any") + n("enc-step", "Krok na cvaknutí", block.scale, "any", ' min="0.001"') + "</div>" +
+    n("enc-start", "Po zapnutí desky", block.offset, "any") +
+    '<label>Impulzů na cvaknutí <select data-field="enc-cpd" data-id="' + id + '">' + [[4, "4 (KY-040, běžné)"], [2, "2"], [1, "1"]].map(([v, t]) => '<option value="' + v + '"' + (Number(block.v4) === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select></label>" +
+    '<p class="muted">Jedno cvaknutí mění o 2 kroky nebo o půl? Změň „impulzů na cvaknutí“.</p>' +
+    '<label class="inline"><input type="checkbox" data-field="invert" data-id="' + id + '"' + (block.invert ? " checked" : "") + "> Obrátit směr</label>";
+}
+function counterFieldsHtml(block) {
+  const id = esc(block.id);
+  const opt = (val, label) => '<button type="button" class="' + (block.metric === val ? "on" : "") + '" data-act="counter-metric" data-id="' + id + '" data-val="' + val + '">' + label + "</button>";
+  return "<h3>Co ukazovat</h3>" +
+    '<div class="choices">' + opt("min", "Za minutu") + opt("hour", "Za hodinu") + opt("total", "Celkem") + "</div>" +
+    '<label>Pulzů na jednotku ' + helpDot("cnt.scale") + ' <input type="number" data-field="cnt-scale" data-id="' + id + '" min="0.001" step="any" value="' + esc(block.scale) + '"></label>' +
+    '<p class="muted">Celkem od zapnutí: <b data-live="extra:' + id + '">—</b></p>';
+}
 function extraPinSelect(block, field, label, help) {
   const cur = Number(block[field]);
   const other = field === "pin3" ? Number(block.pin4) : Number(block.pin3);
@@ -4062,7 +4081,8 @@ function onField(ev) {
       return;
     }
     block[field] = pin;
-    normalizeStepper(block);
+    if (block.kind === "stepper") normalizeStepper(block);
+    if (block.source === "encoder") normalizeEncoder(block);
     scheduleSave();
     render();
     return;
@@ -4097,6 +4117,17 @@ function onField(ev) {
   if (field === "buzz-freq") {
     block.freq = Number(el.value);
     if (ev.type === "change") { normalizeBuzzer(block); render(); buzzTest(block, true); }
+    scheduleSave();
+    return;
+  }
+  if (String(field).startsWith("enc-") || field === "cnt-scale") {
+    const map = { "enc-min": "inMin", "enc-max": "inMax", "enc-step": "scale", "enc-start": "offset", "enc-cpd": "v4", "cnt-scale": "scale" };
+    block[map[field]] = Number(el.value);
+    if (ev.type === "change") {
+      if (block.source === "encoder") normalizeEncoder(block);
+      else normalizeCounter(block);
+      render();
+    }
     scheduleSave();
     return;
   }
@@ -4745,6 +4776,15 @@ async function onClick(ev) {
     scheduleSave();
     render();
     if (el.dataset.key === "mode") buzzTest(b, true);
+    return;
+  }
+  if (act === "counter-metric") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    b.metric = el.dataset.val;
+    normalizeCounter(b);
+    scheduleSave();
+    render();
     return;
   }
   if (act === "motor-set") {
@@ -5792,6 +5832,9 @@ async function poll() {
  * Texty jsou v HELP — klíč = co se vysvětluje.
  * =================================================================== */
 const HELP = {
+  "enc.what": { t: "Otočný knoflík", b: "<p>Knoflík nemá doraz — točí se dokola a cvaká. Každé cvaknutí přičte nebo odečte <b>krok</b>. Číslo se drží v rozsahu <b>od–do</b>.</p><p>Použij ho jako <b>vstup stmívače</b> (Přidat → Světlo podle čísla, vstup = Knoflík) nebo v automatizaci („Když Knoflík je nad 50…“).</p>" },
+  "enc.btn": { t: "Tlačítko knoflíku (SW)", b: "<p>Když knoflík zmáčkneš, <b>přepne se zapnuto / vypnuto</b>. Vypnutý hlásí nejnižší hodnotu (stmívač zhasne), po dalším stisku nebo otočení se vrátí na posledně nastavené číslo.</p><p>Nepoužité tlačítko nech nezapojené.</p>" },
+  "cnt.scale": { t: "Pulzů na jednotku", b: "<p>Kolik impulzů dá čidlo za jednu jednotku, kterou chceš vidět.</p>", ex: "Elektroměr „1000 imp/kWh“ → 1000 a „Za hodinu“ = kW. Vodoměr 1 imp = 1 l → 1. Srážkoměr 1 překlopení = 0,2 mm → 5 (pulzů na mm)." },
   "stepper.steps": { t: "Kroků na celou dráhu", b: "<p>Krokový motor se točí po malých krocích. Běžný motor má <b>200 kroků na otáčku</b>, driver je dělí ještě na mikrokroky (A4988 typicky 16, TMC2208 8 nebo 16).</p><p>Celá dráha 0 → 100 % = kroky na otáčku × mikrokrok × počet otáček. Kalkulačka to spočítá.</p>", ex: "Šroub se stoupáním 8 mm, dráha 200 mm = 25 otáček → 200 × 16 × 25 = 80 000 kroků." },
   "stepper.speed": { t: "Rychlost a rozjezd", b: "<p><b>Nejvyšší rychlost</b> v krocích za sekundu (deska zvládne až 10 000). <b>Rozjezd</b> říká, jak prudce zrychluje a brzdí.</p><p>Když motor při rozjezdu jen zabzučí a netočí se (ztrácí kroky), sniž rozjezd nebo rychlost.</p>" },
   "stepper.home": { t: "Koncák nuly", b: "<p>Krokový motor neví, kde je — počítá jen kroky. <b>Koncový spínač</b> na začátku dráhy mu po zapnutí ukáže nulu: deska pomalu jede dolů, dokud spínač necvakne.</p><p>Bez koncáku dojeď ručně na začátek a klikni na <b>„Tady je nula“</b>. Deska si pak pamatuje polohu z kroků.</p>" },
@@ -6023,6 +6066,8 @@ function sensorFieldsV3(block) {
     (HOST ? "" : '<button type="button" data-act="tare" data-id="' + esc(block.id) + '">⚖️ Vynulovat (tára)</button>') +
     '<div class="explain">⚖️ <b>Kalibrace:</b> 1) Prázdná váha → <b>Vynulovat</b>. 2) Polož něco, co váží známě (třeba 1 l vody = 1000 g). 3) Uprav „dílků na gram“, dokud karta neukáže správnou váhu. Čím větší číslo, tím menší váha.</div>';
   if (s === "hcsr04") return numField(block, "offset", "Korekce (cm)", "0.1", "-50", "50") + '<p class="muted">Měří 2–400 cm. Pro hladinu: čidlo nahoru nad nádrž, měří vzdálenost k hladině (čím méně cm, tím víc vody).</p>';
+  if (s === "encoder") return encoderFieldsHtml(block);
+  if (s === "counter") return counterFieldsHtml(block);
   if (s === "flow") return numField(block, "scale", "Pulzů na litr", "1", "1", "100000") + '<p class="muted">YF-S201 ≈ 450, YF-B5 ≈ 660. Celkem proteklo: <b data-live="extra:' + esc(block.id) + '">—</b> l.</p>';
   return "";
 }
