@@ -76,6 +76,38 @@ const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "
   assert.equal(L.sentenceText({ type: "state", src: "b1", state: "on", target: "b0", act: "on" }, c), "Když Tlačítko hlásí „Zapnuto“, cvakni Vrata.");
 }
 
+/* ---------- Roleta ---------- */
+{
+  const r = preset("cover");
+  assert.equal(L.validate(cfg(r)), "", "předvolba roleta");
+  assert.equal(L.pinRole(r), "dual");
+  // stejný pin pro NAHORU i DOLŮ nejde, druhý pin nesmí kolidovat s jiným spínačem
+  assert.match(L.validate(cfg(Object.assign(preset("cover"), { pin2: 10 }))), /dva různé piny/);
+  assert.match(L.validate(cfg(preset("cover"), { kind: "digital_out", name: "Relé", pin: 11 })), /GPIO 11/);
+  // zapojení: IN1 = NAHORU na pin, IN2 = DOLŮ na pin2
+  const w = L.wiringFor(r);
+  assert.ok(w.wires.some((x) => /NAHORU/.test(x.label) && x.toText === "GPIO 10"));
+  assert.ok(w.wires.some((x) => /DOLŮ/.test(x.label) && x.toText === "GPIO 11"));
+  // doba jízdy 20 s → za 5 s ujede 25 %
+  const c = cfg(Object.assign(preset("cover"), { manualValue: 0 }));
+  const mem = {};
+  assert.equal(L.evaluate(c, 0, 0, mem, {}).b0.out, 0);
+  c.blocks[0].manualValue = 100;
+  assert.equal(L.evaluate(c, 0, 5, mem, {}).b0.out, 25);
+  assert.equal(L.evaluate(c, 0, 5, mem, {}).b0.output, true, "jede");
+  for (let t = 6; t < 30; t++) L.evaluate(c, 0, t, mem, {});
+  assert.equal(L.evaluate(c, 0, 30, mem, {}).b0.out, 100);
+  assert.equal(L.evaluate(c, 0, 31, mem, {}).b0.output, false, "dojela");
+  // věty
+  const t = (act, level) => L.sentenceText({ type: "time", start: 1200, end: 420, target: "b0", act, level }, c);
+  assert.equal(t("off"), "Každý den od 20:00 do 07:00 zavři Roleta.");
+  assert.equal(t("pwm", 40), "Každý den od 20:00 do 07:00 nastav Roleta na 40 %.");
+  // doba jízdy se srovná do mezí firmwaru
+  const bad = cfg(Object.assign(preset("cover"), { travel: 9999 }));
+  L.validate(bad);
+  assert.equal(bad.blocks[0].travel, 300);
+}
+
 function ruleFromSentence(s) {
   const r = L.applySentence({}, Object.assign(L.defaultSentence(s.type), s));
   return r;

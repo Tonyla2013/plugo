@@ -1981,6 +1981,7 @@ void engineWriteState(JsonObject blocks) {
       o["code"] = notifyLastCode(lv.id);
     }
     if (lv.flags & HasManual) o["manual"] = lv.manual;
+    if (src && isMotionKind(src->kind)) o["target"] = roundf(motionTarget(lv.id) * 10.0f) / 10.0f;
     if (src && src->kind == Kind::PwmGroup) {
       const char *gm = src->mode.length() ? src->mode.c_str() : "scheduled";
       o["mode"] = gm;

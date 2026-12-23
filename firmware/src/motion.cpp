@@ -1,9 +1,15 @@
 #include "motion.h"
 
+#include "config.h"
+
 /* v3.1 — POHYB
  * Servo: poloha 0–100 % = úhel mezi angleMin a angleMax. Cíl je ruční poloha
  * (manualValue z karty), dokud ho automatizace nepřepíše. Pohyb je plynulý podle
- * rychlosti (°/s). Pulz 50 Hz z LEDC (14 bitů). */
+ * rychlosti (°/s). Pulz 50 Hz z LEDC (14 bitů).
+ * Roleta: dvě relé NAHORU (pin) a DOLŮ (pin2), nikdy obě najednou, při změně
+ * směru 0,5 s pauza. Poloha 0 = zavřeno, 100 = otevřeno, odhaduje se z doby jízdy.
+ * Na krajích jede o kus déle (doběh), ať je jisté, že dojela na koncák. Po startu
+ * desky poloha známá není → první jízda vede nejdřív na kraj (kalibrace). */
 
 struct MotionMem {
   String id;
@@ -12,13 +18,26 @@ struct MotionMem {
   float target = 0;       // poslední cíl 0–100 %
   float ruleTarget = 0;
   bool ruleSet = false;   // automatizace v tomto ticku něco nastavila
-  bool fresh = true;      // po startu skoč rovnou na cíl
+  bool fresh = true;      // po startu: poloha = cíl (servo skočí, roleta nejede)
   uint32_t lastMs = 0;
   uint32_t reachedAt = 0;
-  int ch = -1;            // kanál LEDC
+  int ch = -1;            // kanál LEDC (servo)
   int pin = -1;
+  int pin2 = -1;
   bool relaxed = false;
   int lastDuty = -1;
+  // roleta
+  int dir = 0;            // +1 nahoru, −1 dolů, 0 stojí
+  uint32_t deadUntil = 0; // pauza mezi změnou směru
+  bool known = false;     // poloha ověřená dojetím na kraj
+  bool calibrating = false;
+  float calTarget = 100;
+  uint32_t overrunUntil = 0;
+  bool endDone = true;
+  bool frozen = false;    // STOP uprostřed automatizace — drž, dokud automatizace nechce něco jiného
+  float frozenRule = -1;
+  bool lastRuleSet = false;
+  float lastRuleTarget = 0;
 };
 
 static const int kMem = 12;
@@ -28,6 +47,10 @@ static int chanFreq[8];
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 static const Block *blockOf(const String &id) {
+  for (auto &b : gCfg.blocks) if (b.id == id) return &b;
+  return nullptr;
+}
+static Block *blockMut(const String &id) {
   for (auto &b : gCfg.blocks) if (b.id == id) return &b;
   return nullptr;
 }
@@ -57,6 +80,18 @@ static int allocChannel(int freq) {
   return -1;
 }
 
+static int relayLevel(const Block &b, bool on) { return (on ^ b.activeLow) ? HIGH : LOW; }
+
+/** Roleta: nejdřív vypni, co má být vypnuté, pak zapni — obě relé nikdy nesepnou současně. */
+static void coverRelays(const Block &b, MotionMem &m, int dir) {
+  if (b.pin < 0 || b.pin2 < 0) return;
+  if (dir != 1) digitalWrite(b.pin, relayLevel(b, false));
+  if (dir != -1) digitalWrite(b.pin2, relayLevel(b, false));
+  if (dir == 1) digitalWrite(b.pin, relayLevel(b, true));
+  if (dir == -1) digitalWrite(b.pin2, relayLevel(b, true));
+  m.dir = dir;
+}
+
 void motionRebind(const int *ledcFreq8) {
   for (int c = 0; c < 8; c++) chanFreq[c] = ledcFreq8 ? ledcFreq8[c] : 0;
   // uvolni staré piny a zapomeň smazané prvky
@@ -66,7 +101,13 @@ void motionRebind(const int *ledcFreq8) {
     m.ch = -1;
     m.lastDuty = -1;
     const Block *b = blockOf(m.id);
-    if (!b || !isMotionKind(b->kind) || b->pin != m.pin) {
+    bool same = b && isMotionKind(b->kind) && b->pin == m.pin && b->pin2 == m.pin2;
+    if (!same) {
+      // odpoj staré relé rolety, ať nezůstane sepnuté
+      if (m.pin2 >= 0) {
+        if (m.pin >= 0) pinMode(m.pin, INPUT);
+        pinMode(m.pin2, INPUT);
+      }
       bool keepPos = b && isMotionKind(b->kind);
       float pos = m.pos;
       String id = m.id;
@@ -75,10 +116,21 @@ void motionRebind(const int *ledcFreq8) {
     }
   }
   for (auto &b : gCfg.blocks) {
-    if (b.kind != Kind::Servo || b.pin < 0) continue;
+    if (!isMotionKind(b.kind) || b.pin < 0) continue;
     MotionMem *m = memOf(b.id, true);
     if (!m) continue;
     m->pin = b.pin;
+    if (b.kind == Kind::Cover) {
+      m->pin2 = b.pin2;
+      if (b.pin2 < 0) continue;
+      pinMode(b.pin, OUTPUT);
+      pinMode(b.pin2, OUTPUT);
+      int was = m->dir;
+      coverRelays(b, *m, 0);
+      if (was) m->deadUntil = millis() + 500;
+      continue;
+    }
+    if (b.kind != Kind::Servo) continue;
     int ch = allocChannel(50);
     if (ch < 0) {
       Serial.printf("Servo %s: neni volny PWM kanal\n", b.name.c_str());
@@ -93,6 +145,8 @@ void motionRebind(const int *ledcFreq8) {
     m->relaxed = false;
   }
 }
+
+/* ---------- Servo ---------- */
 
 static void servoWrite(const Block &b, MotionMem &m) {
   if (m.ch < 0) return;
@@ -137,14 +191,72 @@ static void servoStep(const Block &b, MotionMem &m, uint32_t now) {
   }
 }
 
+/* ---------- Roleta ---------- */
+
+static void coverStep(const Block &b, MotionMem &m, uint32_t now) {
+  float dt = m.lastMs ? (now - m.lastMs) / 1000.0f : 0;
+  m.lastMs = now;
+  if (b.pin < 0 || b.pin2 < 0) return;
+  float travel = b.travel >= 1 ? b.travel : 20;
+  if (m.fresh) {
+    // po startu desky: věř poslední ruční poloze, ale neber ji jako ověřenou
+    m.pos = m.target;
+    m.fresh = false;
+    m.known = false;
+    m.endDone = true;
+  }
+  if (m.dir) m.pos = clampf(m.pos + m.dir * dt / travel * 100.0f, 0, 100);
+  float eff = m.calibrating ? m.calTarget : m.target;
+  bool toEnd = eff <= 0.01f || eff >= 99.99f;
+  int want = 0;
+  if (fabsf(eff - m.pos) > 0.5f) {
+    want = eff > m.pos ? 1 : -1;
+  } else if (toEnd && !m.endDone) {
+    // doběh na kraji: ještě kus jeď, ať roleta jistě dosedne na koncový spínač
+    uint32_t over = (uint32_t)(travel * 100.0f);  // 10 % doby jízdy
+    if (over < 1000) over = 1000;
+    if (!m.overrunUntil) m.overrunUntil = now + over;
+    if ((int32_t)(now - m.overrunUntil) < 0) want = eff > 50 ? 1 : -1;
+    else {
+      m.endDone = true;
+      m.overrunUntil = 0;
+      m.known = true;
+      if (m.calibrating) {
+        m.calibrating = false;
+        m.endDone = fabsf(m.target - m.pos) <= 0.5f;
+      }
+    }
+  }
+  if (want != m.dir) {
+    if (m.dir != 0) {
+      coverRelays(b, m, 0);
+      m.deadUntil = now + 500;
+    }
+    if (want != 0 && (int32_t)(now - m.deadUntil) >= 0) coverRelays(b, m, want);
+  }
+}
+
+/** Nový cíl rolety: když poloha není ověřená, nejdřív kalibrační jízda na kraj. */
+static void coverNewTarget(MotionMem &m, float want) {
+  m.endDone = false;
+  m.overrunUntil = 0;
+  if (!m.known && !m.calibrating) {
+    m.calibrating = true;
+    m.calTarget = want >= 50 ? 100 : 0;
+    m.pos = 100 - m.calTarget;  // počítej s celou dráhou, ať jistě dojede
+  }
+}
+
 void motionFast(uint32_t now) {
   static uint32_t last = 0;
   if (now - last < 20) return;
   last = now;
   for (auto &b : gCfg.blocks) {
-    if (b.kind != Kind::Servo) continue;
+    if (!isMotionKind(b.kind)) continue;
     MotionMem *m = memOf(b.id, false);
-    if (m) servoStep(b, *m, now);
+    if (!m) continue;
+    if (b.kind == Kind::Servo) servoStep(b, *m, now);
+    else if (b.kind == Kind::Cover) coverStep(b, *m, now);
   }
 }
 
@@ -187,6 +299,8 @@ bool motionPulseActive(const String &id) {
   return p->active;
 }
 
+/* ---------- Po automatizacích: rozhodni cíle ---------- */
+
 void motionTick(uint32_t now) {
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::DigitalOut || b.pulseMs <= 0) continue;
@@ -201,10 +315,22 @@ void motionTick(uint32_t now) {
     if (!isMotionKind(b.kind)) continue;
     MotionMem *m = memOf(b.id, true);
     if (!m) continue;
-    float want = m->ruleSet ? m->ruleTarget : b.manualValue;
+    bool rule = m->ruleSet;
+    float ruleT = m->ruleTarget;
     m->ruleSet = false;
-    want = clampf(want, 0, 100);
-    if (fabsf(want - m->target) > 0.01f) m->reachedAt = now;
+    m->lastRuleSet = rule;
+    m->lastRuleTarget = ruleT;
+    if (m->frozen) {
+      // po STOP drž, dokud automatizace nechce něco nového (nebo nepřestane)
+      if (rule && fabsf(ruleT - m->frozenRule) < 0.01f) continue;
+      m->frozen = false;
+    }
+    float want = clampf(rule ? ruleT : b.manualValue, 0, 100);
+    if (fabsf(want - m->target) > 0.01f) {
+      m->reachedAt = now;
+      bool end = want <= 0.01f || want >= 99.99f;
+      if (b.kind == Kind::Cover && (end || fabsf(want - m->pos) > 0.5f)) coverNewTarget(*m, want);
+    }
     m->target = want;
   }
 }
@@ -225,18 +351,25 @@ float motionPos(const String &id) {
   return m ? m->pos : 0;
 }
 
+float motionTarget(const String &id) {
+  MotionMem *m = memOf(id, false);
+  return m ? m->target : 0;
+}
+
 bool motionMoving(const String &id) {
   MotionMem *m = memOf(id, false);
-  return m && fabsf(m->target - m->pos) > 0.05f;
+  if (!m) return false;
+  const Block *b = blockOf(id);
+  if (b && b->kind == Kind::Cover) return m->dir != 0;
+  return fabsf(m->target - m->pos) > 0.05f;
 }
 
 bool motionCommand(const String &id, const String &cmd, float value, String &err) {
-  const Block *b = blockOf(id);
+  Block *b = blockMut(id);
   if (!b) {
     err = "Neznámý prvek.";
     return false;
   }
-  (void)value;
   if (b->kind == Kind::DigitalOut && cmd == "pulse") {
     if (b->pulseMs <= 0) {
       err = "Spínač není nastavený na impulz.";
@@ -249,6 +382,34 @@ bool motionCommand(const String &id, const String &cmd, float value, String &err
     }
     pulseStart(*p, b->pulseMs, millis());
     return true;
+  }
+  if (isMotionKind(b->kind)) {
+    MotionMem *m = memOf(b->id, true);
+    if (!m) {
+      err = "Moc pohyblivých prvků.";
+      return false;
+    }
+    if (cmd == "goto" || cmd == "open" || cmd == "close") {
+      float v = cmd == "open" ? 100 : cmd == "close" ? 0 : clampf(value, 0, 100);
+      b->manualValue = v;
+      m->frozen = false;
+      requestSave();
+      return true;
+    }
+    if (cmd == "stop") {
+      float here = roundf(m->pos);
+      b->manualValue = here;
+      m->target = here;
+      m->endDone = true;
+      m->overrunUntil = 0;
+      if (m->calibrating) m->calibrating = false;
+      if (m->lastRuleSet) {
+        m->frozen = true;
+        m->frozenRule = m->lastRuleTarget;
+      }
+      requestSave();
+      return true;
+    }
   }
   err = "Tenhle prvek příkaz nezná.";
   return false;

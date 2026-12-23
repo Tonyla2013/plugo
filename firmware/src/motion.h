@@ -10,6 +10,7 @@ void motionTick(uint32_t now);            // po automatizacích — rozhodne cí
 void motionAction(const Block &b, const Act &a);
 float motionPos(const String &id);        // poloha 0–100 %
 bool motionMoving(const String &id);
+float motionTarget(const String &id);     // kam právě jede (0–100 %)
 // Impulzní spínač (digital_out s pulseMs): automatizace žádá „zapni“ → cvakne jen na náběžné hraně.
 void motionPulseRequest(const String &id);
 bool motionPulseActive(const String &id);

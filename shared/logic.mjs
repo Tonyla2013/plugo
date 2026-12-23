@@ -65,6 +65,11 @@ export const LOOKS = {
   notify: [
     { id: "kompakt", name: "Kompakt" }
   ],
+  cover: [
+    { id: "okno", name: "Okno" },
+    { id: "posuvnik", name: "Posuvník" },
+    { id: "kompakt", name: "Kompakt" }
+  ],
   servo: [
     { id: "poloha", name: "Ručička" },
     { id: "posuvnik", name: "Posuvník" },
@@ -74,7 +79,7 @@ export const LOOKS = {
 
 /* ---------- v3.1 Pohyb: servo, roleta, motory ---------- */
 /** Druhy, které řídí firmware motion.cpp. Poloha/výkon je 0–100 %. */
-export const MOTION_KINDS = new Set(["servo"]);
+export const MOTION_KINDS = new Set(["servo", "cover"]);
 export function isMotionKind(block) { return !!block && MOTION_KINDS.has(block.kind); }
 /** Servo: % → úhel ve stupních (mezi mezními úhly). */
 export function servoAngle(block, pct) {
@@ -95,6 +100,13 @@ export function isPulseOut(block) { return !!block && block.kind === "digital_ou
 export function clampPulseMs(ms) {
   const v = Math.round(Number(ms) || 0);
   return v <= 0 ? 0 : Math.min(60000, Math.max(100, v));
+}
+/** Roleta: doba jízdy 2–300 s, poloha 0–100 % (0 = zavřeno). */
+export function normalizeCover(b) {
+  b.travel = clamp(Number(b.travel) || 20, 2, 300);
+  b.manualValue = clamp(Number(b.manualValue) || 0, 0, 100);
+  b.activeLow = !!b.activeLow;
+  return b;
 }
 /** Sjednotí pole serva (stejné meze jako firmware). */
 export function normalizeServo(b) {
@@ -590,6 +602,13 @@ export const PRESETS = [
     block: { kind: "digital_out", name: "Vrata", appearance: "spinac", pin: 5, on: false, activeLow: false, pulseMs: 500 }
   },
   {
+    id: "cover",
+    group: "Pohyb",
+    name: "Roleta / žaluzie",
+    text: "Dvě relé NAHORU a DOLŮ (nikdy obě najednou). Otevře na zvolená procenta podle doby jízdy.",
+    block: { kind: "cover", name: "Roleta", appearance: "okno", pin: 10, pin2: 11, travel: 20, manualValue: 100, activeLow: false }
+  },
+  {
     id: "servo",
     group: "Pohyb",
     name: "Servo motor",
@@ -882,6 +901,12 @@ const W = {
     { label: "nožička 1", to: "pin", color: "#30c48d" },
     { label: "nožička 2", to: "GND", color: "#3b3f46" }
   ],
+  cover: [
+    { label: "VCC", to: "5V", color: "#e5484d" },
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "IN1 (NAHORU)", to: "pin", color: "#30c48d" },
+    { label: "IN2 (DOLŮ)", to: "pin2", color: "#8AB4FF" }
+  ],
   servo: [
     { label: "hnědý / černý (−)", to: "GND", color: "#3b3f46", note: "společná zem se zdrojem" },
     { label: "červený (+)", to: "5V", color: "#e5484d", note: "ze zdroje 5 V, ne z desky" },
@@ -994,6 +1019,10 @@ export function wiringFor(block) {
   } else if (block.kind === "i2c_expander" || block.kind === "ads1115") {
     wires = W.i2c;
     title = block.kind === "ads1115" ? "ADS1115" : "Expandér";
+  } else if (block.kind === "cover") {
+    wires = W.cover;
+    title = "Dvojité relé";
+    notes = ["Motor rolety má tři dráty: společný (modrý, N), NAHORU a DOLŮ (černý a hnědý). Společný jde na motor rovnou, NAHORU na NO kontakt relé IN1, DOLŮ na NO kontakt relé IN2. COM obou relé na fázi.", "230 V zapojuje elektrikář! Deska sama hlídá, aby obě relé nikdy nesepnula současně.", "Trubkový motor rolety musí mít vlastní koncové spínače (běžné motory je mají) — deska na krajích jen chvilku dojíždí."];
   } else if (block.kind === "servo") {
     wires = W.servo;
     title = "Servo";
@@ -1540,6 +1569,7 @@ export function pinRole(block) {
   if (!block) return "none";
   if (block.kind === "rule" || block.kind === "pwm_group" || block.kind === "schedule" || block.kind === "analog_channel" || block.kind === "notify") return "none";
   if (block.kind === "board_rgb") return "exclusive";
+  if (block.kind === "cover") return "dual";
   if (block.kind === "pixel_strip") return "exclusive";
   if (block.kind === "binary_sensor") return "exclusive";
   if (block.kind === "i2c_bus" || block.kind === "ads1115") return "i2c";
@@ -1864,6 +1894,7 @@ export function validate(config) {
       b.pin = -1;
     }
     if (b.kind === "servo") normalizeServo(b);
+    if (b.kind === "cover") normalizeCover(b);
     if (b.kind === "digital_out") { if (clampPulseMs(b.pulseMs)) b.pulseMs = clampPulseMs(b.pulseMs); else delete b.pulseMs; }
     if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
       b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));
@@ -2175,6 +2206,7 @@ function motionSim(config, out, memory, simSeconds) {
       const span = Math.abs((Number(b.angleMax) || 180) - (Number(b.angleMin) || 0));
       if (Number(b.speed) > 0 && span >= 1) pctPerSec = Number(b.speed) / span * 100;
     }
+    if (b.kind === "cover") pctPerSec = 100 / clamp(Number(b.travel) || 20, 2, 300);
     const diff = target - mm.pos;
     const step = pctPerSec * dt;
     mm.pos = Math.abs(diff) <= step ? target : mm.pos + Math.sign(diff) * step;
@@ -2762,6 +2794,7 @@ export function sentenceText(s, config) {
   let doIt;
   if (tgt && tgt.kind === "notify") doIt = "pošli zprávu „" + tgtName + "“";
   else if (isPulseOut(tgt)) doIt = "cvakni " + tgtName;
+  else if (tgt && tgt.kind === "cover") doIt = s.act === "off" ? "zavři " + tgtName : s.act === "pwm" ? "nastav " + tgtName + " na " + fmtNum(s.level) + " %" : "otevři " + tgtName;
   else if (tgt && tgt.kind === "servo") doIt = "natoč " + tgtName + " na " + fmtNum(Math.round(servoAngle(tgt, s.act === "off" ? 0 : s.act === "on" ? 100 : s.level))) + "°";
   else if (s.act === "off") doIt = "vypni " + tgtName;
   else if (s.act === "pwm") doIt = "nastav " + tgtName + " na " + fmtNum(s.level) + " %";

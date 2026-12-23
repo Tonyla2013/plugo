@@ -69,6 +69,7 @@ Block::Block()
       usMax(2500),
       speed(0),
       relax(false),
+      travel(20),
       pulseMs(0) {}
 
 const char *kindName(Kind kind) {
@@ -97,6 +98,7 @@ const char *kindName(Kind kind) {
     case Kind::SpiBus: return "spi_bus";
     case Kind::Notify: return "notify";
     case Kind::Servo: return "servo";
+    case Kind::Cover: return "cover";
   }
   return "digital_out";
 }
@@ -127,6 +129,7 @@ static bool kindFrom(const char *name, Kind &kind) {
   if (!strcmp(name, "spi_bus")) { kind = Kind::SpiBus; return true; }
   if (!strcmp(name, "notify")) { kind = Kind::Notify; return true; }
   if (!strcmp(name, "servo")) { kind = Kind::Servo; return true; }
+  if (!strcmp(name, "cover")) { kind = Kind::Cover; return true; }
   return false;
 }
 
@@ -202,6 +205,7 @@ static const char *defaultLook(Kind kind) {
     case Kind::OneWireBus: return "kompakt";
     case Kind::SpiBus: return "kompakt";
     case Kind::Servo: return "poloha";
+    case Kind::Cover: return "okno";
     default: return "spinac";
   }
 }
@@ -260,6 +264,13 @@ static PinUse pinUse(const Block &b) {
     return PinUse::None;
   }
   return PinUse::Exclusive;
+}
+
+// v3.1: vlastní piny prvku navíc k „pin“ (roleta: DOLŮ).
+static int ownExtraPins(const Block &b, int *out) {
+  int n = 0;
+  if (b.kind == Kind::Cover) out[n++] = b.pin2;
+  return n;
 }
 
 static bool isTempInput(const Block &b) {
@@ -678,6 +689,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       int pm = item["pulseMs"] | 0;
       b.pulseMs = pm <= 0 ? 0 : (pm < 100 ? 100 : (pm > 60000 ? 60000 : pm));
     }
+    if (b.kind == Kind::Cover) b.travel = clampRange(item["travel"] | 20.0f, 2, 300);
     if (b.kind == Kind::Servo) {
       b.rangeDeg = clampRange(item["rangeDeg"] | 180.0f, 90, 360);
       b.angleMin = clampRange(item["angleMin"] | 0.0f, 0, b.rangeDeg);
@@ -811,7 +823,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pin2 = -1;
     } else {
       b.pin = item["pin"] | -1;
-      b.pin2 = (use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source))) ? (item["pin2"] | -1) : -1;
+      b.pin2 = (use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source)) || b.kind == Kind::Cover) ? (item["pin2"] | -1) : -1;
       if (b.kind == Kind::Sensor && sensorIsDual(b.source) && (b.pin2 < 0 || b.pin2 == b.pin)) {
         err = "„" + b.name + "“ potřebuje dva různé piny.";
         return false;
@@ -933,6 +945,35 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       if (!hit) continue;
       err = "GPIO " + String(b.pin2) + " je u „" + other.name + "“ i u „" + b.name + "“.";
       return false;
+    }
+  }
+  // v3.1: další vlastní piny (roleta DOLŮ…) nesmí kolidovat s ničím jiným.
+  for (auto &b : next.blocks) {
+    int ex[3];
+    int n = ownExtraPins(b, ex);
+    for (int i = 0; i < n; i++) {
+      int p = ex[i];
+      if (!pinOk(p) || p == 48) {
+        err = "Druhý pin u „" + b.name + "“ nelze použít.";
+        return false;
+      }
+      if (p == b.pin) {
+        err = "„" + b.name + "“ potřebuje různé piny.";
+        return false;
+      }
+      for (auto &o : next.blocks) {
+        PinUse ou = pinUse(o);
+        bool hit = false;
+        if (o.id != b.id && ou != PinUse::None) {
+          hit = o.pin == p || (ou == PinUse::I2c && o.pin2 == p) || (o.kind == Kind::Sensor && sensorIsDual(o.source) && o.pin2 == p);
+        }
+        int ox[3];
+        int on = ownExtraPins(o, ox);
+        for (int j = 0; j < on && !hit; j++) if (ox[j] == p && (o.id != b.id || j != i)) hit = true;
+        if (!hit) continue;
+        err = "GPIO " + String(p) + " je u „" + o.name + "“ i u „" + b.name + "“.";
+        return false;
+      }
     }
   }
   if (busSda != -2) {
@@ -1263,6 +1304,12 @@ String configToJson(const AppConfig &cfg) {
     if (b.kind == Kind::Doser) {
       o["scale"] = b.scale;
       o["kh"] = b.kh;
+    }
+    if (b.kind == Kind::Cover) {
+      o["manualValue"] = b.manualValue;
+      o["pin2"] = b.pin2;
+      o["travel"] = b.travel;
+      o["activeLow"] = b.activeLow;
     }
     if (b.kind == Kind::Servo) {
       o["manualValue"] = b.manualValue;

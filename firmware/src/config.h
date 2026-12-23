@@ -27,11 +27,12 @@ enum class Kind : uint8_t {
   SpiBus,
   Doser,
   Notify,  // v3: zpráva na mobil
-  Servo     // v3.1: servo motor (poloha 0–100 % mezi mezními úhly)
+  Servo,    // v3.1: servo motor (poloha 0–100 % mezi mezními úhly)
+  Cover     // v3.1: roleta / žaluzie — relé NAHORU (pin) a DOLŮ (pin2), poloha 0–100 %
 };
 
 /** v3.1: druhy, které řídí motion.cpp (servo, roleta, motor, krokový motor…). */
-inline bool isMotionKind(Kind k) { return k == Kind::Servo; }
+inline bool isMotionKind(Kind k) { return k == Kind::Servo || k == Kind::Cover; }
 
 struct Panel {
   String id;
@@ -193,6 +194,7 @@ struct Block {
   int usMax;         // servo: délka pulzu pro celý rozsah (µs)
   float speed;       // servo °/s (0 = hned)
   bool relax;        // servo: po dojetí přestat posílat pulzy (nebzučí)
+  float travel;      // roleta: doba jízdy zdola nahoru (s)
   int pulseMs;       // spínač: >0 = impulz (cvaknutí) této délky místo trvalého zapnutí
   String layoutJson;
   String uxJson;  // v3: data jen pro UI (věta automatizace…), deska je jen uloží a vrátí

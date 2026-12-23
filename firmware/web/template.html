@@ -791,6 +791,11 @@ button:disabled { opacity: .4; cursor: default; }
 .ntfy-box { margin: 12px 0; padding: 12px 14px; border-radius: 16px; background: #132a1f; border: 1px solid #2fa36b; }
 .ntfy-box ol { margin: 0; padding-left: 20px; line-height: 1.6; }
 svg.servo-dial { width: 100%; max-width: 150px; aspect-ratio: 200 / 108; height: auto; flex: none; display: block; margin: 6px auto -4px; }
+.cover-row { display: flex; align-items: center; gap: 12px; flex: none; }
+svg.cover-win { width: 64px; height: 76px; flex: none; }
+.cover-btns { display: flex; gap: 6px; margin-top: 8px; flex: none; }
+.cover-btns button { flex: 1; min-height: 36px; padding: 4px; font-size: 16px; }
+.cover-state { font-size: 13px; color: #A3A19B; }
 .switch.pulse-btn:active { transform: translateY(1px); }
 .servo-row { display: flex; align-items: center; gap: 12px; flex: none; }
 .servo-row svg.servo-dial { width: 46%; max-width: 130px; margin: 0; }
@@ -1425,6 +1430,8 @@ function cardHtml(block, free) {
   let body = "";
   if (block.kind === "servo") {
     body = servoCardBody(block, look);
+  } else if (block.kind === "cover") {
+    body = coverCardBody(block, look);
   } else if (block.kind === "rule") {
     body = rulePicture(block);
   } else if (block.kind === "pwm_group") {
@@ -1674,7 +1681,7 @@ function pinSelect(block) {
   }
   const role = pinRole(block);
   const spec = sensorSpec(block);
-  const dualLabel = block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
+  const dualLabel = block.kind === "cover" ? "Relé NAHORU" : block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
   const label = role === "i2c" ? "SDA" : role === "dual" ? dualLabel : "Pin";
   const help = role === "i2c" ? "i2c" : (spec && spec.bus === "analog") ? "analog" : "pin";
   return '<label>' + lab(label, help) + '<select data-field="pin" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin") + "</select></label>";
@@ -1682,7 +1689,7 @@ function pinSelect(block) {
 function sclSelect(block) {
   const role = pinRole(block);
   if (role !== "i2c" && role !== "dual") return "";
-  const label = role === "i2c" ? "SCL" : block.source === "hx711" ? "SCK (takt)" : "Echo";
+  const label = role === "i2c" ? "SCL" : block.kind === "cover" ? "Relé DOLŮ" : block.source === "hx711" ? "SCK (takt)" : "Echo";
   return '<label>' + label + '<select data-field="pin2" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin2") + "</select></label>";
 }
 function sensorFields(block) {
@@ -2773,6 +2780,8 @@ function editHtml() {
       numField(block, "offset", "I2C adresa (např. 32 = 0x20)", "1", "3", "119");
   } else if (block.kind === "servo") {
     extra = servoEditorHtml(block);
+  } else if (block.kind === "cover") {
+    extra = coverEditorHtml(block);
   } else if (block.kind === "doser") {
     extra = expanderSelectHtml(block) +
       (!block.expanderId ? pinSelect(block) : "") +
@@ -3148,7 +3157,75 @@ async function firePulse(block) {
     if (!res.ok) toast(data.error || "Cvaknutí se nepovedlo.");
   } catch (e) { toast("Deska neodpovídá."); }
 }
-const MOTION_NUM_FIELDS = ["angleMin", "angleMax", "rangeDeg", "usMin", "usMax", "speed"];
+/** Příkaz pro pohyb (goto/open/close/stop) — na desce přes /api/cmd, v náhledu rovnou v návrhu. */
+async function motionCmd(block, cmd, value) {
+  if (!block) return;
+  const live = (state.blocks && state.blocks[block.id]) || {};
+  const v = cmd === "open" ? 100 : cmd === "close" ? 0 : cmd === "stop" ? Math.round(Number(live.out) || 0) : clamp(Number(value) || 0, 0, 100);
+  block.manualValue = v;
+  if (HOST || DEMO) {
+    if (cmd === "stop" && thermoMem["mo:" + block.id]) thermoMem["mo:" + block.id].pos = v;
+    scheduleSave();
+    recomputeHost();
+    paintLive();
+    return;
+  }
+  try {
+    const res = await fetch("/api/cmd?id=" + encodeURIComponent(block.id) + "&cmd=" + encodeURIComponent(cmd) + "&value=" + v, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) toast(data.error || "Příkaz se nepovedl.");
+  } catch (e) { toast("Deska neodpovídá."); }
+}
+function coverWinSvg(block) {
+  const id = esc(block.id);
+  return '<svg class="cover-win" viewBox="0 0 64 76" aria-hidden="true">' +
+    '<rect x="3" y="3" width="58" height="70" rx="2" fill="#1A2230" stroke="#4A4A47" stroke-width="3"/>' +
+    '<line x1="32" y1="5" x2="32" y2="71" stroke="#2E2E2C" stroke-width="2"/>' +
+    '<g data-cover-shade="' + id + '"><rect x="5" y="5" width="54" height="0" fill="#5A4A2E"/></g>' +
+    '<rect x="3" y="3" width="58" height="5" fill="#4A4A47"/></svg>';
+}
+function coverCardBody(block, look) {
+  const id = esc(block.id);
+  const set = Math.round(Number(block.manualValue) || 0);
+  const btns = '<div class="cover-btns">' +
+    '<button type="button" data-act="cover-cmd" data-cmd="open" data-id="' + id + '" title="Otevřít">▲</button>' +
+    '<button type="button" data-act="cover-cmd" data-cmd="stop" data-id="' + id + '" title="Zastavit">■</button>' +
+    '<button type="button" data-act="cover-cmd" data-cmd="close" data-id="' + id + '" title="Zavřít">▼</button></div>';
+  const state1 = '<div class="cover-state" data-live="cover-state:' + id + '">—</div>';
+  if (look === "kompakt") return '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong data-live="cover-pct:' + id + '">—</strong>' + state1 + "</div>" + btns;
+  const num = '<div><div class="num" data-live="cover-pct:' + id + '">—</div>' + state1 + "</div>";
+  const slider = '<input type="range" data-field="cover-pos" data-id="' + id + '" min="0" max="100" step="5" value="' + set + '" aria-label="Kolik otevřít">';
+  if (look === "posuvnik") return num + slider + btns;
+  return '<div class="cover-row">' + coverWinSvg(block) + num + "</div>" + slider + btns;
+}
+function paintCover(block, live) {
+  const id = block.id;
+  const pos = live && live.out != null ? Number(live.out) : null;
+  document.querySelectorAll('[data-live="cover-pct:' + id + '"]').forEach((el) => { el.textContent = pos == null ? "—" : Math.round(pos) + " %"; });
+  const tgt = live && live.target != null ? Number(live.target) : Number(block.manualValue) || 0;
+  const txt = pos == null ? "—" : live.output ? (tgt > pos ? "▲ jede nahoru" : "▼ jede dolů") : pos >= 99.5 ? "otevřeno" : pos <= 0.5 ? "zavřeno" : "stojí";
+  document.querySelectorAll('[data-live="cover-state:' + id + '"]').forEach((el) => { el.textContent = txt; });
+  if (pos == null) return;
+  document.querySelectorAll('[data-cover-shade="' + id + '"]').forEach((g) => {
+    const h = Math.round((100 - pos) / 100 * 66);
+    let slats = "";
+    for (let y = 5 + 6; y < 5 + h; y += 6) slats += '<line x1="5" y1="' + y + '" x2="59" y2="' + y + '" stroke="#3A3020" stroke-width="1"/>';
+    g.innerHTML = '<rect x="5" y="5" width="54" height="' + h + '" fill="#5A4A2E"/>' + slats;
+  });
+}
+function coverEditorHtml(block) {
+  const id = esc(block.id);
+  return sclSelect(block) +
+    '<button type="button" data-act="cover-swap" data-id="' + id + '">⇅ Jede obráceně? Prohodit NAHORU a DOLŮ</button>' +
+    '<div class="servo-test">' + coverCardBody(block, "okno") + "</div>" +
+    '<p class="muted">Tlačítka a jezdec ovládají roletu hned. Na zvolené procento se vrátí, když ji zrovna neřídí automatizace.</p>' +
+    "<h3>Doba jízdy " + helpDot("cover.travel") + "</h3>" +
+    numField(block, "travel", "Zdola úplně nahoru (s)", "0.5", "2", "300") +
+    '<p class="muted">Po zapnutí desky jede roleta poprvé až na kraj, aby si ověřila polohu. ' + helpDot("cover.calib") + "</p>" +
+    '<label class="inline"><input type="checkbox" data-field="activeLow" data-id="' + id + '"' + (block.activeLow ? " checked" : "") + "> Relé spíná nízkou úrovní (modul s „L“ jumperem)</label>" +
+    '<p class="muted">V automatizaci vyber větu a „otevři / zavři / nastav na … %“.</p>';
+}
+const MOTION_NUM_FIELDS = ["angleMin", "angleMax", "rangeDeg", "usMin", "usMax", "speed", "travel"];
 /** Bod na půlkruhu ciferníku: f = 0 vlevo, 1 vpravo. */
 function dialPt(f, r) {
   const a = Math.PI * (1 - f);
@@ -3551,6 +3628,7 @@ function paintLive() {
       el.style.display = v ? "" : "none";
     });
     if (block.kind === "servo") paintServo(block, live);
+    if (block.kind === "cover") paintCover(block, live);
     if (isPulseOut(block)) document.querySelectorAll('[data-live="pulse:' + id + '"]').forEach((el) => { el.textContent = live.output ? "sepnuto!" : "čeká"; });
     if (block.kind === "thermostat") {
       document.querySelectorAll('[data-live="mode:' + id + '"]').forEach((el) => {
@@ -3808,6 +3886,11 @@ function onField(ev) {
     if (ev.type === "change") render();
     return;
   }
+  if (field === "cover-pos") {
+    document.querySelectorAll('[data-live="cover-set:' + block.id + '"]').forEach((x) => { x.textContent = Math.round(Number(el.value)) + " %"; });
+    if (ev.type === "change") motionCmd(block, "goto", Number(el.value));
+    return;
+  }
   if (field === "servo-angle") {
     block.manualValue = servoPct(block, el.value);
     document.querySelectorAll('[data-live="servo-set:' + block.id + '"]').forEach((x) => { x.textContent = Math.round(Number(el.value)) + "°"; });
@@ -3818,6 +3901,7 @@ function onField(ev) {
     block[field] = Number(el.value);
     if (ev.type === "change") {
       if (block.kind === "servo") normalizeServo(block);
+      if (block.kind === "cover") normalizeCover(block);
       render();
     }
     scheduleSave();
@@ -4410,6 +4494,22 @@ async function onClick(ev) {
     return;
   }
   if (act === "guide") { ui.view = "guide"; render(); return; }
+  if (act === "cover-cmd") {
+    const b = blockById(el.dataset.id);
+    if (b) motionCmd(b, el.dataset.cmd, Number(el.dataset.val) || 0);
+    return;
+  }
+  if (act === "cover-swap") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    const p = b.pin;
+    b.pin = b.pin2;
+    b.pin2 = p;
+    scheduleSave();
+    render();
+    toast("Prohozeno: NAHORU je teď GPIO " + b.pin + ", DOLŮ GPIO " + b.pin2 + ".");
+    return;
+  }
   if (act === "servo-go") {
     const b = blockById(el.dataset.id);
     if (!b) return;
@@ -5430,6 +5530,9 @@ async function poll() {
  * Texty jsou v HELP — klíč = co se vysvětluje.
  * =================================================================== */
 const HELP = {
+  "cover.travel": { t: "Doba jízdy", b: "<p>Kolik sekund jede roleta <b>úplně zdola úplně nahoru</b>. Podle toho deska počítá, kde zrovna je (třeba 40 % = 40 % té doby).</p><p>Změř to stopkami na mobilu. Čím přesněji, tím přesněji bude roleta stavět v půlce.</p>", ex: "Roleta jede nahoru 18 s → napiš 18." },
+  "cover.calib": { t: "Proč jela až na kraj?", b: "<p>Deska nemá v roletě čidlo polohy — polohu <b>počítá z času</b>. Po zapnutí desky ji proto nezná jistě, a tak první jízda vede nejdřív <b>až na kraj</b> (nahoru nebo dolů). Tam si polohu ověří a pak už jezdí přesně.</p><p>Na krajích roleta vždy chvilku dojíždí, ať jistě dosedne.</p>" },
+  "cover.what": { t: "Roleta / žaluzie", b: "<p>Motor rolety má dva směry. Deska ho ovládá <b>dvěma relé</b> — jedno pouští nahoru, druhé dolů. Obě nikdy nesepnou současně (to by motor zničilo) a mezi změnou směru je půlvteřinová pauza.</p>" },
   "pulse": { t: "Trvale nebo impulz?", b: "<p><b>Trvale</b> — relé zůstane sepnuté, dokud ho nevypneš (lampa, čerpadlo, topení).</p><p><b>Impulz</b> — relé sepne jen na chvilku a samo pustí, <b>jako když zmáčkneš tlačítko</b>. Hodí se pro garážová vrata, bránu, zvonek nebo bistabilní (impulzní) relé.</p><p>Automatizace pak cvakne jen jednou, když podmínka začne platit — ne pořád dokola.</p>", ex: "Ovladač vrat potřebuje stisk na půl sekundy → impulz 0,5 s." },
   "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
   "servo.speed": { t: "Rychlost natáčení", b: "<p>Kolik stupňů za sekundu se servo smí otočit. <b>0</b> = co nejrychleji (servo cukne). Menší číslo = plynulý, tichý pohyb.</p>", ex: "90 °/s → z kraje na kraj (180°) za 2 sekundy." },
@@ -5603,6 +5706,7 @@ function blockWhat(block) {
     display: "Displej: ukáže vybrané hodnoty přímo na desce.",
     doser: "Dávkovač: čerpadlo, které nadávkuje přesné množství (ml).",
     servo: "Servo: natočí páčku na zadaný úhel a drží ho — klapka, ventil, krmítko.",
+    cover: "Roleta / žaluzie: dvě relé (nahoru a dolů), otevře na zvolená procenta.",
     schedule: "Plán: v určitých časech „platí“, jinak „neplatí“. Použiješ v automatizacích.",
     pwm_group: "Skupina světel: více kanálů v jedné kartě.",
     board_rgb: "Barevná LED přímo na desce — signalizace stavu.",
@@ -5925,6 +6029,7 @@ function sentenceEditor(rule) {
   const actOpts = tgt && tgt.kind === "notify" ? [["on", "pošli zprávu"]]
     : tgt && tgt.kind === "servo" ? [["pwm", "natoč"]]
     : isPulseOut(tgt) ? [["on", "cvakni"]]
+    : tgt && tgt.kind === "cover" ? [["on", "otevři"], ["off", "zavři"], ["pwm", "nastav na"]]
     : tgt && (tgt.kind === "pwm_curve" || tgt.kind === "pwm_map") ? [["on", "zapni"], ["pwm", "nastav na"], ["off", "vypni"]]
     : [["on", "zapni"], ["off", "vypni"]];
   const levelPart = tgt && tgt.kind === "servo"
@@ -6015,7 +6120,7 @@ function onSentenceField(field, el, rule) {
     if (b && b.kind === "notify") { s.act = "on"; s.maxMin = 0; }
     if (b && b.kind === "servo") { s.act = "pwm"; if (!(Number(s.level) > 0)) s.level = 100; }
     else if (isPulseOut(b)) { s.act = "on"; s.holdMin = 0; }
-    else if (b && s.act === "pwm" && b.kind !== "pwm_curve" && b.kind !== "pwm_map") s.act = "on";
+    else if (b && s.act === "pwm" && !isLevelOut(b)) s.act = "on";
   }
   applySentence(rule, s);
   scheduleSave();
@@ -6180,7 +6285,7 @@ function historyBox(block) {
  * Minulost pásu bere z historie desky (/api/history, 5min body, výstupy v %).
  * Budoucnost kreslí jen u věcí, které jdou podle času (křivka, časový spínač) — světlejší = plán. */
 const DECK_SENSORS = ["sensor", "temperature", "analog_channel"];
-const DECK_OUTS = ["digital_out", "digital_schedule", "thermostat", "pwm_curve", "pwm_map", "servo"];
+const DECK_OUTS = ["digital_out", "digital_schedule", "thermostat", "pwm_curve", "pwm_map", "servo", "cover"];
 /** Výstup s plynulou úrovní 0–100 % (stmívač, servo, roleta…). */
 function isLevelOut(b) { return !!b && (b.kind === "pwm_curve" || b.kind === "pwm_map" || isMotionKind(b)); }
 const deck = { hist: {}, loadedAt: 0, loading: false, prev: {}, log: [], paintedMin: -1, dayKey: "" };
@@ -6231,6 +6336,7 @@ function deckBtnText(block) {
   const live = liveOf(block.id);
   if (block.kind === "servo") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(servoAngle(block, live.out)) + "°"), on: !!live.output };
   if (isPulseOut(block)) return { t: block.name + " · cvaknout", on: !!live.output };
+  if (block.kind === "cover") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: !!live.output };
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: Number(live.out) > 0 };
   if (block.kind === "thermostat") return { t: block.name + " · " + (live.output ? (block.mode === "cool" ? "chladí" : "topí") : "vyp"), on: !!live.output };
   return { t: block.name + " · " + (live.output ? "zap" : "vyp"), on: !!live.output };
