@@ -101,6 +101,7 @@ const char *kindName(Kind kind) {
     case Kind::Servo: return "servo";
     case Kind::Cover: return "cover";
     case Kind::Buzzer: return "buzzer";
+    case Kind::Motor: return "motor";
   }
   return "digital_out";
 }
@@ -133,6 +134,7 @@ static bool kindFrom(const char *name, Kind &kind) {
   if (!strcmp(name, "servo")) { kind = Kind::Servo; return true; }
   if (!strcmp(name, "cover")) { kind = Kind::Cover; return true; }
   if (!strcmp(name, "buzzer")) { kind = Kind::Buzzer; return true; }
+  if (!strcmp(name, "motor")) { kind = Kind::Motor; return true; }
   return false;
 }
 
@@ -210,6 +212,7 @@ static const char *defaultLook(Kind kind) {
     case Kind::Servo: return "poloha";
     case Kind::Cover: return "okno";
     case Kind::Buzzer: return "kompakt";
+    case Kind::Motor: return "vrtule";
     default: return "spinac";
   }
 }
@@ -273,7 +276,7 @@ static PinUse pinUse(const Block &b) {
 // v3.1: vlastní piny prvku navíc k „pin“ (roleta: DOLŮ).
 static int ownExtraPins(const Block &b, int *out) {
   int n = 0;
-  if (b.kind == Kind::Cover) out[n++] = b.pin2;
+  if (b.kind == Kind::Cover || b.kind == Kind::Motor) out[n++] = b.pin2;
   return n;
 }
 
@@ -694,6 +697,13 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pulseMs = pm <= 0 ? 0 : (pm < 100 ? 100 : (pm > 60000 ? 60000 : pm));
     }
     if (b.kind == Kind::Cover) b.travel = clampRange(item["travel"] | 20.0f, 2, 300);
+    if (b.kind == Kind::Motor) {
+      b.mode = strcmp(item["mode"] | "in1in2", "pwmdir") == 0 ? "pwmdir" : "in1in2";
+      b.travel = clampRange(item["travel"] | 1.0f, 0, 30);
+      b.manualValue = clampRange(item["manualValue"] | 0.0f, -100, 100);
+      b.freq = item["freq"] | 1000;
+      if (b.freq < 100 || b.freq > 20000) b.freq = 1000;
+    }
     if (b.kind == Kind::Buzzer) {
       b.passive = item["passive"] | false;
       b.freq = item["freq"] | 2700;
@@ -836,7 +846,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pin2 = -1;
     } else {
       b.pin = item["pin"] | -1;
-      b.pin2 = (use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source)) || b.kind == Kind::Cover) ? (item["pin2"] | -1) : -1;
+      b.pin2 = (use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source)) || b.kind == Kind::Cover || b.kind == Kind::Motor) ? (item["pin2"] | -1) : -1;
       if (b.kind == Kind::Sensor && sensorIsDual(b.source) && (b.pin2 < 0 || b.pin2 == b.pin)) {
         err = "„" + b.name + "“ potřebuje dva různé piny.";
         return false;
@@ -1317,6 +1327,14 @@ String configToJson(const AppConfig &cfg) {
     if (b.kind == Kind::Doser) {
       o["scale"] = b.scale;
       o["kh"] = b.kh;
+    }
+    if (b.kind == Kind::Motor) {
+      o["manualValue"] = b.manualValue;
+      o["pin2"] = b.pin2;
+      o["mode"] = b.mode;
+      o["travel"] = b.travel;
+      o["freq"] = b.freq;
+      o["invert"] = b.invert;
     }
     if (b.kind == Kind::Buzzer) {
       o["passive"] = b.passive;

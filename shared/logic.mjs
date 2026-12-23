@@ -68,6 +68,11 @@ export const LOOKS = {
   buzzer: [
     { id: "kompakt", name: "Kompakt" }
   ],
+  motor: [
+    { id: "vrtule", name: "Vrtule" },
+    { id: "posuvnik", name: "Posuvník" },
+    { id: "kompakt", name: "Kompakt" }
+  ],
   cover: [
     { id: "okno", name: "Okno" },
     { id: "posuvnik", name: "Posuvník" },
@@ -82,7 +87,20 @@ export const LOOKS = {
 
 /* ---------- v3.1 Pohyb: servo, roleta, motory ---------- */
 /** Druhy, které řídí firmware motion.cpp. Poloha/výkon je 0–100 %. */
-export const MOTION_KINDS = new Set(["servo", "cover"]);
+export const MOTION_KINDS = new Set(["servo", "cover", "motor"]);
+/** Rozsah hodnoty pohybu: motor −100…100 % (záporné = dozadu), ostatní 0…100 %. */
+export function motionMin(b) { return b && b.kind === "motor" ? -100 : 0; }
+/** DC motor: driver in1in2 (L298N, DRV8833, L9110) nebo pwmdir (PWM + směr), rozjezd 0–30 s. */
+export function normalizeMotor(b) {
+  b.mode = b.mode === "pwmdir" ? "pwmdir" : "in1in2";
+  b.travel = clamp(Number(b.travel ?? 1), 0, 30);
+  if (!Number.isFinite(b.travel)) b.travel = 1;
+  b.manualValue = clamp(Number(b.manualValue) || 0, -100, 100);
+  const f = Math.round(Number(b.freq) || 1000);
+  b.freq = f < 100 || f > 20000 ? 1000 : f;
+  b.invert = !!b.invert;
+  return b;
+}
 /** Bzučák: melodie (stejné jako motion.cpp). seg = [ms, tón] — 0 ticho, 1 základní, 2 vyšší. */
 export const BUZZ_PATTERNS = {
   pip: { name: "Pípnutí", segs: [[150, 1]] },
@@ -634,6 +652,13 @@ export const PRESETS = [
     block: { kind: "digital_out", name: "Vrata", appearance: "spinac", pin: 5, on: false, activeLow: false, pulseMs: 500 }
   },
   {
+    id: "motor",
+    group: "Pohyb",
+    name: "DC motor (H-můstek)",
+    text: "Obyčejný motorek přes L298N / DRV8833 — otáčky dopředu i dozadu, plynulý rozjezd.",
+    block: { kind: "motor", name: "Motor", appearance: "vrtule", pin: 12, pin2: 13, mode: "in1in2", freq: 1000, travel: 1, manualValue: 0, invert: false }
+  },
+  {
     id: "buzzer",
     group: "Signál",
     name: "Bzučák",
@@ -940,6 +965,16 @@ const W = {
     { label: "nožička 1", to: "pin", color: "#30c48d" },
     { label: "nožička 2", to: "GND", color: "#3b3f46" }
   ],
+  motor: [
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "IN1", to: "pin", color: "#30c48d" },
+    { label: "IN2", to: "pin2", color: "#8AB4FF" }
+  ],
+  motorDir: [
+    { label: "GND", to: "GND", color: "#3b3f46" },
+    { label: "PWM", to: "pin", color: "#30c48d" },
+    { label: "DIR", to: "pin2", color: "#8AB4FF" }
+  ],
   buzzer: [
     { label: "VCC (+)", to: "3V3", color: "#e5484d" },
     { label: "GND (−)", to: "GND", color: "#3b3f46" },
@@ -1063,6 +1098,10 @@ export function wiringFor(block) {
   } else if (block.kind === "i2c_expander" || block.kind === "ads1115") {
     wires = W.i2c;
     title = block.kind === "ads1115" ? "ADS1115" : "Expandér";
+  } else if (block.kind === "motor") {
+    wires = block.mode === "pwmdir" ? W.motorDir : W.motor;
+    title = block.mode === "pwmdir" ? "Driver s PWM a DIR (Cytron, BTS7960…)" : "H-můstek (L298N, DRV8833, L9110)";
+    notes = ["Motor napájej z vlastního zdroje (baterie, adaptér) do svorky driveru — nikdy ne z desky. GND zdroje, driveru a desky musí být spojené.", "Motor se dvěma dráty jde do svorek OUT1 a OUT2 driveru. Točí se obráceně? Zaškrtni v nastavení „Obrátit směr“.", "L298N: nech nasazený jumper ENA (plná rychlost) — rychlost řídí deska přes IN1/IN2. Na L298N dej frekvenci 1000 Hz, DRV8833 zvládne 20 000 Hz (motor nepíská)."];
   } else if (block.kind === "buzzer") {
     wires = W.buzzer;
     title = block.passive ? "Pasivní bzučák (modul)" : "Aktivní bzučák (modul)";
@@ -1619,7 +1658,7 @@ export function pinRole(block) {
   if (!block) return "none";
   if (block.kind === "rule" || block.kind === "pwm_group" || block.kind === "schedule" || block.kind === "analog_channel" || block.kind === "notify") return "none";
   if (block.kind === "board_rgb") return "exclusive";
-  if (block.kind === "cover") return "dual";
+  if (block.kind === "cover" || block.kind === "motor") return "dual";
   if (block.kind === "pixel_strip") return "exclusive";
   if (block.kind === "binary_sensor") return "exclusive";
   if (block.kind === "i2c_bus" || block.kind === "ads1115") return "i2c";
@@ -1682,6 +1721,9 @@ export function watchProfile(block) {
   }
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") {
     return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Jas" };
+  }
+  if (block.kind === "motor") {
+    return { mode: "number", unit: "%", min: -100, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Otáčky" };
   }
   if (isMotionKind(block)) {
     return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Poloha" };
@@ -1946,6 +1988,7 @@ export function validate(config) {
     if (b.kind === "servo") normalizeServo(b);
     if (b.kind === "cover") normalizeCover(b);
     if (b.kind === "buzzer") normalizeBuzzer(b);
+    if (b.kind === "motor") normalizeMotor(b);
     if (b.kind === "digital_out") { if (clampPulseMs(b.pulseMs)) b.pulseMs = clampPulseMs(b.pulseMs); else delete b.pulseMs; }
     if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
       b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));
@@ -2213,7 +2256,7 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
       out[b.id] = { output: false, valid: true, buzz: true };
     } else if (isMotionKind(b)) {
       const mm = memory ? (memory["mo:" + b.id] || (memory["mo:" + b.id] = { pos: Number(b.manualValue) || 0, t: simSeconds })) : { pos: Number(b.manualValue) || 0 };
-      out[b.id] = { out: mm.pos, output: false, valid: true, target: clamp(Number(b.manualValue) || 0, 0, 100) };
+      out[b.id] = { out: mm.pos, output: false, valid: true, target: clamp(Number(b.manualValue) || 0, motionMin(b), 100) };
     } else if (b.kind === "i2c_expander") {
       out[b.id] = { ready: true };
     } else if (b.kind === "rule") {
@@ -2273,8 +2316,20 @@ function motionSim(config, out, memory, simSeconds) {
     if (!mm) { lv.out = lv.target; continue; }
     const dt = Math.max(0, Math.min(5, (Number(simSeconds) || 0) - (Number(mm.t) || 0)));
     mm.t = Number(simSeconds) || 0;
-    const target = clamp(Number(lv.target) || 0, 0, 100);
+    let target = clamp(Number(lv.target) || 0, motionMin(b), 100);
     let pctPerSec = Infinity;
+    if (b.kind === "motor") {
+      // změna směru: nejdřív na nulu (jako motion.cpp)
+      if (mm.pos !== 0 && target !== 0 && (mm.pos > 0) !== (target > 0)) target = 0;
+      const ramp = clamp(Number(b.travel ?? 1), 0, 30);
+      pctPerSec = ramp > 0.05 ? 100 / ramp : Infinity;
+      const diff = target - mm.pos;
+      const step = pctPerSec * dt;
+      mm.pos = Math.abs(diff) <= step ? target : mm.pos + Math.sign(diff) * step;
+      lv.out = Math.round(mm.pos * 10) / 10;
+      lv.output = lv.out !== 0;
+      continue;
+    }
     if (b.kind === "servo") {
       const span = Math.abs((Number(b.angleMax) || 180) - (Number(b.angleMin) || 0));
       if (Number(b.speed) > 0 && span >= 1) pctPerSec = Number(b.speed) / span * 100;
@@ -2568,7 +2623,7 @@ function applyAction(act, blocks, out) {
   }
   if (isMotionKind(target)) {
     const lv = out[target.id] || (out[target.id] = {});
-    if (act.act === "pwm") lv.target = clamp(Number(act.value) || 0, 0, 100);
+    if (act.act === "pwm") lv.target = clamp(Number(act.value) || 0, motionMin(target), 100);
     else if (act.act === "on") lv.target = 100;
     else if (act.act === "off") lv.target = 0;
     return;
@@ -2872,6 +2927,7 @@ export function sentenceText(s, config) {
   if (tgt && tgt.kind === "notify") doIt = "pošli zprávu „" + tgtName + "“";
   else if (isPulseOut(tgt)) doIt = "cvakni " + tgtName;
   else if (tgt && tgt.kind === "buzzer") doIt = "spusť " + tgtName + " (" + buzzPattern(tgt).name.toLowerCase() + ")";
+  else if (tgt && tgt.kind === "motor") doIt = s.act === "off" || (s.act === "pwm" && !Number(s.level)) ? "zastav " + tgtName : s.act === "on" ? "roztoč " + tgtName + " naplno" : Number(s.level) < 0 ? "roztoč " + tgtName + " dozadu na " + fmtNum(-Number(s.level)) + " %" : "roztoč " + tgtName + " dopředu na " + fmtNum(s.level) + " %";
   else if (tgt && tgt.kind === "cover") doIt = s.act === "off" ? "zavři " + tgtName : s.act === "pwm" ? "nastav " + tgtName + " na " + fmtNum(s.level) + " %" : "otevři " + tgtName;
   else if (tgt && tgt.kind === "servo") doIt = "natoč " + tgtName + " na " + fmtNum(Math.round(servoAngle(tgt, s.act === "off" ? 0 : s.act === "on" ? 100 : s.level))) + "°";
   else if (s.act === "off") doIt = "vypni " + tgtName;

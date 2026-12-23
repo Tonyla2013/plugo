@@ -29,11 +29,12 @@ enum class Kind : uint8_t {
   Notify,  // v3: zpráva na mobil
   Servo,    // v3.1: servo motor (poloha 0–100 % mezi mezními úhly)
   Cover,    // v3.1: roleta / žaluzie — relé NAHORU (pin) a DOLŮ (pin2), poloha 0–100 %
-  Buzzer    // v3.1: bzučák — aktivní (HIGH = píská) nebo pasivní (tón freq Hz), melodie v mode
+  Buzzer,   // v3.1: bzučák — aktivní (HIGH = píská) nebo pasivní (tón freq Hz), melodie v mode
+  Motor     // v3.1: DC motor přes H-můstek — otáčky −100…100 %, mode in1in2 / pwmdir
 };
 
 /** v3.1: druhy, které řídí motion.cpp (servo, roleta, motor, krokový motor…). */
-inline bool isMotionKind(Kind k) { return k == Kind::Servo || k == Kind::Cover; }
+inline bool isMotionKind(Kind k) { return k == Kind::Servo || k == Kind::Cover || k == Kind::Motor; }
 
 struct Panel {
   String id;
@@ -195,7 +196,7 @@ struct Block {
   int usMax;         // servo: délka pulzu pro celý rozsah (µs)
   float speed;       // servo °/s (0 = hned)
   bool relax;        // servo: po dojetí přestat posílat pulzy (nebzučí)
-  float travel;      // roleta: doba jízdy zdola nahoru (s)
+  float travel;      // roleta: doba jízdy zdola nahoru (s); motor: rozjezd 0→100 % (s)
   bool passive;      // bzučák: pasivní (umí tóny)
   int pulseMs;       // spínač: >0 = impulz (cvaknutí) této délky místo trvalého zapnutí
   String layoutJson;

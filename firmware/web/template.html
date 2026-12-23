@@ -791,6 +791,9 @@ button:disabled { opacity: .4; cursor: default; }
 .ntfy-box { margin: 12px 0; padding: 12px 14px; border-radius: 16px; background: #132a1f; border: 1px solid #2fa36b; }
 .ntfy-box ol { margin: 0; padding-left: 20px; line-height: 1.6; }
 svg.servo-dial { width: 100%; max-width: 150px; aspect-ratio: 200 / 108; height: auto; flex: none; display: block; margin: 6px auto -4px; }
+svg.motor-rotor { width: 64px; height: 64px; flex: none; }
+svg.motor-rotor .blades { transform-origin: 32px 32px; animation: motor-spin 1s linear infinite; animation-play-state: paused; }
+@keyframes motor-spin { to { transform: rotate(360deg); } }
 .cover-row { display: flex; align-items: center; gap: 12px; flex: none; }
 svg.cover-win { width: 64px; height: 76px; flex: none; }
 .cover-btns { display: flex; gap: 6px; margin-top: 8px; flex: none; }
@@ -1432,6 +1435,8 @@ function cardHtml(block, free) {
     body = servoCardBody(block, look);
   } else if (block.kind === "cover") {
     body = coverCardBody(block, look);
+  } else if (block.kind === "motor") {
+    body = motorCardBody(block, look);
   } else if (block.kind === "rule") {
     body = rulePicture(block);
   } else if (block.kind === "pwm_group") {
@@ -1685,7 +1690,7 @@ function pinSelect(block) {
   }
   const role = pinRole(block);
   const spec = sensorSpec(block);
-  const dualLabel = block.kind === "cover" ? "Relé NAHORU" : block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
+  const dualLabel = block.kind === "motor" ? (block.mode === "pwmdir" ? "PWM" : "IN1") : block.kind === "cover" ? "Relé NAHORU" : block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
   const label = role === "i2c" ? "SDA" : role === "dual" ? dualLabel : "Pin";
   const help = role === "i2c" ? "i2c" : (spec && spec.bus === "analog") ? "analog" : "pin";
   return '<label>' + lab(label, help) + '<select data-field="pin" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin") + "</select></label>";
@@ -1693,7 +1698,7 @@ function pinSelect(block) {
 function sclSelect(block) {
   const role = pinRole(block);
   if (role !== "i2c" && role !== "dual") return "";
-  const label = role === "i2c" ? "SCL" : block.kind === "cover" ? "Relé DOLŮ" : block.source === "hx711" ? "SCK (takt)" : "Echo";
+  const label = role === "i2c" ? "SCL" : block.kind === "motor" ? (block.mode === "pwmdir" ? "DIR (směr)" : "IN2") : block.kind === "cover" ? "Relé DOLŮ" : block.source === "hx711" ? "SCK (takt)" : "Echo";
   return '<label>' + label + '<select data-field="pin2" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin2") + "</select></label>";
 }
 function sensorFields(block) {
@@ -2478,7 +2483,7 @@ function actMenuHtml(n) {
     if (notifyCard) body += '<p class="muted">Zpráva odejde ve chvíli, kdy podmínka <b>začne</b> platit. Dokud platí, další nechodí (a mezi zprávami je pauza nastavená na kartě zprávy).</p>';
     if (!switchCard && !notifyCard && act === "pwm") {
       body += '<div class="sheet-section"><span class="sec-label">3 · ' + (isMotionKind(target) ? "Poloha" : "Jas") + '</span><label>Procenta</label>' +
-        '<input type="number" data-field="graph-value"' + mark + ' min="0" max="100" step="1" value="' + (n.value ?? 50) + '"></div>';
+        '<input type="number" data-field="graph-value"' + mark + ' min="' + motionMin(target) + '" max="100" step="1" value="' + (n.value ?? 50) + '"></div>';
     }
   }
   body += '<button type="button" class="danger" data-act="del-graph-node" data-nid="' + esc(n.id) + '">Smazat Tak</button>';
@@ -2788,6 +2793,8 @@ function editHtml() {
     extra = coverEditorHtml(block);
   } else if (block.kind === "buzzer") {
     extra = buzzEditorHtml(block);
+  } else if (block.kind === "motor") {
+    extra = motorEditorHtml(block);
   } else if (block.kind === "doser") {
     extra = expanderSelectHtml(block) +
       (!block.expanderId ? pinSelect(block) : "") +
@@ -3216,14 +3223,62 @@ function buzzEditorHtml(block) {
     '<button type="button" data-act="buzz-test" data-id="' + id + '">♪ Zkusit</button>' +
     '<p class="muted">V automatizaci vyber větu a „spusť ' + esc(block.name) + "“.</p>";
 }
+function motorText(v) {
+  v = Math.round(Number(v) || 0);
+  return v === 0 ? "stojí" : v > 0 ? "▶ " + v + " %" : "◀ " + -v + " %";
+}
+function motorCardBody(block, look) {
+  const id = esc(block.id);
+  const set = Math.round(Number(block.manualValue) || 0);
+  const btns = '<div class="cover-btns">' +
+    '<button type="button" data-act="cover-cmd" data-cmd="goto" data-val="-60" data-id="' + id + '" title="Dozadu">◀</button>' +
+    '<button type="button" data-act="cover-cmd" data-cmd="stop" data-id="' + id + '" title="Zastavit">■</button>' +
+    '<button type="button" data-act="cover-cmd" data-cmd="goto" data-val="60" data-id="' + id + '" title="Dopředu">▶</button></div>';
+  const num = '<div><div class="num" data-live="motor-pct:' + id + '">—</div><div class="cover-state">nastaveno <span data-live="motor-set:' + id + '">' + motorText(set) + "</span></div></div>";
+  if (look === "kompakt") return '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong data-live="motor-pct:' + id + '">—</strong></div>' + btns;
+  const slider = '<input type="range" data-field="motor-speed" data-id="' + id + '" min="-100" max="100" step="5" value="' + set + '" aria-label="Otáčky (vlevo dozadu, vpravo dopředu)">';
+  if (look === "posuvnik") return num + slider + btns;
+  const rotor = '<svg class="motor-rotor" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" fill="#1E1E1D" stroke="#4A4A47" stroke-width="3"/>' +
+    '<g class="blades" data-motor-rotor="' + id + '"><path d="M32 32 L27 8 Q32 4 37 8 Z" fill="#FFB547"/><path d="M32 32 L27 8 Q32 4 37 8 Z" fill="#FFB547" transform="rotate(120 32 32)"/><path d="M32 32 L27 8 Q32 4 37 8 Z" fill="#FFB547" transform="rotate(240 32 32)"/></g>' +
+    '<circle cx="32" cy="32" r="5" fill="#E8E6E1"/></svg>';
+  return '<div class="cover-row">' + rotor + num + "</div>" + slider + btns;
+}
+function paintMotor(block, live) {
+  const id = block.id;
+  const v = live && live.out != null ? Number(live.out) : null;
+  document.querySelectorAll('[data-live="motor-pct:' + id + '"]').forEach((el) => { el.textContent = v == null ? "—" : motorText(v); });
+  const set = Math.round(Number(block.manualValue) || 0);
+  document.querySelectorAll('[data-live="motor-set:' + id + '"]').forEach((el) => { el.textContent = motorText(set); });
+  document.querySelectorAll('input[data-field="motor-speed"][data-id="' + id + '"]').forEach((el) => { if (document.activeElement !== el) el.value = set; });
+  document.querySelectorAll('[data-motor-rotor="' + id + '"]').forEach((g) => {
+    const a = Math.abs(v || 0);
+    g.style.animationPlayState = a > 0.5 ? "running" : "paused";
+    g.style.animationDuration = (a > 0.5 ? Math.max(0.15, 1.6 - a / 100 * 1.45) : 1).toFixed(2) + "s";
+    g.style.animationDirection = (v || 0) < 0 ? "reverse" : "normal";
+  });
+}
+function motorEditorHtml(block) {
+  const id = esc(block.id);
+  const opt = (val, label) => '<button type="button" class="' + (block.mode === val ? "on" : "") + '" data-act="motor-set" data-id="' + id + '" data-val="' + val + '">' + label + "</button>";
+  return "<h3>Driver " + helpDot("motor.driver") + "</h3>" +
+    '<div class="choices">' + opt("in1in2", "IN1 + IN2 (L298N, DRV8833)") + opt("pwmdir", "PWM + DIR (Cytron)") + "</div>" +
+    sclSelect(block) +
+    '<label class="inline"><input type="checkbox" data-field="invert" data-id="' + id + '"' + (block.invert ? " checked" : "") + "> Obrátit směr (točí se obráceně)</label>" +
+    '<div class="servo-test">' + motorCardBody(block, "vrtule") + "</div>" +
+    "<h3>Rozjezd " + helpDot("motor.ramp") + "</h3>" +
+    numField(block, "travel", "Z nuly na plno (s)", "0.1", "0", "30") +
+    "<h3>Frekvence " + helpDot("motor.freq") + "</h3>" +
+    '<label>PWM (Hz) <input type="number" data-field="motor-freq" data-id="' + id + '" min="100" max="20000" step="100" value="' + esc(block.freq) + '"></label>' +
+    '<p class="muted">V automatizaci: „roztoč ' + esc(block.name) + " na 60 %“ — záporné číslo = dozadu.</p>";
+}
 /** Příkaz pro pohyb (goto/open/close/stop) — na desce přes /api/cmd, v náhledu rovnou v návrhu. */
 async function motionCmd(block, cmd, value) {
   if (!block) return;
   const live = (state.blocks && state.blocks[block.id]) || {};
-  const v = cmd === "open" ? 100 : cmd === "close" ? 0 : cmd === "stop" ? Math.round(Number(live.out) || 0) : clamp(Number(value) || 0, 0, 100);
+  const v = cmd === "open" ? 100 : cmd === "close" ? 0 : cmd === "stop" ? (block.kind === "motor" ? 0 : Math.round(Number(live.out) || 0)) : clamp(Number(value) || 0, motionMin(block), 100);
   block.manualValue = v;
   if (HOST || DEMO) {
-    if (cmd === "stop" && thermoMem["mo:" + block.id]) thermoMem["mo:" + block.id].pos = v;
+    if (cmd === "stop" && block.kind !== "motor" && thermoMem["mo:" + block.id]) thermoMem["mo:" + block.id].pos = v;
     scheduleSave();
     recomputeHost();
     paintLive();
@@ -3688,6 +3743,7 @@ function paintLive() {
     });
     if (block.kind === "servo") paintServo(block, live);
     if (block.kind === "cover") paintCover(block, live);
+    if (block.kind === "motor") paintMotor(block, live);
     if (block.kind === "buzzer") document.querySelectorAll('[data-live="buzz:' + id + '"]').forEach((el) => { el.textContent = live.output ? "♪ Pípá" : "Ticho"; });
     if (isPulseOut(block)) document.querySelectorAll('[data-live="pulse:' + id + '"]').forEach((el) => { el.textContent = live.output ? "sepnuto!" : "čeká"; });
     if (block.kind === "thermostat") {
@@ -3952,6 +4008,17 @@ function onField(ev) {
     scheduleSave();
     return;
   }
+  if (field === "motor-speed") {
+    document.querySelectorAll('[data-live="motor-set:' + block.id + '"]').forEach((x) => { x.textContent = motorText(Number(el.value)); });
+    if (ev.type === "change") motionCmd(block, "goto", Number(el.value));
+    return;
+  }
+  if (field === "motor-freq") {
+    block.freq = Number(el.value);
+    if (ev.type === "change") { normalizeMotor(block); render(); }
+    scheduleSave();
+    return;
+  }
   if (field === "cover-pos") {
     document.querySelectorAll('[data-live="cover-set:' + block.id + '"]').forEach((x) => { x.textContent = Math.round(Number(el.value)) + " %"; });
     if (ev.type === "change") motionCmd(block, "goto", Number(el.value));
@@ -3968,6 +4035,7 @@ function onField(ev) {
     if (ev.type === "change") {
       if (block.kind === "servo") normalizeServo(block);
       if (block.kind === "cover") normalizeCover(block);
+      if (block.kind === "motor") normalizeMotor(block);
       render();
     }
     scheduleSave();
@@ -4572,6 +4640,15 @@ async function onClick(ev) {
     scheduleSave();
     render();
     if (el.dataset.key === "mode") buzzTest(b, true);
+    return;
+  }
+  if (act === "motor-set") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    b.mode = el.dataset.val;
+    normalizeMotor(b);
+    scheduleSave();
+    render();
     return;
   }
   if (act === "cover-cmd") {
@@ -5610,6 +5687,9 @@ async function poll() {
  * Texty jsou v HELP — klíč = co se vysvětluje.
  * =================================================================== */
 const HELP = {
+  "motor.driver": { t: "Jaký driver?", b: "<p>Motor potřebuje <b>driver (H-můstek)</b> — deska sama motor neutáhne.</p><p><b>IN1 + IN2</b>: L298N, DRV8833, L9110, TB6612 (ten s PWMA nahoře na 3V3). Deska posílá rychlost na jeden ze dvou vstupů podle směru.</p><p><b>PWM + DIR</b>: Cytron MD10C, MDD10A a podobné. Jeden pin rychlost, druhý směr.</p>" },
+  "motor.ramp": { t: "Rozjezd", b: "<p>Za kolik sekund se motor rozjede z nuly na plno. Plynulý rozjezd šetří převody, baterii i driver.</p><p>Při změně směru motor vždy nejdřív zpomalí na nulu a chvilku počká.</p>", ex: "Čerpadlo 0,5 s, vozítko 1–2 s, těžká vrata 3 s." },
+  "motor.freq": { t: "Frekvence PWM", b: "<p>Jak rychle deska spíná motor. <b>L298N</b> chce 1 000 Hz. <b>DRV8833 / TB6612</b> zvládnou 20 000 Hz — pak motor nepíská.</p><p>Když motor při malých otáčkách jen bzučí a netočí se, zkus nižší frekvenci.</p>" },
   "buzz.type": { t: "Aktivní nebo pasivní?", b: "<p><b>Aktivní</b> bzučák pípá sám, jakmile dostane proud — má jeden tón. Poznáš ho podle nálepky nahoře a když ho připojíš na baterku, pípne.</p><p><b>Pasivní</b> sám nepípne — deska mu posílá tón, a tak umí různé výšky a ding-dong.</p>", ex: "Nevíš? Zkus Aktivní. Když jen tiše cvaká, přepni na Pasivní." },
   "buzz.pattern": { t: "Melodie", b: "<p><b>Pípnutí, Píp píp, 3×, Ding-dong</b> zahraje automatizace <b>jednou</b>, když začne platit (ne pořád dokola).</p><p><b>Poplach</b> a <b>Trvale</b> hrají, <b>dokud automatizace platí</b> — třeba dokud je voda na zemi.</p>" },
   "cover.travel": { t: "Doba jízdy", b: "<p>Kolik sekund jede roleta <b>úplně zdola úplně nahoru</b>. Podle toho deska počítá, kde zrovna je (třeba 40 % = 40 % té doby).</p><p>Změř to stopkami na mobilu. Čím přesněji, tím přesněji bude roleta stavět v půlce.</p>", ex: "Roleta jede nahoru 18 s → napiš 18." },
@@ -5790,6 +5870,7 @@ function blockWhat(block) {
     servo: "Servo: natočí páčku na zadaný úhel a drží ho — klapka, ventil, krmítko.",
     cover: "Roleta / žaluzie: dvě relé (nahoru a dolů), otevře na zvolená procenta.",
     buzzer: "Bzučák: pípne, zahraje ding-dong nebo spustí poplach z automatizace.",
+    motor: "DC motor: točí dopředu i dozadu nastavenou rychlostí, rozjíždí se plynule.",
     schedule: "Plán: v určitých časech „platí“, jinak „neplatí“. Použiješ v automatizacích.",
     pwm_group: "Skupina světel: více kanálů v jedné kartě.",
     board_rgb: "Barevná LED přímo na desce — signalizace stavu.",
@@ -6113,11 +6194,13 @@ function sentenceEditor(rule) {
     : tgt && tgt.kind === "servo" ? [["pwm", "natoč"]]
     : isPulseOut(tgt) ? [["on", "cvakni"]]
     : tgt && tgt.kind === "buzzer" ? [["on", "spusť"]]
+    : tgt && tgt.kind === "motor" ? [["pwm", "roztoč"], ["off", "zastav"]]
     : tgt && tgt.kind === "cover" ? [["on", "otevři"], ["off", "zavři"], ["pwm", "nastav na"]]
     : tgt && (tgt.kind === "pwm_curve" || tgt.kind === "pwm_map") ? [["on", "zapni"], ["pwm", "nastav na"], ["off", "vypni"]]
     : [["on", "zapni"], ["off", "vypni"]];
   const levelPart = tgt && tgt.kind === "servo"
     ? " na " + '<input class="s-num" type="number" step="1" data-field="s-level-deg" data-id="' + id + '" value="' + Math.round(servoAngle(tgt, s.level)) + '"> °'
+    : tgt && tgt.kind === "motor" && s.act === "pwm" ? " na " + '<input class="s-num" type="number" min="-100" max="100" step="5" data-field="s-level-raw" data-id="' + id + '" value="' + Math.round(Number(s.level) || 0) + '"> % <span class="muted">(minus = dozadu)</span>'
     : s.act === "pwm" ? " " + sentNumber(rule, "level", s.level, 1) + " %" : "";
   const doPart = sentSelect(rule, "act", actOpts, s.act) + " " + sentSelect(rule, "target", [["", "— vyber —"]].concat(targets.map((b) => [b.id, b.name])), s.target) + levelPart;
   let line = "";
@@ -6192,6 +6275,7 @@ function onSentenceField(field, el, rule) {
   else if (key === "hold-on") s.holdMin = el.checked ? 2 : 0;
   else if (key === "max-on") s.maxMin = el.checked ? 5 : 0;
   else if (["value", "value2", "level", "holdMin", "maxMin"].includes(key)) s[key] = Number(el.value);
+  else if (key === "level-raw") { s.level = clamp(Math.round(Number(el.value) || 0), -100, 100); }
   else if (key === "level-deg") { const t = blockById(s.target); s.level = t ? Math.round(servoPct(t, el.value) * 10) / 10 : 0; }
   else s[key] = el.value;
   if (key === "src") {
@@ -6203,6 +6287,7 @@ function onSentenceField(field, el, rule) {
     const b = blockById(s.target);
     if (b && b.kind === "notify") { s.act = "on"; s.maxMin = 0; }
     if (b && b.kind === "servo") { s.act = "pwm"; if (!(Number(s.level) > 0)) s.level = 100; }
+    else if (b && b.kind === "motor") { if (s.act !== "off") { s.act = "pwm"; if (!Number(s.level)) s.level = 60; } }
     else if (isPulseOut(b) || (b && b.kind === "buzzer")) { s.act = "on"; s.holdMin = 0; }
     else if (b && s.act === "pwm" && !isLevelOut(b)) s.act = "on";
   }
@@ -6369,7 +6454,7 @@ function historyBox(block) {
  * Minulost pásu bere z historie desky (/api/history, 5min body, výstupy v %).
  * Budoucnost kreslí jen u věcí, které jdou podle času (křivka, časový spínač) — světlejší = plán. */
 const DECK_SENSORS = ["sensor", "temperature", "analog_channel"];
-const DECK_OUTS = ["digital_out", "digital_schedule", "thermostat", "pwm_curve", "pwm_map", "servo", "cover", "buzzer"];
+const DECK_OUTS = ["digital_out", "digital_schedule", "thermostat", "pwm_curve", "pwm_map", "servo", "cover", "buzzer", "motor"];
 /** Výstup s plynulou úrovní 0–100 % (stmívač, servo, roleta…). */
 function isLevelOut(b) { return !!b && (b.kind === "pwm_curve" || b.kind === "pwm_map" || isMotionKind(b)); }
 const deck = { hist: {}, loadedAt: 0, loading: false, prev: {}, log: [], paintedMin: -1, dayKey: "" };
@@ -6421,6 +6506,7 @@ function deckBtnText(block) {
   if (block.kind === "servo") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(servoAngle(block, live.out)) + "°"), on: !!live.output };
   if (isPulseOut(block)) return { t: block.name + " · cvaknout", on: !!live.output };
   if (block.kind === "buzzer") return { t: block.name + " · ♪ zkusit", on: !!live.output };
+  if (block.kind === "motor") return { t: block.name + " · " + (live.out == null ? "—" : motorText(live.out)), on: !!live.output };
   if (block.kind === "cover") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: !!live.output };
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: Number(live.out) > 0 };
   if (block.kind === "thermostat") return { t: block.name + " · " + (live.output ? (block.mode === "cool" ? "chladí" : "topí") : "vyp"), on: !!live.output };

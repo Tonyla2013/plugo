@@ -141,6 +141,39 @@ const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "
   assert.equal(bad.blocks[0].freq, 2700);
 }
 
+/* ---------- DC motor ---------- */
+{
+  const mo = preset("motor");
+  assert.equal(L.validate(cfg(mo)), "", "předvolba motor");
+  assert.equal(L.pinRole(mo), "dual");
+  assert.ok(L.wiringFor(mo).wires.some((x) => x.label === "IN2" && x.toText === "GPIO 13"));
+  assert.ok(L.wiringFor(Object.assign(preset("motor"), { mode: "pwmdir" })).wires.some((x) => x.label === "DIR"));
+  // věta „roztoč dozadu na 60 %“ = level −60
+  const c = cfg(Object.assign(preset("motor"), { travel: 2 }), { kind: "binary_sensor", name: "Tlačítko", pin: 6 });
+  const sent = { type: "state", src: "b1", state: "on", target: "b0", act: "pwm", level: -60, holdMin: 0 };
+  c.blocks.push({ id: "r", kind: "rule", name: "Couvej", ...ruleFromSentence(sent) });
+  assert.equal(L.validate(c), "");
+  assert.equal(L.sentenceText(sent, c), "Když Tlačítko hlásí „Zapnuto“, roztoč Motor dozadu na 60 %.");
+  assert.equal(L.sentenceText(Object.assign({}, sent, { level: 40 }), c), "Když Tlačítko hlásí „Zapnuto“, roztoč Motor dopředu na 40 %.");
+  assert.equal(L.sentenceText(Object.assign({}, sent, { act: "off" }), c), "Když Tlačítko hlásí „Zapnuto“, zastav Motor.");
+  const mem = {};
+  const on = { simValues: { b1: 1 } };
+  L.evaluate(c, 0, 0, mem, { simValues: { b1: 0 } });
+  assert.equal(L.evaluate(c, 0, 0.5, mem, on).b0.out, -25, "rozjezd 2 s na plno → za 0,5 s 25 %");
+  for (let t = 1.5; t <= 3; t += 0.5) L.evaluate(c, 0, t, mem, on);
+  assert.equal(L.evaluate(c, 0, 3.5, mem, on).b0.out, -60);
+  // ruční „dopředu 60“: nejdřív zpomalí na 0, pak teprve dopředu
+  c.blocks[0].manualValue = 60;
+  assert.equal(L.evaluate(c, 0, 4, mem, { simValues: { b1: 0 } }).b0.out, -35);
+  L.evaluate(c, 0, 4.5, mem, { simValues: { b1: 0 } });
+  assert.equal(L.evaluate(c, 0, 5, mem, { simValues: { b1: 0 } }).b0.out, 0, "nejdřív zastaví, nepřeskočí rovnou dopředu");
+  for (let t = 6; t <= 8; t += 0.5) L.evaluate(c, 0, t, mem, { simValues: { b1: 0 } });
+  assert.equal(mem["mo:b0"].pos, 60);
+  const bad = cfg(Object.assign(preset("motor"), { manualValue: -500, mode: "x", travel: 99 }));
+  L.validate(bad);
+  assert.deepEqual([bad.blocks[0].manualValue, bad.blocks[0].mode, bad.blocks[0].travel], [-100, "in1in2", 30]);
+}
+
 function ruleFromSentence(s) {
   const r = L.applySentence({}, Object.assign(L.defaultSentence(s.type), s));
   return r;

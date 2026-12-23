@@ -21,7 +21,8 @@ struct MotionMem {
   bool fresh = true;      // po startu: poloha = cíl (servo skočí, roleta nejede)
   uint32_t lastMs = 0;
   uint32_t reachedAt = 0;
-  int ch = -1;            // kanál LEDC (servo)
+  int ch = -1;            // kanál LEDC (servo, motor IN1/PWM)
+  int ch2 = -1;           // motor: kanál IN2
   int pin = -1;
   int pin2 = -1;
   bool relaxed = false;
@@ -98,7 +99,9 @@ void motionRebind(const int *ledcFreq8) {
   for (auto &m : mem) {
     if (!m.used) continue;
     if (m.ch >= 0 && m.pin >= 0) ledcDetachPin(m.pin);
+    if (m.ch2 >= 0 && m.pin2 >= 0) ledcDetachPin(m.pin2);
     m.ch = -1;
+    m.ch2 = -1;
     m.lastDuty = -1;
     const Block *b = blockOf(m.id);
     bool same = b && isMotionKind(b->kind) && b->pin == m.pin && b->pin2 == m.pin2;
@@ -128,6 +131,36 @@ void motionRebind(const int *ledcFreq8) {
       int was = m->dir;
       coverRelays(b, *m, 0);
       if (was) m->deadUntil = millis() + 500;
+      continue;
+    }
+    if (b.kind == Kind::Motor) {
+      m->pin2 = b.pin2;
+      if (b.pin2 < 0) continue;
+      int f = b.freq > 0 ? b.freq : 1000;
+      int c1 = allocChannel(f);
+      if (c1 < 0 || ledcSetup(c1, f, 10) <= 0) {
+        Serial.printf("Motor %s: neni volny PWM kanal\n", b.name.c_str());
+        continue;
+      }
+      ledcAttachPin(b.pin, c1);
+      ledcWrite(c1, 0);
+      m->ch = c1;
+      if (b.mode == "pwmdir") {
+        pinMode(b.pin2, OUTPUT);
+        digitalWrite(b.pin2, HIGH);
+      } else {
+        int c2 = allocChannel(f);
+        if (c2 < 0 || ledcSetup(c2, f, 10) <= 0) {
+          Serial.printf("Motor %s: neni druhy PWM kanal\n", b.name.c_str());
+          ledcDetachPin(b.pin);
+          m->ch = -1;
+          continue;
+        }
+        ledcAttachPin(b.pin2, c2);
+        ledcWrite(c2, 0);
+        m->ch2 = c2;
+      }
+      m->lastDuty = 0;
       continue;
     }
     if (b.kind != Kind::Servo) continue;
@@ -189,6 +222,45 @@ static void servoStep(const Block &b, MotionMem &m, uint32_t now) {
     m.relaxed = true;
     m.lastDuty = -1;
   }
+}
+
+/* ---------- DC motor ----------
+ * pos = skutečné otáčky −100…100 %, rozjezd podle b.travel (s na 0→100 %).
+ * Při změně směru nejdřív zpomalí na nulu a 0,2 s počká — motor ani můstek nedostanou ránu. */
+static void motorWrite(const Block &b, MotionMem &m) {
+  if (m.ch < 0) return;
+  float s = b.invert ? -m.pos : m.pos;
+  int duty = (int)(fabsf(s) / 100.0f * 1023.0f + 0.5f);
+  int code = s < 0 ? -duty : duty;
+  if (code == m.lastDuty) return;
+  m.lastDuty = code;
+  if (b.mode == "pwmdir") {
+    if (b.pin2 >= 0) digitalWrite(b.pin2, s < 0 ? LOW : HIGH);
+    ledcWrite(m.ch, duty);
+    return;
+  }
+  if (m.ch2 < 0) return;
+  // nejdřív stáhni stranu, která má být nula
+  if (s >= 0) { ledcWrite(m.ch2, 0); ledcWrite(m.ch, duty); }
+  else { ledcWrite(m.ch, 0); ledcWrite(m.ch2, duty); }
+}
+
+static void motorStep(const Block &b, MotionMem &m, uint32_t now) {
+  float dt = m.lastMs ? (now - m.lastMs) / 1000.0f : 0;
+  m.lastMs = now;
+  m.fresh = false;
+  float goal = m.target;
+  if (m.pos != 0 && goal != 0 && ((m.pos > 0) != (goal > 0))) goal = 0;
+  if (m.pos == 0 && goal != 0 && (int32_t)(now - m.deadUntil) < 0) goal = 0;
+  float was = m.pos;
+  if (b.travel <= 0.05f) m.pos = goal;
+  else {
+    float step = 100.0f / b.travel * dt;
+    float d = goal - m.pos;
+    m.pos = fabsf(d) <= step ? goal : m.pos + (d > 0 ? step : -step);
+  }
+  if (was != 0 && m.pos == 0) m.deadUntil = now + 200;
+  motorWrite(b, m);
 }
 
 /* ---------- Roleta ---------- */
@@ -258,6 +330,7 @@ void motionFast(uint32_t now) {
     if (!m) continue;
     if (b.kind == Kind::Servo) servoStep(b, *m, now);
     else if (b.kind == Kind::Cover) coverStep(b, *m, now);
+    else if (b.kind == Kind::Motor) motorStep(b, *m, now);
   }
 }
 
@@ -328,7 +401,7 @@ void motionTick(uint32_t now) {
       if (rule && fabsf(ruleT - m->frozenRule) < 0.01f) continue;
       m->frozen = false;
     }
-    float want = clampf(rule ? ruleT : b.manualValue, 0, 100);
+    float want = clampf(rule ? ruleT : b.manualValue, b.kind == Kind::Motor ? -100 : 0, 100);
     if (fabsf(want - m->target) > 0.01f) {
       m->reachedAt = now;
       bool end = want <= 0.01f || want >= 99.99f;
@@ -342,7 +415,7 @@ void motionAction(const Block &b, const Act &a) {
   if (a.act == "own") return;
   MotionMem *m = memOf(b.id, true);
   if (!m) return;
-  if (a.act == "pwm") m->ruleTarget = clampf(a.value, 0, 100);
+  if (a.act == "pwm") m->ruleTarget = clampf(a.value, b.kind == Kind::Motor ? -100 : 0, 100);
   else if (a.act == "on") m->ruleTarget = 100;
   else if (a.act == "off") m->ruleTarget = 0;
   else return;
@@ -364,6 +437,7 @@ bool motionMoving(const String &id) {
   if (!m) return false;
   const Block *b = blockOf(id);
   if (b && b->kind == Kind::Cover) return m->dir != 0;
+  if (b && b->kind == Kind::Motor) return m->pos != 0;
   return fabsf(m->target - m->pos) > 0.05f;
 }
 
@@ -400,9 +474,16 @@ bool motionCommand(const String &id, const String &cmd, float value, String &err
       return false;
     }
     if (cmd == "goto" || cmd == "open" || cmd == "close") {
-      float v = cmd == "open" ? 100 : cmd == "close" ? 0 : clampf(value, 0, 100);
+      float v = cmd == "open" ? 100 : cmd == "close" ? 0 : clampf(value, b->kind == Kind::Motor ? -100 : 0, 100);
       b->manualValue = v;
       m->frozen = false;
+      requestSave();
+      return true;
+    }
+    if (cmd == "stop" && b->kind == Kind::Motor) {
+      b->manualValue = 0;
+      m->frozen = m->lastRuleSet;
+      m->frozenRule = m->lastRuleTarget;
       requestSave();
       return true;
     }
