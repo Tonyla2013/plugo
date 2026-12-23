@@ -68,7 +68,8 @@ Block::Block()
       usMin(500),
       usMax(2500),
       speed(0),
-      relax(false) {}
+      relax(false),
+      pulseMs(0) {}
 
 const char *kindName(Kind kind) {
   switch (kind) {
@@ -673,6 +674,10 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.kh = clampRange(item["cs"] | item["kh"] | -1.0f, -1.0f, 48.0f);
     }
 
+    if (b.kind == Kind::DigitalOut) {
+      int pm = item["pulseMs"] | 0;
+      b.pulseMs = pm <= 0 ? 0 : (pm < 100 ? 100 : (pm > 60000 ? 60000 : pm));
+    }
     if (b.kind == Kind::Servo) {
       b.rangeDeg = clampRange(item["rangeDeg"] | 180.0f, 90, 360);
       b.angleMin = clampRange(item["angleMin"] | 0.0f, 0, b.rangeDeg);
@@ -1217,6 +1222,7 @@ String configToJson(const AppConfig &cfg) {
     if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule) {
       o["on"] = b.on;
     }
+    if (b.kind == Kind::DigitalOut && b.pulseMs > 0) o["pulseMs"] = b.pulseMs;
     if (b.kind == Kind::DigitalSchedule) {
       o["manual"] = b.manual;
       JsonArray wins = o["windows"].to<JsonArray>();

@@ -52,6 +52,30 @@ const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "
   assert.equal(L.sentenceText({ type: "state", src: "b1", state: "on", target: "b0", act: "pwm", level: 50 }, c), "Když Tlačítko hlásí „Zapnuto“, natoč Servo na 90°.");
 }
 
+/* ---------- Impulz (cvaknutí) ---------- */
+{
+  const p = preset("pulse");
+  assert.equal(L.validate(cfg(p)), "", "předvolba impulz");
+  assert.equal(L.isPulseOut(p), true);
+  assert.equal(L.clampPulseMs(30), 100);
+  assert.equal(L.clampPulseMs(999999), 60000);
+  assert.equal(L.clampPulseMs(0), 0);
+  // automatizace drží „zapni“ 10 s → cvakne jen jednou na začátku (0,5 s)
+  const c = cfg(p, { kind: "binary_sensor", name: "Tlačítko", pin: 6 });
+  c.blocks.push({ id: "r", kind: "rule", name: "Otevři", ...ruleFromSentence({ type: "state", src: "b1", state: "on", target: "b0", act: "on", holdMin: 0 }) });
+  assert.equal(L.validate(c), "");
+  const mem = {};
+  const on = { simValues: { b1: 1 } };
+  assert.equal(L.evaluate(c, 0, 0, mem, { simValues: { b1: 0 } }).b0.output, false);
+  assert.equal(L.evaluate(c, 0, 1, mem, on).b0.output, true, "cvak");
+  assert.equal(L.evaluate(c, 0, 1.3, mem, on).b0.output, true, "drží 0,5 s");
+  assert.equal(L.evaluate(c, 0, 1.6, mem, on).b0.output, false, "pustilo");
+  assert.equal(L.evaluate(c, 0, 5, mem, on).b0.output, false, "pořád platí, ale necvaká znovu");
+  L.evaluate(c, 0, 6, mem, { simValues: { b1: 0 } });
+  assert.equal(L.evaluate(c, 0, 7, mem, on).b0.output, true, "nová hrana = nové cvaknutí");
+  assert.equal(L.sentenceText({ type: "state", src: "b1", state: "on", target: "b0", act: "on" }, c), "Když Tlačítko hlásí „Zapnuto“, cvakni Vrata.");
+}
+
 function ruleFromSentence(s) {
   const r = L.applySentence({}, Object.assign(L.defaultSentence(s.type), s));
   return r;

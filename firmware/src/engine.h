@@ -6,6 +6,7 @@
 void engineBegin();
 void engineTick();
 void engineNoteConfig();
+void engineKick();  // v3.1: vyhodnoť hned (po příkazu z webu)
 void engineWriteState(JsonObject blocks);
 bool engineWriteHistory(const String &id, bool longRange, JsonObject out);
 int engineSecondOfDay();

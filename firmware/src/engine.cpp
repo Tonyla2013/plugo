@@ -558,6 +558,8 @@ static void rebind() {
   boardRgbIdleUnlessConfigured();
 }
 
+void engineKick() { kick = true; }
+
 void engineNoteConfig() {
   String sig = signature();
   if (sig != hwSig) {
@@ -891,6 +893,11 @@ static void applyAction(const Act &a) {
   bool pwm = target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap;
   bool dig = target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule;
   bool doser = target->kind == Kind::Doser;
+  if (target->kind == Kind::DigitalOut && target->pulseMs > 0) {
+    // impulz: „zapni“ / „nastav > 0“ = cvakni (jen při náběžné hraně)
+    if (a.act == "on" || (a.act == "pwm" && a.value > 0)) motionPulseRequest(target->id);
+    return;
+  }
   if (target->kind == Kind::Notify) {
     if (a.act == "own") return;
     lv->output = a.act == "on" || (a.act == "pwm" && a.value > 0);
@@ -1564,7 +1571,7 @@ void engineTick() {
     } else if (b.kind == Kind::Ads1115 || b.kind == Kind::AnalogMux || b.kind == Kind::I2cBus || b.kind == Kind::OneWireBus || b.kind == Kind::SpiBus) {
       lv.valid = true;
     } else if (b.kind == Kind::DigitalOut) {
-      lv.output = b.on;
+      lv.output = b.pulseMs > 0 ? motionPulseActive(b.id) : b.on;
       lv.flags = HasOutput;
       writeDigOut(b, lv.output);
     } else if (b.kind == Kind::DigitalSchedule) {
@@ -1933,7 +1940,9 @@ static void eventsTick(uint32_t now) {
     if (!m) continue;
     if (sw) {
       int8_t on = lives[i].output ? 1 : 0;
-      if (m->on >= 0 && on != m->on && settled) evPush("out", b->name, on ? "zapnuto." : "vypnuto.");
+      if (b->kind == Kind::DigitalOut && b->pulseMs > 0) {
+        if (m->on == 0 && on && settled) evPush("out", b->name, "cvaknuto.");
+      } else if (m->on >= 0 && on != m->on && settled) evPush("out", b->name, on ? "zapnuto." : "vypnuto.");
       m->on = on;
     } else {
       bool ok = lives[i].valid;

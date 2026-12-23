@@ -148,8 +148,55 @@ void motionFast(uint32_t now) {
   }
 }
 
+/* ---------- Impulz (cvaknutí relé) ---------- */
+struct PulseMem {
+  String id;
+  bool req = false;
+  bool prevReq = false;
+  bool active = false;
+  uint32_t until = 0;
+};
+static PulseMem pulses[8];
+
+static PulseMem *pulseOf(const String &id, bool create) {
+  for (auto &p : pulses) if (p.id.length() && p.id == id) return &p;
+  if (!create) return nullptr;
+  for (auto &p : pulses) {
+    if (p.id.length() && blockOf(p.id)) continue;
+    p = PulseMem();
+    p.id = id;
+    return &p;
+  }
+  return nullptr;
+}
+
+static void pulseStart(PulseMem &p, int ms, uint32_t now) {
+  p.active = true;
+  p.until = now + (uint32_t)(ms > 0 ? ms : 500);
+}
+
+void motionPulseRequest(const String &id) {
+  PulseMem *p = pulseOf(id, true);
+  if (p) p->req = true;
+}
+
+bool motionPulseActive(const String &id) {
+  PulseMem *p = pulseOf(id, false);
+  if (!p || !p->active) return false;
+  if ((int32_t)(millis() - p->until) >= 0) p->active = false;
+  return p->active;
+}
+
 void motionTick(uint32_t now) {
-  (void)now;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::DigitalOut || b.pulseMs <= 0) continue;
+    PulseMem *p = pulseOf(b.id, true);
+    if (!p) continue;
+    // automatizace drží „zapni“ celou dobu, co platí → cvakni jen jednou na začátku
+    if (p->req && !p->prevReq && !p->active) pulseStart(*p, b.pulseMs, now);
+    p->prevReq = p->req;
+    p->req = false;
+  }
   for (auto &b : gCfg.blocks) {
     if (!isMotionKind(b.kind)) continue;
     MotionMem *m = memOf(b.id, true);
@@ -185,12 +232,24 @@ bool motionMoving(const String &id) {
 
 bool motionCommand(const String &id, const String &cmd, float value, String &err) {
   const Block *b = blockOf(id);
-  if (!b || !isMotionKind(b->kind)) {
+  if (!b) {
     err = "Neznámý prvek.";
     return false;
   }
-  (void)cmd;
   (void)value;
+  if (b->kind == Kind::DigitalOut && cmd == "pulse") {
+    if (b->pulseMs <= 0) {
+      err = "Spínač není nastavený na impulz.";
+      return false;
+    }
+    PulseMem *p = pulseOf(b->id, true);
+    if (!p) {
+      err = "Moc impulzních spínačů najednou.";
+      return false;
+    }
+    pulseStart(*p, b->pulseMs, millis());
+    return true;
+  }
   err = "Tenhle prvek příkaz nezná.";
   return false;
 }

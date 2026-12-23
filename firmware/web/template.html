@@ -791,6 +791,7 @@ button:disabled { opacity: .4; cursor: default; }
 .ntfy-box { margin: 12px 0; padding: 12px 14px; border-radius: 16px; background: #132a1f; border: 1px solid #2fa36b; }
 .ntfy-box ol { margin: 0; padding-left: 20px; line-height: 1.6; }
 svg.servo-dial { width: 100%; max-width: 150px; aspect-ratio: 200 / 108; height: auto; flex: none; display: block; margin: 6px auto -4px; }
+.switch.pulse-btn:active { transform: translateY(1px); }
 .servo-row { display: flex; align-items: center; gap: 12px; flex: none; }
 .servo-row svg.servo-dial { width: 46%; max-width: 130px; margin: 0; }
 .servo-row .num { margin: 0; }
@@ -1490,6 +1491,9 @@ function cardHtml(block, free) {
       '<div class="meta">cíl ' + block.target + ' °C · ±' + block.hysteresis + ' · <span data-live="mode:' + id + '">Vypnuto</span></div>';
   } else if (block.kind === "thermostat") {
     body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><span data-live="temp:' + id + '">—</span><span data-live="mode:' + id + '"></span></div>';
+  } else if (isPulseOut(block)) {
+    body = '<button type="button" class="switch pulse-btn" data-act="pulse" data-id="' + id + '" data-switch="' + id + '">Cvaknout</button>' +
+      '<div class="muted">Impulz ' + fmtSec(block.pulseMs) + " · <span data-live=\"pulse:" + id + '">čeká</span></div>';
   } else if (block.kind === "notify") {
     body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong>📱 ' + esc(notifyServiceName(block)) + '</strong></div><div class="muted" data-live="sent:' + id + '">Zatím nic neodešlo</div>' +
       (block.target ? "" : '<p class="warn">Ještě není nastavené, kam zprávy posílat — otevři Nastavení.</p>');
@@ -2837,8 +2841,14 @@ function editHtml() {
         : '<p class="muted">Nejdřív přidej denní křivku nebo „Výkon podle teploty“.</p>') +
       (curveIds.length ? pwmSimHtml(curveIds) : '<p class="muted">Simulace dne potřebuje aspoň jednu denní křivku ve skupině.</p>');
   } else if (block.kind === "digital_out") {
+    const pulse = isPulseOut(block);
     extra = expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
-      '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' +
+      "<h3>Jak spínat " + helpDot("pulse") + "</h3>" +
+      '<div class="choices"><button type="button" data-act="pulse-mode" data-id="' + id + '" data-on="0" class="' + (pulse ? "" : "on") + '">Trvale (zapnout / vypnout)</button>' +
+      '<button type="button" data-act="pulse-mode" data-id="' + id + '" data-on="1" class="' + (pulse ? "on" : "") + '">Impulz (cvaknout)</button></div>' +
+      (pulse ? '<label>Délka impulzu (s)<input type="number" data-field="pulse-sec" data-id="' + id + '" step="0.1" min="0.1" max="60" value="' + (clampPulseMs(block.pulseMs) / 1000) + '"></label>' +
+        '<button type="button" class="switch pulse-btn" data-act="pulse" data-id="' + id + '" data-switch="' + id + '">Cvaknout teď</button>'
+        : '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>') +
       check(block, "activeLow", "Sepnuto je nízká úroveň");
   } else if (block.kind === "digital_schedule") {
     extra = expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
@@ -3122,6 +3132,22 @@ function journalLogHtml() {
 /* ===================================================================
  * v3.1 Pohyb — servo
  * =================================================================== */
+function fmtSec(ms) { return String(Math.round((Number(ms) || 0) / 100) / 10).replace(".", ",") + " s"; }
+/** Cvakni impulzním spínačem — na desce přes /api/cmd, v náhledu do paměti simulace. */
+async function firePulse(block) {
+  if (!isPulseOut(block)) return;
+  if (HOST || DEMO) {
+    thermoMem["pu:" + block.id] = (Date.now() - hostBoot) / 1000 + clampPulseMs(block.pulseMs) / 1000;
+    recomputeHost();
+    toast("Cvak! (v náhledu jen naoko)");
+    return;
+  }
+  try {
+    const res = await fetch("/api/cmd?id=" + encodeURIComponent(block.id) + "&cmd=pulse", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) toast(data.error || "Cvaknutí se nepovedlo.");
+  } catch (e) { toast("Deska neodpovídá."); }
+}
 const MOTION_NUM_FIELDS = ["angleMin", "angleMax", "rangeDeg", "usMin", "usMax", "speed"];
 /** Bod na půlkruhu ciferníku: f = 0 vlevo, 1 vpravo. */
 function dialPt(f, r) {
@@ -3525,6 +3551,7 @@ function paintLive() {
       el.style.display = v ? "" : "none";
     });
     if (block.kind === "servo") paintServo(block, live);
+    if (isPulseOut(block)) document.querySelectorAll('[data-live="pulse:' + id + '"]').forEach((el) => { el.textContent = live.output ? "sepnuto!" : "čeká"; });
     if (block.kind === "thermostat") {
       document.querySelectorAll('[data-live="mode:' + id + '"]').forEach((el) => {
         el.textContent = !live.output ? "Vypnuto" : block.mode === "cool" ? "Chladí" : "Topí";
@@ -3773,6 +3800,12 @@ function onField(ev) {
   if (field === "invert" || field === "activeLow" || field === "relax") {
     block[field] = el.checked;
     scheduleSave();
+    return;
+  }
+  if (field === "pulse-sec") {
+    block.pulseMs = clampPulseMs(Number(el.value) * 1000) || 100;
+    scheduleSave();
+    if (ev.type === "change") render();
     return;
   }
   if (field === "servo-angle") {
@@ -4773,6 +4806,20 @@ async function onClick(ev) {
     render();
     return;
   }
+  if (act === "pulse" || (act === "toggle" && isPulseOut(blockById(el.dataset.id)))) {
+    firePulse(blockById(el.dataset.id));
+    return;
+  }
+  if (act === "pulse-mode") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    b.pulseMs = el.dataset.on === "1" ? (clampPulseMs(b.pulseMs) || 500) : 0;
+    if (!b.pulseMs) delete b.pulseMs;
+    b.on = false;
+    scheduleSave();
+    render();
+    return;
+  }
   if (act === "toggle") {
     const block = blockById(el.dataset.id);
     const live = state.blocks[block.id] || {};
@@ -5383,6 +5430,7 @@ async function poll() {
  * Texty jsou v HELP — klíč = co se vysvětluje.
  * =================================================================== */
 const HELP = {
+  "pulse": { t: "Trvale nebo impulz?", b: "<p><b>Trvale</b> — relé zůstane sepnuté, dokud ho nevypneš (lampa, čerpadlo, topení).</p><p><b>Impulz</b> — relé sepne jen na chvilku a samo pustí, <b>jako když zmáčkneš tlačítko</b>. Hodí se pro garážová vrata, bránu, zvonek nebo bistabilní (impulzní) relé.</p><p>Automatizace pak cvakne jen jednou, když podmínka začne platit — ne pořád dokola.</p>", ex: "Ovladač vrat potřebuje stisk na půl sekundy → impulz 0,5 s." },
   "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
   "servo.speed": { t: "Rychlost natáčení", b: "<p>Kolik stupňů za sekundu se servo smí otočit. <b>0</b> = co nejrychleji (servo cukne). Menší číslo = plynulý, tichý pohyb.</p>", ex: "90 °/s → z kraje na kraj (180°) za 2 sekundy." },
   "servo.relax": { t: "Uvolnit po dojetí", b: "<p>Když servo dojede, deska mu přestane posílat signál. Servo pak <b>nebzučí a nehřeje se</b>, ale páčku nedrží silou — jde rukou pootočit.</p><p>Zapni u klapek a ukazatelů. Vypni, když servo něco drží (zámek, rameno).</p>" },
@@ -5546,7 +5594,7 @@ function blockWhat(block) {
   if (spec) return spec.what;
   if (block.kind === "binary_sensor") return (BINARY_KINDS[block.source] || BINARY_KINDS.generic).what;
   const kinds = {
-    digital_out: "Spínač: umí věc zapnout nebo vypnout (přes relé — zásuvka, čerpadlo, topení).",
+    digital_out: isPulseOut(block) ? "Impulz: relé jen krátce cvakne, jako stisk tlačítka — vrata, brána, zvonek." : "Spínač: umí věc zapnout nebo vypnout (přes relé — zásuvka, čerpadlo, topení).",
     digital_schedule: "Spínač podle hodin: sám zapne a vypne v nastavených časech.",
     pwm_curve: "Stmívatelné světlo: přes den mění jas podle křivky, kterou si nakreslíš.",
     pwm_map: "Výstup, který se řídí čidlem: čím víc (třeba tepla), tím víc výkonu (třeba ventilátor).",
@@ -5876,6 +5924,7 @@ function sentenceEditor(rule) {
   const tgt = blockById(s.target);
   const actOpts = tgt && tgt.kind === "notify" ? [["on", "pošli zprávu"]]
     : tgt && tgt.kind === "servo" ? [["pwm", "natoč"]]
+    : isPulseOut(tgt) ? [["on", "cvakni"]]
     : tgt && (tgt.kind === "pwm_curve" || tgt.kind === "pwm_map") ? [["on", "zapni"], ["pwm", "nastav na"], ["off", "vypni"]]
     : [["on", "zapni"], ["off", "vypni"]];
   const levelPart = tgt && tgt.kind === "servo"
@@ -5965,6 +6014,7 @@ function onSentenceField(field, el, rule) {
     const b = blockById(s.target);
     if (b && b.kind === "notify") { s.act = "on"; s.maxMin = 0; }
     if (b && b.kind === "servo") { s.act = "pwm"; if (!(Number(s.level) > 0)) s.level = 100; }
+    else if (isPulseOut(b)) { s.act = "on"; s.holdMin = 0; }
     else if (b && s.act === "pwm" && b.kind !== "pwm_curve" && b.kind !== "pwm_map") s.act = "on";
   }
   applySentence(rule, s);
@@ -6180,6 +6230,7 @@ function deckSensorState(block) {
 function deckBtnText(block) {
   const live = liveOf(block.id);
   if (block.kind === "servo") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(servoAngle(block, live.out)) + "°"), on: !!live.output };
+  if (isPulseOut(block)) return { t: block.name + " · cvaknout", on: !!live.output };
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: Number(live.out) > 0 };
   if (block.kind === "thermostat") return { t: block.name + " · " + (live.output ? (block.mode === "cool" ? "chladí" : "topí") : "vyp"), on: !!live.output };
   return { t: block.name + " · " + (live.output ? "zap" : "vyp"), on: !!live.output };

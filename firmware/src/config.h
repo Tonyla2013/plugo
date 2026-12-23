@@ -193,6 +193,7 @@ struct Block {
   int usMax;         // servo: délka pulzu pro celý rozsah (µs)
   float speed;       // servo °/s (0 = hned)
   bool relax;        // servo: po dojetí přestat posílat pulzy (nebzučí)
+  int pulseMs;       // spínač: >0 = impulz (cvaknutí) této délky místo trvalého zapnutí
   String layoutJson;
   String uxJson;  // v3: data jen pro UI (věta automatizace…), deska je jen uloží a vrátí
 };

@@ -89,6 +89,13 @@ export function servoPct(block, angle) {
   if (hi <= lo) return 0;
   return clamp((Number(angle) - lo) / (hi - lo) * 100, 0, 100);
 }
+/** Spínač nastavený na impulz (cvaknutí) místo trvalého zapnutí. */
+export function isPulseOut(block) { return !!block && block.kind === "digital_out" && Number(block.pulseMs) > 0; }
+/** Délka impulzu jako ve firmwaru: 0 = trvale, jinak 100–60000 ms. */
+export function clampPulseMs(ms) {
+  const v = Math.round(Number(ms) || 0);
+  return v <= 0 ? 0 : Math.min(60000, Math.max(100, v));
+}
 /** Sjednotí pole serva (stejné meze jako firmware). */
 export function normalizeServo(b) {
   b.rangeDeg = clamp(Number(b.rangeDeg) || 180, 90, 360);
@@ -574,6 +581,13 @@ export const PRESETS = [
       pin2: 9,
       offset: 32
     }
+  },
+  {
+    id: "pulse",
+    group: "Výstupy",
+    name: "Impulz (vrata, zvonek)",
+    text: "Relé sepne jen na chvilku — jako stisk tlačítka. Pro garážová vrata, bránu, zvonek nebo bistabilní relé.",
+    block: { kind: "digital_out", name: "Vrata", appearance: "spinac", pin: 5, on: false, activeLow: false, pulseMs: 500 }
   },
   {
     id: "servo",
@@ -1850,6 +1864,7 @@ export function validate(config) {
       b.pin = -1;
     }
     if (b.kind === "servo") normalizeServo(b);
+    if (b.kind === "digital_out") { if (clampPulseMs(b.pulseMs)) b.pulseMs = clampPulseMs(b.pulseMs); else delete b.pulseMs; }
     if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
       b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));
       b.fadeStep = Math.round(clamp(Number(b.fadeStep) || 0, 0, 100));
@@ -2078,7 +2093,10 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
         temp: src ? src.temp : null
       };
     } else if (b.kind === "digital_out") {
-      out[b.id] = { output: !!b.on };
+      if (isPulseOut(b)) {
+        const until = memory ? Number(memory["pu:" + b.id]) || 0 : 0;
+        out[b.id] = { output: until > (Number(simSeconds) || 0), pulse: true };
+      } else out[b.id] = { output: !!b.on };
     } else if (b.kind === "digital_schedule") {
       const auto = scheduleOn(b.windows || [], Math.floor(minute), 127);
       out[b.id] = { output: b.manual ? !!b.on : auto, manual: !!b.manual };
@@ -2120,7 +2138,25 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
   }
   applyRules(config, out, memory, secondOfDay, simSeconds);
   motionSim(config, out, memory, simSeconds);
+  pulseSim(config, out, memory, simSeconds);
   return out;
+}
+
+/** Náhled impulzu: automatizace drží „zapni“ → cvakne jen jednou na začátku (jako motion.cpp). */
+function pulseSim(config, out, memory, simSeconds) {
+  if (!memory) return;
+  const now = Number(simSeconds) || 0;
+  for (const b of config.blocks) {
+    if (!isPulseOut(b)) continue;
+    const lv = out[b.id] || (out[b.id] = {});
+    const req = !!lv.pulseReq;
+    delete lv.pulseReq;
+    const active = (Number(memory["pu:" + b.id]) || 0) > now;
+    if (req && !memory["pr:" + b.id] && !active) memory["pu:" + b.id] = now + clampPulseMs(b.pulseMs) / 1000;
+    memory["pr:" + b.id] = req;
+    lv.output = (Number(memory["pu:" + b.id]) || 0) > now;
+    lv.pulse = true;
+  }
 }
 
 /** Náhled pohybu: poloha jede k cíli rychlostí prvku (jako motion.cpp). */
@@ -2437,6 +2473,10 @@ function applyAction(act, blocks, out) {
   if (target.manual && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_schedule")) return;
   if (act.act === "own") return;
   const live = out[target.id] || (out[target.id] = {});
+  if (isPulseOut(target)) {
+    if (act.act === "on" || (act.act === "pwm" && Number(act.value) > 0)) live.pulseReq = true;
+    return;
+  }
   const dig = target.kind === "digital_out" || target.kind === "digital_schedule";
   if (act.act === "dose" && target.kind === "doser") {
     const ml = Number(act.doseMl != null ? act.doseMl : act.value) || 0;
@@ -2721,6 +2761,7 @@ export function sentenceText(s, config) {
   const u = unit ? " " + unit : "";
   let doIt;
   if (tgt && tgt.kind === "notify") doIt = "pošli zprávu „" + tgtName + "“";
+  else if (isPulseOut(tgt)) doIt = "cvakni " + tgtName;
   else if (tgt && tgt.kind === "servo") doIt = "natoč " + tgtName + " na " + fmtNum(Math.round(servoAngle(tgt, s.act === "off" ? 0 : s.act === "on" ? 100 : s.level))) + "°";
   else if (s.act === "off") doIt = "vypni " + tgtName;
   else if (s.act === "pwm") doIt = "nastav " + tgtName + " na " + fmtNum(s.level) + " %";

@@ -17,6 +17,7 @@
 #include "sensors.h"
 #include "notify.h"
 #include "ws.h"
+#include "motion.h"
 
 static WebServer server(80);
 static DNSServer dnsServer;
@@ -359,6 +360,22 @@ static void handleNotifyTest() {
   sendJson(404, "{\"error\":\"Neznámá karta.\"}");
 }
 
+// v3.1: příkaz pro výstup — cvaknutí, najetí na nulu, stop… (?id=&cmd=&value=)
+static void handleCmd() {
+  String err;
+  bool ok = motionCommand(server.arg("id"), server.arg("cmd"), server.arg("value").toFloat(), err);
+  if (ok) {
+    engineKick();
+    sendJson(200, "{\"ok\":true}");
+    return;
+  }
+  JsonDocument doc;
+  doc["error"] = err;
+  String out;
+  serializeJson(doc, out);
+  sendJson(400, out);
+}
+
 static void handleScan() {
   if (!scanning) {
     WiFi.scanNetworks(true);
@@ -451,6 +468,7 @@ void webBegin() {
   server.on("/api/scan", HTTP_GET, handleScan);
   server.on("/api/i2c-scan", HTTP_GET, handleI2cScan);
   server.on("/api/notify-test", HTTP_POST, handleNotifyTest);
+  server.on("/api/cmd", HTTP_POST, handleCmd);
   server.on("/api/reboot", HTTP_POST, handleReboot);
   server.on("/api/reset", HTTP_POST, handleReset);
   server.on("/api/ota", HTTP_POST, handleOtaDone, handleOtaUpload);
