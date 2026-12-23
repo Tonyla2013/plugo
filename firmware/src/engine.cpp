@@ -550,6 +550,7 @@ static void rebind() {
     int cf[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     for (int i = 0; i < boundCount; i++) if (bound[i].channel >= 0 && bound[i].channel < 8) cf[bound[i].channel] = bound[i].freq;
     motionRebind(cf);
+    buzzRebind();
   }
   setupBuses();
   sensorsRebind();
@@ -896,6 +897,10 @@ static void applyAction(const Act &a) {
   if (target->kind == Kind::DigitalOut && target->pulseMs > 0) {
     // impulz: „zapni“ / „nastav > 0“ = cvakni (jen při náběžné hraně)
     if (a.act == "on" || (a.act == "pwm" && a.value > 0)) motionPulseRequest(target->id);
+    return;
+  }
+  if (target->kind == Kind::Buzzer) {
+    if (a.act == "on" || (a.act == "pwm" && a.value > 0)) buzzRequest(target->id);
     return;
   }
   if (target->kind == Kind::Notify) {
@@ -1612,6 +1617,9 @@ void engineTick() {
       lv.flags = HasOutput;
     } else if (b.kind == Kind::I2cExpander) {
       lv.valid = true;
+    } else if (b.kind == Kind::Buzzer) {
+      lv.output = buzzActive(b.id);
+      lv.flags = HasOutput;
     } else if (isMotionKind(b.kind)) {
       lv.out = motionPos(b.id);
       lv.output = motionMoving(b.id);
@@ -1636,6 +1644,7 @@ void engineTick() {
   }
   applyRules();
   motionTick(now);
+  buzzTick(now);
   // v3: zprávy na mobil — po vyhodnocení automatizací
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::Notify) continue;
@@ -1933,14 +1942,16 @@ static void eventsTick(uint32_t now) {
   for (int i = 0; i < liveCount; i++) {
     const Block *b = findBlock(lives[i].id);
     if (!b) continue;
-    bool sw = b->kind == Kind::DigitalOut || b->kind == Kind::DigitalSchedule || b->kind == Kind::Thermostat;
+    bool sw = b->kind == Kind::DigitalOut || b->kind == Kind::DigitalSchedule || b->kind == Kind::Thermostat || b->kind == Kind::Buzzer;
     bool sens = b->kind == Kind::Sensor || b->kind == Kind::Temperature;
     if (!sw && !sens) continue;
     EvMem *m = evSlot(b->id);
     if (!m) continue;
     if (sw) {
       int8_t on = lives[i].output ? 1 : 0;
-      if (b->kind == Kind::DigitalOut && b->pulseMs > 0) {
+      if (b->kind == Kind::Buzzer) {
+        if (m->on == 0 && on && settled) evPush("out", b->name, "pípá.");
+      } else if (b->kind == Kind::DigitalOut && b->pulseMs > 0) {
         if (m->on == 0 && on && settled) evPush("out", b->name, "cvaknuto.");
       } else if (m->on >= 0 && on != m->on && settled) evPush("out", b->name, on ? "zapnuto." : "vypnuto.");
       m->on = on;

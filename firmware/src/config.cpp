@@ -70,6 +70,7 @@ Block::Block()
       speed(0),
       relax(false),
       travel(20),
+      passive(false),
       pulseMs(0) {}
 
 const char *kindName(Kind kind) {
@@ -99,6 +100,7 @@ const char *kindName(Kind kind) {
     case Kind::Notify: return "notify";
     case Kind::Servo: return "servo";
     case Kind::Cover: return "cover";
+    case Kind::Buzzer: return "buzzer";
   }
   return "digital_out";
 }
@@ -130,6 +132,7 @@ static bool kindFrom(const char *name, Kind &kind) {
   if (!strcmp(name, "notify")) { kind = Kind::Notify; return true; }
   if (!strcmp(name, "servo")) { kind = Kind::Servo; return true; }
   if (!strcmp(name, "cover")) { kind = Kind::Cover; return true; }
+  if (!strcmp(name, "buzzer")) { kind = Kind::Buzzer; return true; }
   return false;
 }
 
@@ -206,6 +209,7 @@ static const char *defaultLook(Kind kind) {
     case Kind::SpiBus: return "kompakt";
     case Kind::Servo: return "poloha";
     case Kind::Cover: return "okno";
+    case Kind::Buzzer: return "kompakt";
     default: return "spinac";
   }
 }
@@ -690,6 +694,15 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pulseMs = pm <= 0 ? 0 : (pm < 100 ? 100 : (pm > 60000 ? 60000 : pm));
     }
     if (b.kind == Kind::Cover) b.travel = clampRange(item["travel"] | 20.0f, 2, 300);
+    if (b.kind == Kind::Buzzer) {
+      b.passive = item["passive"] | false;
+      b.freq = item["freq"] | 2700;
+      if (b.freq < 200 || b.freq > 8000) b.freq = 2700;
+      const char *bm = item["mode"] | "pip";
+      static const char *const ok[] = {"pip", "pip2", "pip3", "dingdong", "alarm", "trvale"};
+      b.mode = "pip";
+      for (auto m : ok) if (!strcmp(bm, m)) b.mode = m;
+    }
     if (b.kind == Kind::Servo) {
       b.rangeDeg = clampRange(item["rangeDeg"] | 180.0f, 90, 360);
       b.angleMin = clampRange(item["angleMin"] | 0.0f, 0, b.rangeDeg);
@@ -1060,7 +1073,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
           if (!a.id.length()) continue;
           const Block *target = nullptr;
           for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify || isMotionKind(target->kind));
+          bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify || target->kind == Kind::Buzzer || isMotionKind(target->kind));
           if (!writable) {
             err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
             return false;
@@ -1073,7 +1086,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (!a.id.length()) continue;
         const Block *target = nullptr;
         for (auto &other : next.blocks) if (other.id == a.id) target = &other;
-        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify || isMotionKind(target->kind));
+        bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify || target->kind == Kind::Buzzer || isMotionKind(target->kind));
         if (!writable) {
           err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
           return false;
@@ -1304,6 +1317,11 @@ String configToJson(const AppConfig &cfg) {
     if (b.kind == Kind::Doser) {
       o["scale"] = b.scale;
       o["kh"] = b.kh;
+    }
+    if (b.kind == Kind::Buzzer) {
+      o["passive"] = b.passive;
+      o["freq"] = b.freq;
+      o["mode"] = b.mode;
     }
     if (b.kind == Kind::Cover) {
       o["manualValue"] = b.manualValue;

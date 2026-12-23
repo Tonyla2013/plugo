@@ -108,6 +108,39 @@ const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "
   assert.equal(bad.blocks[0].travel, 300);
 }
 
+/* ---------- Bzučák ---------- */
+{
+  const z = preset("buzzer");
+  assert.equal(L.validate(cfg(z)), "", "předvolba bzučák");
+  assert.equal(L.pinRole(z), "exclusive");
+  const w = L.wiringFor(z);
+  assert.equal(w.wires.length, 3);
+  // jednorázové „píp píp“: automatizace drží 10 s → zahraje jednou (0,33 s)
+  const c = cfg(Object.assign(preset("buzzer"), { mode: "pip2" }), { kind: "binary_sensor", name: "Tlačítko", pin: 6 });
+  c.blocks.push({ id: "r", kind: "rule", name: "Zvonek", ...ruleFromSentence({ type: "state", src: "b1", state: "on", target: "b0", act: "on", holdMin: 0 }) });
+  assert.equal(L.validate(c), "");
+  const mem = {};
+  const on = { simValues: { b1: 1 } };
+  L.evaluate(c, 0, 0, mem, { simValues: { b1: 0 } });
+  assert.equal(L.evaluate(c, 0, 1, mem, on).b0.output, true, "pípá");
+  assert.equal(L.evaluate(c, 0, 1.2, mem, on).b0.output, true);
+  assert.equal(L.evaluate(c, 0, 1.5, mem, on).b0.output, false, "dohrálo");
+  assert.equal(L.evaluate(c, 0, 4, mem, on).b0.output, false, "znovu nepípá");
+  assert.equal(L.sentenceText({ type: "state", src: "b1", state: "on", target: "b0", act: "on" }, c), "Když Tlačítko hlásí „Zapnuto“, spusť Bzučák (píp píp).");
+  // poplach hraje, dokud automatizace platí
+  c.blocks[0].mode = "alarm";
+  const m2 = {};
+  L.evaluate(c, 0, 0, m2, { simValues: { b1: 0 } });
+  assert.equal(L.evaluate(c, 0, 1, m2, on).b0.output, true);
+  assert.equal(L.evaluate(c, 0, 9, m2, on).b0.output, true, "pořád poplach");
+  assert.equal(L.evaluate(c, 0, 10, m2, { simValues: { b1: 0 } }).b0.output, false, "ztichl");
+  // nesmysly se srovnají
+  const bad = cfg(Object.assign(preset("buzzer"), { mode: "xx", freq: 99999 }));
+  L.validate(bad);
+  assert.equal(bad.blocks[0].mode, "pip");
+  assert.equal(bad.blocks[0].freq, 2700);
+}
+
 function ruleFromSentence(s) {
   const r = L.applySentence({}, Object.assign(L.defaultSentence(s.type), s));
   return r;

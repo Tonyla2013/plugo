@@ -28,7 +28,8 @@ enum class Kind : uint8_t {
   Doser,
   Notify,  // v3: zpráva na mobil
   Servo,    // v3.1: servo motor (poloha 0–100 % mezi mezními úhly)
-  Cover     // v3.1: roleta / žaluzie — relé NAHORU (pin) a DOLŮ (pin2), poloha 0–100 %
+  Cover,    // v3.1: roleta / žaluzie — relé NAHORU (pin) a DOLŮ (pin2), poloha 0–100 %
+  Buzzer    // v3.1: bzučák — aktivní (HIGH = píská) nebo pasivní (tón freq Hz), melodie v mode
 };
 
 /** v3.1: druhy, které řídí motion.cpp (servo, roleta, motor, krokový motor…). */
@@ -195,6 +196,7 @@ struct Block {
   float speed;       // servo °/s (0 = hned)
   bool relax;        // servo: po dojetí přestat posílat pulzy (nebzučí)
   float travel;      // roleta: doba jízdy zdola nahoru (s)
+  bool passive;      // bzučák: pasivní (umí tóny)
   int pulseMs;       // spínač: >0 = impulz (cvaknutí) této délky místo trvalého zapnutí
   String layoutJson;
   String uxJson;  // v3: data jen pro UI (věta automatizace…), deska je jen uloží a vrátí

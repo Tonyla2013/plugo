@@ -249,8 +249,9 @@ static void coverNewTarget(MotionMem &m, float want) {
 
 void motionFast(uint32_t now) {
   static uint32_t last = 0;
-  if (now - last < 20) return;
+  if (now - last < 10) return;
   last = now;
+  buzzFast(now);
   for (auto &b : gCfg.blocks) {
     if (!isMotionKind(b.kind)) continue;
     MotionMem *m = memOf(b.id, false);
@@ -269,6 +270,8 @@ struct PulseMem {
   uint32_t until = 0;
 };
 static PulseMem pulses[8];
+bool buzzTest(const String &id);
+void buzzFast(uint32_t now);
 
 static PulseMem *pulseOf(const String &id, bool create) {
   for (auto &p : pulses) if (p.id.length() && p.id == id) return &p;
@@ -383,6 +386,13 @@ bool motionCommand(const String &id, const String &cmd, float value, String &err
     pulseStart(*p, b->pulseMs, millis());
     return true;
   }
+  if (b->kind == Kind::Buzzer && (cmd == "beep" || cmd == "pulse")) {
+    if (!buzzTest(b->id)) {
+      err = "Moc bzučáků najednou.";
+      return false;
+    }
+    return true;
+  }
   if (isMotionKind(b->kind)) {
     MotionMem *m = memOf(b->id, true);
     if (!m) {
@@ -413,4 +423,182 @@ bool motionCommand(const String &id, const String &cmd, float value, String &err
   }
   err = "Tenhle prvek příkaz nezná.";
   return false;
+}
+
+/* ---------- Bzučák ----------
+ * Aktivní bzučák pípá sám (stačí HIGH), pasivní potřebuje tón (LEDC, frekvence b.freq).
+ * Melodie (b.mode): pip, pip2, pip3, dingdong — automatizace je zahraje jednou na náběžné
+ * hraně; alarm a trvale hrají, dokud automatizace platí. Tlačítko „Zkusit“ = jednou / 3 s. */
+struct Seg { uint16_t ms; uint8_t tone; };  // tone: 0 ticho, 1 základní, 2 vyšší (×1,25)
+static const Seg kPip[] = {{150, 1}};
+static const Seg kPip2[] = {{110, 1}, {110, 0}, {110, 1}};
+static const Seg kPip3[] = {{100, 1}, {100, 0}, {100, 1}, {100, 0}, {100, 1}};
+static const Seg kDing[] = {{380, 2}, {40, 0}, {550, 1}};
+static const Seg kAlarm[] = {{250, 2}, {250, 0}, {250, 1}, {250, 0}};
+
+static const Seg *buzzPattern(const String &mode, int &n, bool &loop) {
+  loop = false;
+  if (mode == "pip2") { n = 3; return kPip2; }
+  if (mode == "pip3") { n = 5; return kPip3; }
+  if (mode == "dingdong") { n = 3; return kDing; }
+  if (mode == "alarm") { n = 4; loop = true; return kAlarm; }
+  if (mode == "trvale") { n = 1; loop = true; return kPip; }
+  n = 1;
+  return kPip;
+}
+
+struct BuzzMem {
+  String id;
+  bool req = false, prevReq = false;
+  bool playing = false;
+  bool held = false;       // smyčka hraje, dokud platí automatizace
+  uint32_t start = 0;
+  uint32_t testUntil = 0;  // „Zkusit“ u smyčky: hraj 3 s
+  int ch = -1, pin = -1;
+  int lastTone = -1;
+};
+static BuzzMem buzz[4];
+
+static BuzzMem *buzzOf(const String &id, bool create) {
+  for (auto &z : buzz) if (z.id.length() && z.id == id) return &z;
+  if (!create) return nullptr;
+  for (auto &z : buzz) {
+    if (z.id.length() && blockOf(z.id)) continue;
+    z = BuzzMem();
+    z.id = id;
+    return &z;
+  }
+  return nullptr;
+}
+
+static void buzzOut(const Block &b, BuzzMem &z, int tone) {
+  if (tone == z.lastTone) return;
+  z.lastTone = tone;
+  if (b.pin < 0) return;
+  if (b.passive) {
+    if (z.ch < 0) return;
+    if (tone) ledcWriteTone(z.ch, tone == 2 ? b.freq * 5 / 4 : b.freq);
+    else ledcWrite(z.ch, 0);
+  } else {
+    digitalWrite(b.pin, tone ? HIGH : LOW);
+  }
+}
+
+void buzzRebind() {
+  for (auto &z : buzz) {
+    if (!z.id.length()) continue;
+    const Block *b = blockOf(z.id);
+    if (z.pin >= 0 && (!b || b->kind != Kind::Buzzer || b->pin != z.pin || z.ch >= 0)) {
+      if (z.ch >= 0) ledcDetachPin(z.pin);
+      pinMode(z.pin, INPUT);
+    }
+    z.ch = -1;
+    z.pin = -1;
+    z.lastTone = -1;
+    if (!b || b->kind != Kind::Buzzer) z = BuzzMem();
+  }
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Buzzer || b.pin < 0) continue;
+    BuzzMem *z = buzzOf(b.id, true);
+    if (!z) continue;
+    z->pin = b.pin;
+    if (!b.passive) {
+      pinMode(b.pin, OUTPUT);
+      digitalWrite(b.pin, LOW);
+      continue;
+    }
+    // tón mění frekvenci časovače → potřebuje celou dvojici kanálů pro sebe
+    int ch = -1;
+    for (int c = 6; c >= 0; c -= 2) {
+      if (chanFreq[c] || chanFreq[c + 1]) continue;
+      chanFreq[c] = chanFreq[c + 1] = b.freq;
+      ch = c;
+      break;
+    }
+    if (ch < 0) {
+      Serial.printf("Bzucak %s: neni volny PWM casovac\n", b.name.c_str());
+      continue;
+    }
+    ledcSetup(ch, b.freq, 10);
+    ledcAttachPin(b.pin, ch);
+    ledcWrite(ch, 0);
+    z->ch = ch;
+  }
+}
+
+static void buzzStep(const Block &b, BuzzMem &z, uint32_t now) {
+  int n;
+  bool loop;
+  const Seg *p = buzzPattern(b.mode, n, loop);
+  if (!z.playing) {
+    buzzOut(b, z, 0);
+    return;
+  }
+  if (loop && !z.held && (int32_t)(now - z.testUntil) >= 0) {
+    z.playing = false;
+    buzzOut(b, z, 0);
+    return;
+  }
+  uint32_t total = 0;
+  for (int i = 0; i < n; i++) total += p[i].ms;
+  uint32_t t = now - z.start;
+  if (loop) t %= total;
+  else if (t >= total) {
+    z.playing = false;
+    buzzOut(b, z, 0);
+    return;
+  }
+  int tone = 0;
+  for (int i = 0; i < n; i++) {
+    if (t < p[i].ms) { tone = p[i].tone; break; }
+    t -= p[i].ms;
+  }
+  buzzOut(b, z, tone);
+}
+
+void buzzFast(uint32_t now) {
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Buzzer) continue;
+    BuzzMem *z = buzzOf(b.id, false);
+    if (z) buzzStep(b, *z, now);
+  }
+}
+
+void buzzTick(uint32_t now) {
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Buzzer) continue;
+    BuzzMem *z = buzzOf(b.id, true);
+    if (!z) continue;
+    int n;
+    bool loop;
+    buzzPattern(b.mode, n, loop);
+    if (loop) {
+      if (z->req && !z->held) { z->playing = true; z->start = now; }
+      z->held = z->req;
+    } else if (z->req && !z->prevReq) {
+      z->playing = true;
+      z->start = now;
+    }
+    z->prevReq = z->req;
+    z->req = false;
+  }
+}
+
+void buzzRequest(const String &id) {
+  BuzzMem *z = buzzOf(id, true);
+  if (z) z->req = true;
+}
+
+bool buzzActive(const String &id) {
+  BuzzMem *z = buzzOf(id, false);
+  return z && z->playing;
+}
+
+bool buzzTest(const String &id) {
+  BuzzMem *z = buzzOf(id, true);
+  if (!z) return false;
+  z->playing = true;
+  z->start = millis();
+  z->testUntil = millis() + 3000;
+  return true;
 }

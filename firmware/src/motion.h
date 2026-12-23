@@ -10,7 +10,14 @@ void motionTick(uint32_t now);            // po automatizacích — rozhodne cí
 void motionAction(const Block &b, const Act &a);
 float motionPos(const String &id);        // poloha 0–100 %
 bool motionMoving(const String &id);
-float motionTarget(const String &id);     // kam právě jede (0–100 %)
+float motionTarget(const String &id);
+// bzučák
+void buzzRebind();                      // po motionRebind (sdílí kanály LEDC)
+void buzzFast(uint32_t now);
+void buzzTick(uint32_t now);
+void buzzRequest(const String &id);     // automatizace „zapni“ v tomto ticku
+bool buzzActive(const String &id);
+bool buzzTest(const String &id);     // kam právě jede (0–100 %)
 // Impulzní spínač (digital_out s pulseMs): automatizace žádá „zapni“ → cvakne jen na náběžné hraně.
 void motionPulseRequest(const String &id);
 bool motionPulseActive(const String &id);

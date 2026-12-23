@@ -65,6 +65,9 @@ export const LOOKS = {
   notify: [
     { id: "kompakt", name: "Kompakt" }
   ],
+  buzzer: [
+    { id: "kompakt", name: "Kompakt" }
+  ],
   cover: [
     { id: "okno", name: "Okno" },
     { id: "posuvnik", name: "Posuvník" },
@@ -80,6 +83,35 @@ export const LOOKS = {
 /* ---------- v3.1 Pohyb: servo, roleta, motory ---------- */
 /** Druhy, které řídí firmware motion.cpp. Poloha/výkon je 0–100 %. */
 export const MOTION_KINDS = new Set(["servo", "cover"]);
+/** Bzučák: melodie (stejné jako motion.cpp). seg = [ms, tón] — 0 ticho, 1 základní, 2 vyšší. */
+export const BUZZ_PATTERNS = {
+  pip: { name: "Pípnutí", segs: [[150, 1]] },
+  pip2: { name: "Píp píp", segs: [[110, 1], [110, 0], [110, 1]] },
+  pip3: { name: "3× pípnout", segs: [[100, 1], [100, 0], [100, 1], [100, 0], [100, 1]] },
+  dingdong: { name: "Ding-dong", segs: [[380, 2], [40, 0], [550, 1]] },
+  alarm: { name: "Poplach", loop: true, segs: [[250, 2], [250, 0], [250, 1], [250, 0]] },
+  trvale: { name: "Trvale", loop: true, segs: [[150, 1]] }
+};
+export function buzzPattern(b) { return BUZZ_PATTERNS[b && b.mode] || BUZZ_PATTERNS.pip; }
+export function normalizeBuzzer(b) {
+  b.passive = !!b.passive;
+  const f = Math.round(Number(b.freq) || 2700);
+  b.freq = f < 200 || f > 8000 ? 2700 : f;
+  if (!BUZZ_PATTERNS[b.mode]) b.mode = "pip";
+  return b;
+}
+/** Hraje bzučák v čase t (s)? (náhled) */
+export function buzzSounding(b, m, t) {
+  if (!m || !m.playing) return false;
+  const p = buzzPattern(b);
+  const total = p.segs.reduce((a, s) => a + s[0], 0) / 1000;
+  let x = t - m.start;
+  if (p.loop) {
+    if (!m.held && t >= (m.testUntil || 0)) { m.playing = false; return false; }
+    x %= total;
+  } else if (x >= total) { m.playing = false; return false; }
+  return true;
+}
 export function isMotionKind(block) { return !!block && MOTION_KINDS.has(block.kind); }
 /** Servo: % → úhel ve stupních (mezi mezními úhly). */
 export function servoAngle(block, pct) {
@@ -602,6 +634,13 @@ export const PRESETS = [
     block: { kind: "digital_out", name: "Vrata", appearance: "spinac", pin: 5, on: false, activeLow: false, pulseMs: 500 }
   },
   {
+    id: "buzzer",
+    group: "Signál",
+    name: "Bzučák",
+    text: "Pípne, zahraje ding-dong nebo spustí poplach, když to automatizace řekne.",
+    block: { kind: "buzzer", name: "Bzučák", appearance: "kompakt", pin: 4, passive: false, freq: 2700, mode: "pip" }
+  },
+  {
     id: "cover",
     group: "Pohyb",
     name: "Roleta / žaluzie",
@@ -901,6 +940,11 @@ const W = {
     { label: "nožička 1", to: "pin", color: "#30c48d" },
     { label: "nožička 2", to: "GND", color: "#3b3f46" }
   ],
+  buzzer: [
+    { label: "VCC (+)", to: "3V3", color: "#e5484d" },
+    { label: "GND (−)", to: "GND", color: "#3b3f46" },
+    { label: "I/O (S)", to: "pin", color: "#30c48d" }
+  ],
   cover: [
     { label: "VCC", to: "5V", color: "#e5484d" },
     { label: "GND", to: "GND", color: "#3b3f46" },
@@ -1019,6 +1063,12 @@ export function wiringFor(block) {
   } else if (block.kind === "i2c_expander" || block.kind === "ads1115") {
     wires = W.i2c;
     title = block.kind === "ads1115" ? "ADS1115" : "Expandér";
+  } else if (block.kind === "buzzer") {
+    wires = W.buzzer;
+    title = block.passive ? "Pasivní bzučák (modul)" : "Aktivní bzučák (modul)";
+    notes = block.passive
+      ? ["Pasivní bzučák neumí pípat sám — deska mu posílá tón. Proto umí různé výšky a ding-dong.", "Holý bzučák bez modulu: + na pin přes odpor 100 Ω, − na GND."]
+      : ["Aktivní bzučák pípá sám, jakmile dostane proud (poznáš ho podle nálepky nahoře). Tón má jen jeden.", "Holý bzučák bez modulu: + na pin, − na GND (malé 3V bzučáky to zvládnou přímo)."];
   } else if (block.kind === "cover") {
     wires = W.cover;
     title = "Dvojité relé";
@@ -1844,7 +1894,7 @@ export function validate(config) {
     "digital_out", "digital_schedule", "schedule",
     "temperature", "thermostat", "sensor", "binary_sensor",
     "ads1115", "analog_mux", "analog_channel",
-    "display", "rule", "i2c_expander", "i2c_bus", "onewire_bus", "spi_bus", "doser", "notify",
+    "display", "rule", "i2c_expander", "i2c_bus", "onewire_bus", "spi_bus", "doser", "notify", "buzzer",
     ...MOTION_KINDS
   ]);
   let boardRgbCount = 0;
@@ -1895,6 +1945,7 @@ export function validate(config) {
     }
     if (b.kind === "servo") normalizeServo(b);
     if (b.kind === "cover") normalizeCover(b);
+    if (b.kind === "buzzer") normalizeBuzzer(b);
     if (b.kind === "digital_out") { if (clampPulseMs(b.pulseMs)) b.pulseMs = clampPulseMs(b.pulseMs); else delete b.pulseMs; }
     if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
       b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));
@@ -2011,7 +2062,7 @@ export function validate(config) {
           if (!n.cardId) continue;
           if (!ids.has(n.cardId)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
           const target = config.blocks.find((x) => x.id === n.cardId);
-          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify" || isMotionKind(target));
+          const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify" || target.kind === "buzzer" || isMotionKind(target));
           if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
           if (n.act && !acts.has(n.act)) return "„" + b.name + "“ má neznámou akci.";
         }
@@ -2042,7 +2093,7 @@ export function validate(config) {
       if (!row.id) continue;
       if (!ids.has(row.id)) return "„" + b.name + "“ odkazuje na neznámou kartu.";
       const target = config.blocks.find((x) => x.id === row.id);
-      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify" || isMotionKind(target));
+      const writable = target && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "board_rgb" || target.kind === "pixel_strip" || target.kind === "doser" || target.kind === "notify" || target.kind === "buzzer" || isMotionKind(target));
       if (!writable) return "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
       if (row.act && !acts.has(row.act)) return "„" + b.name + "“ má neznámou akci.";
     }
@@ -2158,6 +2209,8 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
       out[b.id] = { output: false, ml: 0 };
     } else if (b.kind === "notify") {
       out[b.id] = { output: false, valid: true };
+    } else if (b.kind === "buzzer") {
+      out[b.id] = { output: false, valid: true, buzz: true };
     } else if (isMotionKind(b)) {
       const mm = memory ? (memory["mo:" + b.id] || (memory["mo:" + b.id] = { pos: Number(b.manualValue) || 0, t: simSeconds })) : { pos: Number(b.manualValue) || 0 };
       out[b.id] = { out: mm.pos, output: false, valid: true, target: clamp(Number(b.manualValue) || 0, 0, 100) };
@@ -2170,7 +2223,27 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
   applyRules(config, out, memory, secondOfDay, simSeconds);
   motionSim(config, out, memory, simSeconds);
   pulseSim(config, out, memory, simSeconds);
+  buzzSim(config, out, memory, simSeconds);
   return out;
+}
+
+/** Náhled bzučáku: jednorázová melodie na náběžné hraně, poplach/trvale dokud automatizace platí. */
+function buzzSim(config, out, memory, simSeconds) {
+  if (!memory) return;
+  const now = Number(simSeconds) || 0;
+  for (const b of config.blocks) {
+    if (b.kind !== "buzzer") continue;
+    const lv = out[b.id] || (out[b.id] = {});
+    const req = !!lv.buzzReq;
+    delete lv.buzzReq;
+    const m = memory["bz:" + b.id] || (memory["bz:" + b.id] = { playing: false, start: 0, held: false, prev: false, testUntil: 0 });
+    if (buzzPattern(b).loop) {
+      if (req && !m.held) { m.playing = true; m.start = now; }
+      m.held = req;
+    } else if (req && !m.prev) { m.playing = true; m.start = now; }
+    m.prev = req;
+    lv.output = buzzSounding(b, m, now);
+  }
 }
 
 /** Náhled impulzu: automatizace drží „zapni“ → cvakne jen jednou na začátku (jako motion.cpp). */
@@ -2500,6 +2573,10 @@ function applyAction(act, blocks, out) {
     else if (act.act === "off") lv.target = 0;
     return;
   }
+  if (target.kind === "buzzer") {
+    if (act.act === "on" || (act.act === "pwm" && Number(act.value) > 0)) (out[target.id] || (out[target.id] = {})).buzzReq = true;
+    return;
+  }
   const writable = target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "doser";
   if (!writable) return;
   if (target.manual && (target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_schedule")) return;
@@ -2794,6 +2871,7 @@ export function sentenceText(s, config) {
   let doIt;
   if (tgt && tgt.kind === "notify") doIt = "pošli zprávu „" + tgtName + "“";
   else if (isPulseOut(tgt)) doIt = "cvakni " + tgtName;
+  else if (tgt && tgt.kind === "buzzer") doIt = "spusť " + tgtName + " (" + buzzPattern(tgt).name.toLowerCase() + ")";
   else if (tgt && tgt.kind === "cover") doIt = s.act === "off" ? "zavři " + tgtName : s.act === "pwm" ? "nastav " + tgtName + " na " + fmtNum(s.level) + " %" : "otevři " + tgtName;
   else if (tgt && tgt.kind === "servo") doIt = "natoč " + tgtName + " na " + fmtNum(Math.round(servoAngle(tgt, s.act === "off" ? 0 : s.act === "on" ? 100 : s.level))) + "°";
   else if (s.act === "off") doIt = "vypni " + tgtName;
