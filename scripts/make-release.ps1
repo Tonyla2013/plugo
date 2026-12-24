@@ -1,17 +1,21 @@
-# ESP OS — sestaví firmware pro všechny podporované čipy a zkopíruje ho do host/public
-# pro Web Serial instalaci. Jeden manifest obsahuje všechny čipy; instalátor v prohlížeči
-# si sám vybere ten, který je připojený.
+﻿# ESP OS — sestaví firmware pro všechny podporované čipy a zkopíruje ho pro instalaci z prohlížeče:
+#   host/public/firmware   (místní server, ESP Web Tools)
+#   Hosting/espos/firmware (nomix.cz, install.html — firmware + nastavení přes USB)
+# Jeden manifest obsahuje všechny čipy; instalátor si sám vybere ten, který je připojený.
+# Sestavuje se s výchozím návrhem (ESP_OS_BAKE=default) — do veřejných binárek se nikdy
+# nedostane vlastní Wi‑Fi heslo z firmware/baked.json ani host/project.json.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $firmware = Join-Path $root "firmware"
-$dest = Join-Path $root "host\public\firmware"
+$dests = @((Join-Path $root "host\public\firmware"), (Join-Path $root "Hosting\espos\firmware"))
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
+$bootApp = "$env:USERPROFILE\.platformio\packages\framework-arduinoespressif32\tools\partitions\boot_app0.bin"
 
 if (-not (Test-Path $pio)) {
   Write-Error "PlatformIO nenalezeno: $pio"
 }
 
-# prostředí PlatformIO, rodina čipu pro ESP Web Tools, kde začíná zavaděč
+# prostředí PlatformIO, rodina čipu, kde začíná zavaděč
 $boards = @(
   @{ env = "esp32s3"; chip = "ESP32-S3"; boot = "0x0" },
   @{ env = "esp32";   chip = "ESP32";    boot = "0x1000" },
@@ -19,29 +23,43 @@ $boards = @(
   @{ env = "esp32c3"; chip = "ESP32-C3"; boot = "0x0" }
 )
 
+$oldBake = $env:ESP_OS_BAKE
+$env:ESP_OS_BAKE = "default"
 Push-Location $firmware
-foreach ($b in $boards) {
-  & $pio run -e $b.env
-  if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
+# varování kompilátoru jdou na stderr — ve Windows PowerShell 5.1 by je "Stop" bral jako chybu
+$ErrorActionPreference = "Continue"
+try {
+  foreach ($b in $boards) {
+    & $pio run -e $b.env
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  }
+} finally {
+  Pop-Location
+  $env:ESP_OS_BAKE = $oldBake
+  $ErrorActionPreference = "Stop"
 }
-Pop-Location
+if (-not (Test-Path $bootApp)) { Write-Error "Chybí $bootApp" }
 
 $builds = @()
 foreach ($b in $boards) {
   $build = Join-Path $firmware (".pio\build\" + $b.env)
-  $out = Join-Path $dest $b.env
-  New-Item -ItemType Directory -Force -Path $out | Out-Null
-  foreach ($name in @("bootloader.bin", "partitions.bin", "firmware.bin")) {
-    $src = Join-Path $build $name
-    if (-not (Test-Path $src)) { Write-Error "Chybí $src — sestavení $($b.env) selhalo." }
-    Copy-Item -Force $src (Join-Path $out $name)
+  foreach ($dest in $dests) {
+    $out = Join-Path $dest $b.env
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+    foreach ($name in @("bootloader.bin", "partitions.bin", "firmware.bin")) {
+      $src = Join-Path $build $name
+      if (-not (Test-Path $src)) { Write-Error "Chybí $src — sestavení $($b.env) selhalo." }
+      Copy-Item -Force $src (Join-Path $out $name)
+    }
+    Copy-Item -Force $bootApp (Join-Path $out "boot_app0.bin")
   }
-  $builds += @{
+  $builds += [ordered]@{
     chipFamily = $b.chip
     parts = @(
-      @{ path = "$($b.env)/bootloader.bin"; offset = $b.boot },
-      @{ path = "$($b.env)/partitions.bin"; offset = "0x8000" },
-      @{ path = "$($b.env)/firmware.bin"; offset = "0x10000" }
+      [ordered]@{ path = "$($b.env)/bootloader.bin"; offset = [Convert]::ToInt32($b.boot, 16) },
+      [ordered]@{ path = "$($b.env)/partitions.bin"; offset = 0x8000 },
+      [ordered]@{ path = "$($b.env)/boot_app0.bin"; offset = 0xe000 },
+      [ordered]@{ path = "$($b.env)/firmware.bin"; offset = 0x10000 }
     )
   }
 }
@@ -53,11 +71,14 @@ if (Test-Path $appH) {
   if ($txt -match '#define ESP_OS_VERSION "([^"]+)"') { $version = $Matches[1] }
 }
 
-$manifest = @{
+$manifest = [ordered]@{
   name = "ESP OS"
   version = $version
   new_install_prompt_erase = $true
   builds = $builds
 }
-$manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $dest "manifest.json")
-Write-Host "Release $version ($($boards.Count) čipy) -> $dest"
+$json = $manifest | ConvertTo-Json -Depth 6
+foreach ($dest in $dests) {
+  [IO.File]::WriteAllText((Join-Path $dest "manifest.json"), $json, (New-Object System.Text.UTF8Encoding($false)))
+}
+Write-Host "Release $version ($($boards.Count) čipy) -> $($dests -join ', ')"

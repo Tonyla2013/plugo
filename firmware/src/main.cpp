@@ -11,9 +11,11 @@
 #include "journal.h"
 #include "ws.h"
 #include "ble_prov.h"
+#include "serial_cfg.h"
 
 void setup() {
   Serial.begin(115200);
+  serialCfgBegin();
   delay(400);
   Serial.println();
   Serial.println("ESP OS " ESP_OS_VERSION);
@@ -41,4 +43,5 @@ void loop() {
   mqttLoop();
   engineTick();
   storeLoop();
+  serialCfgLoop();
 }

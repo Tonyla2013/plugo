@@ -64,7 +64,13 @@ def write_bake():
     baked = root / "baked.json"
     project = repo / "host" / "project.json"
     default = repo / "shared" / "default.json"
-    src = baked if baked.exists() else project if project.exists() else default
+    # ESP_OS_BAKE=default: veřejné sestavení (make-release, instalace z webu) — jen výchozí
+    # návrh, nikdy vlastní Wi‑Fi heslo z baked.json / project.json.
+    import os
+    if os.environ.get("ESP_OS_BAKE") == "default":
+        src = default
+    else:
+        src = baked if baked.exists() else project if project.exists() else default
     js = src.read_text(encoding="utf-8").strip()
     if ")BAKED" in js:
         raise SystemExit("JSON obsahuje oddelovac )BAKED")

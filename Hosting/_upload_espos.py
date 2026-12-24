@@ -13,7 +13,22 @@ from ftplib import FTP
 
 SITE_XML = Path(r"C:\Users\tonyl\AppData\Roaming\FileZilla\sitemanager.xml")
 LOCAL_DIR = Path(r"H:\esp32 os\Hosting\espos")
-FILES = ["index.html", ".htaccess"]
+FILES = ["index.html", ".htaccess", "install.html", "esptool.js", "esptool-LICENSE.txt"]
+
+
+def firmware_files():
+    """Binárky z scripts/make-release.ps1 (firmware/manifest.json + firmware/<čip>/*.bin)."""
+    base = LOCAL_DIR / "firmware"
+    if not base.is_dir():
+        return []
+    return sorted(p.relative_to(LOCAL_DIR).as_posix() for p in base.rglob("*") if p.is_file())
+
+
+def upload_tree(ftp: FTP, remote_root: str, names) -> None:
+    for name in names:
+        folder, _, leaf = name.rpartition("/")
+        ensure_dir(ftp, remote_root + ("/" + folder if folder else ""))
+        upload_file(ftp, LOCAL_DIR / name, leaf)
 
 
 def ftp_creds():
@@ -70,20 +85,21 @@ def main() -> int:
     ftp.login(user, password)
     print(f"logged in {host} as {user}")
 
+    fw = firmware_files()
+    if not fw:
+        print("POZOR: Hosting/espos/firmware chybí — spusť scripts/make-release.ps1, jinak instalace z webu nepůjde")
+
     targets = ["/espos", "/www/espos"]
     for remote in targets:
         print(f"-> {remote}")
-        ensure_dir(ftp, remote)
-        for name in FILES:
-            upload_file(ftp, LOCAL_DIR / name, name)
+        upload_tree(ftp, remote, FILES + fw)
 
     # keep accidental /ESPos in sync if present
     try:
         ftp.cwd("/")
         ftp.cwd("ESPos")
         print("-> /ESPos (sync)")
-        for name in FILES:
-            upload_file(ftp, LOCAL_DIR / name, name)
+        upload_tree(ftp, "/ESPos", FILES + fw)
     except Exception as e:
         print(f"skip /ESPos: {e}")
 

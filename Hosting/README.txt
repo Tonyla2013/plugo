@@ -20,3 +20,9 @@ Lokálně / znovu nahrát:
      (nebo: python Hosting/_upload_espos.py)
 
 Obnovení ukázky v prohlížeči: Systém → Obnovit ukázkový návrh.
+
+Instalace do desky z webu (install.html):
+  1) powershell -File scripts/make-release.ps1   → Hosting/espos/firmware (4 čipy + manifest)
+  2) python Hosting/_upload_espos.py             → nahraje i install.html, esptool.js a firmware/
+  Stránka nahraje přes Web Serial firmware a pak návrh z editoru (protokol @CFG, viz
+  firmware/src/serial_cfg.h). Release se sestavuje s výchozím návrhem — bez vlastní Wi‑Fi.

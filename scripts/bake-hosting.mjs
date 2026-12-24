@@ -37,9 +37,9 @@ function sanitizeDemoConfig(raw) {
     };
   }
   for (const b of cfg.blocks || []) {
-    if (b && (b.kind === "temperature" || b.kind === "sensor") && (!b.source || b.source !== "sim")) {
-      b.source = "sim";
-    }
+    // jen teploměr umí zdroj „sim“; u ostatních čidel by „sim“ neprošel kontrolou návrhu
+    // a ukázka by nešla uložit (ani nahrát do desky)
+    if (b && b.kind === "temperature" && b.source !== "sim") b.source = "sim";
   }
   return cfg;
 }

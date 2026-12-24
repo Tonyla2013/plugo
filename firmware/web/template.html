@@ -3746,6 +3746,8 @@ function systemHtml() {
   return healthHtml(false) + shareHtml() + '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Systém</h2><button type="button" data-act="dash">Plocha</button></div>' +
     "<p>Plocha běží v tomto prohlížeči. Křivky, termostat i spínače běží dál v desce, i když stránku zavřeš.</p>" +
     '<div class="muted" id="sys-meta"></div>' +
+    (DEMO ? '<h2>Nahrát do desky přes USB</h2><p class="muted">Připoj ESP32 kabelem a nahraj do ní ESP OS i tenhle návrh (Wi‑Fi, prvky, automatizace) přímo z prohlížeče — nic se neinstaluje. Funguje v Chrome a Edge.</p>' +
+      '<div class="actions"><button type="button" class="primary" data-act="usb-install">Nahrát do desky</button></div>' : "") +
     (HOST ? boardPickHtml() : "") +
     logsOverviewHtml() +
     "<h2>Připojená čidla</h2>" + discoverHtml() +
@@ -3873,7 +3875,7 @@ function navBtn(act, label, extra) {
 }
 function shell() {
   const banner = DEMO
-    ? '<div class="banner">Ukázka ESP OS v prohlížeči — přidávej karty a automatizace. Nic se nekompiluje ani nenahrává na ESP; uložení zůstává jen u tebe v prohlížeči.</div>'
+    ? '<div class="banner">Ukázka ESP OS v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky.</div>'
     : HOST
     ? '<div class="banner">Náhled návrhu. Po nahrání bude stejná plocha v prohlížeči na ESP32. <a href="/">Sestavit a nahrát</a></div>'
     : (state.sta === false ? '<div class="banner">Deska není v domácí síti, hodiny ze sítě ještě nejdou. <a href="/portal">Přihlásit Wi-Fi</a></div>' : "");
@@ -4820,6 +4822,7 @@ async function onClick(ev) {
   if (act === "redo") { redo(); return; }
   if (act === "recipe") { openRecipe(el.dataset.recipe); return; }
   if (act === "recipe-quick") { openRecipe(el.dataset.recipe); applyRecipeNow(); return; }
+  if (act === "usb-install") { save(true).then((ok) => { if (ok) location.href = "install.html"; }); return; }
   if (act === "quick-hide") { localStorage.setItem("espos-quick-hide", "1"); render(); toast("Recepty najdeš kdykoli pod Přidat."); return; }
   if (act === "print") { document.querySelectorAll(".g-example").forEach((d) => { d.open = true; }); window.print(); return; }
   if (act === "recipe-cancel") { ui.recipe = null; render(); return; }
