@@ -78,8 +78,21 @@ function shortenSection(page, startRe, endMark) {
 export function toLite(page) {
   let p = page;
   // 1) označené bloky
-  p = p.replace(/\/\*@rich\*\/[\s\S]*?\/\*@else([\s\S]*?)@end\*\//g, (all, alt) => alt);
-  p = p.replace(/\/\*@rich\*\/[\s\S]*?\/\*@end\*\//g, "");
+  // projdi značky popořadě: /*@rich*/ … /*@end*/ zmizí, /*@rich*/ … /*@else náhrada @end*/ → náhrada
+  for (let i = p.indexOf("/*@rich*/"); i >= 0; i = p.indexOf("/*@rich*/", i)) {
+    const end = p.indexOf("/*@end*/", i);
+    const els = p.indexOf("/*@else", i);
+    if (els >= 0 && (end < 0 || els < end)) {
+      const close = p.indexOf("@end*/", els);
+      if (close < 0) throw new Error("/*@else bez @end*/");
+      const alt = p.slice(els + 7, close);
+      p = p.slice(0, i) + alt + p.slice(close + 6);
+      i += alt.length;
+    } else {
+      if (end < 0) throw new Error("/*@rich*/ bez /*@end*/");
+      p = p.slice(0, i) + p.slice(end + 8);
+    }
+  }
   p = p.replace(/<!--@rich-->[\s\S]*?<!--@end-->/g, "");
   if (/@rich|@end\*\//.test(p.replace(/\/\*__[A-Z_]+__\*\//g, ""))) throw new Error("neuzavřená značka @rich / @end");
   // 2) bubliny a prohlídka: první věta + odkaz na web
