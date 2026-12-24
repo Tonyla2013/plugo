@@ -780,6 +780,23 @@ button:disabled { opacity: .4; cursor: default; }
 .g-ex-body { padding: 0 14px 14px; }
 .g-ex-body h4 { margin: 12px 0 4px; }
 .g-wire { margin: 8px 0; }
+/*@rich*/
+.g-lesson { border: 1px solid #2E2E2C; border-radius: 16px; margin: 8px 0; background: #1A1A19; scroll-margin-top: 130px; }
+.g-lesson > summary { cursor: pointer; padding: 12px 14px; font-size: 17px; }
+.g-lesson-body { display: grid; grid-template-columns: minmax(0, 360px) 1fr; gap: 16px; padding: 0 14px 14px; align-items: start; }
+.g-lesson-body p { margin: 0 0 10px; color: #D6D4CE; line-height: 1.5; }
+.lesson-pic { width: 100%; height: auto; display: block; background: #141414; border: 1px solid #2E2E2C; border-radius: 12px; font-family: inherit; }
+.g-warn { border-left: 4px solid #FF8A7A; background: #2a1a18; padding: 8px 12px; border-radius: 8px; margin: 10px 0; }
+.g-warn ul, .g-check ul { margin: 6px 0 0; padding-left: 1.1em; }
+.g-check { border-left: 4px solid #7DD3A0; background: #16231b; padding: 8px 12px; border-radius: 8px; }
+.g-check li { list-style: none; margin-left: -1.1em; }
+.g-check label { display: flex; flex-direction: row; gap: 10px; align-items: flex-start; margin: 6px 0; font-weight: 400; color: #D6D4CE; cursor: pointer; }
+.g-check input[type="checkbox"] { width: 18px; height: 18px; margin: 2px 0 0; flex: none; accent-color: #7DD3A0; }
+.help-pic { margin-top: 8px; }
+.help-pic .lesson-pic { max-height: 210px; }
+.help-pic .linkish { margin-top: 6px; }
+@media (max-width: 720px) { .g-lesson-body { grid-template-columns: 1fr; } }
+/*@end*/
 .g-dl dt { font-weight: 700; margin-top: 10px; }
 .g-dl dd { margin: 2px 0 0 0; color: #C9C7C1; }
 .quick { margin-bottom: 14px; padding: 12px 14px; border-radius: 18px; background: linear-gradient(160deg, #252524, #1A1A19); border: 1px solid #3A3A38; }
@@ -876,6 +893,13 @@ header > div:first-child { display: flex; align-items: center; gap: 22px; }
 #clock { font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; font-stretch: condensed; font-weight: 500; font-size: 28px; letter-spacing: 0; line-height: 1; }
 #clock-note { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }
 .net { font-size: 12px; }
+.log-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.log-bar { height: 8px; border-radius: 4px; background: #1E1E1D; border: 1px solid #2E2E2C; overflow: hidden; margin: 10px 0 4px; }
+.log-bar span { display: block; height: 100%; background: #7DD3A0; }
+.log-box a.btn { display: inline-block; padding: 8px 12px; border: 1px solid #2E2E2C; border-radius: 8px; background: #1E1E1D; color: #E8E6E1; text-decoration: none; font-size: 13px; }
+.log-box a.btn:hover { border-color: #FFB547; }
+.log-list { margin: 6px 0; padding-left: 18px; color: #A3A19B; }
+.log-list button { background: none; border: none; color: #FFB547; padding: 0; cursor: pointer; font: inherit; }
 .board-badge { font-size: 12px; padding: 4px 10px; border: 1px solid #2E2E2C; border-radius: 999px; background: #1E1E1D; color: #A3A19B; cursor: pointer; }
 .board-badge:hover { color: #E8E6E1; border-color: #FFB547; }
 .board-badge.warn { color: #FFB547; border-color: #FFB547; }
@@ -979,6 +1003,9 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #FFB547; ou
 <div id="tour-dim"><div class="hole"></div></div>
 <script>
 const ESP_OS_MODE = "demo";
+/* v3.4: ořezaná verze pro desky se 4 MB flash — bez obrázků, příkladů a dlouhých vysvětlivek (viz shared/page-build.mjs) */
+const LITE = "full" === "lite";
+const WEB_GUIDE = "https://espos.nomix.cz/";
 const CURVE_W = 1000;
 const CURVE_H = 300;
 
@@ -990,7 +1017,7 @@ const CURVE_H = 300;
  * stránka v desce použije čip, na kterém běží. */
 const BOARDS = {
   esp32s3: {
-    name: "ESP32-S3", env: "esp32s3", chipFamily: "ESP32-S3", flash: "8 MB",
+    name: "ESP32-S3", env: "esp32s3", fsKB: 1600, chipFamily: "ESP32-S3", flash: "8 MB",
     boards: "DevKitC-1, N16R8 a klony",
     pins: [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47],
     inputOnly: [], analog: [1, 2, 4, 5, 6, 7, 8, 9, 10], rgb: [48, 38], i2c: [8, 9], ledc: 8,
@@ -998,7 +1025,7 @@ const BOARDS = {
     rgbNames: { 48: "GPIO 48 — DevKitC-1 v1.0 / klony", 38: "GPIO 38 — DevKitC-1 v1.1" }
   },
   esp32: {
-    name: "ESP32 (klasická)", env: "esp32", chipFamily: "ESP32", flash: "4 MB",
+    name: "ESP32 (klasická)", env: "esp32", fsKB: 192, chipFamily: "ESP32", flash: "4 MB",
     boards: "ESP32-WROOM-32, DevKit V1 (30/38 pinů), NodeMCU-32S",
     pins: [2, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39],
     inputOnly: [34, 35, 36, 39], analog: [32, 33, 34, 35, 36, 39], rgb: [], i2c: [21, 22], ledc: 16,
@@ -1006,7 +1033,7 @@ const BOARDS = {
     rgbNames: {}
   },
   esp32s2: {
-    name: "ESP32-S2", env: "esp32s2", chipFamily: "ESP32-S2", flash: "4 MB",
+    name: "ESP32-S2", env: "esp32s2", fsKB: 192, chipFamily: "ESP32-S2", flash: "4 MB",
     boards: "Lolin/Wemos S2 mini, Saola-1 (bez Bluetooth)",
     pins: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42],
     inputOnly: [], analog: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], rgb: [18], i2c: [33, 35], ledc: 8,
@@ -1014,7 +1041,7 @@ const BOARDS = {
     rgbNames: { 18: "GPIO 18 — Saola-1" }
   },
   esp32c3: {
-    name: "ESP32-C3", env: "esp32c3", chipFamily: "ESP32-C3", flash: "4 MB",
+    name: "ESP32-C3", env: "esp32c3", fsKB: 192, chipFamily: "ESP32-C3", flash: "4 MB",
     boards: "SuperMini, XIAO ESP32C3, DevKitM-1",
     pins: [0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21],
     inputOnly: [], analog: [0, 1, 2, 3, 4], rgb: [8], i2c: [4, 5], ledc: 6,
@@ -1023,6 +1050,60 @@ const BOARDS = {
   }
 };
 const DEFAULT_BOARD = "esp32s3";
+
+/* ---------- v3.3 Záznamy (logy) čidel ----------
+ * Deska ukládá průměr za interval do paměti flash, drží ho zvolený počet dní a pak
+ * nejstarší přepisuje. Soubor má pevnou velikost (zabere se hned celý). Stejné volby
+ * a výpočet jako firmware/src/datalog.cpp. */
+const LOG_EVERY = [0, 60, 300, 600, 900, 1800, 3600];
+const LOG_KEEP = [1, 3, 7, 14, 30, 90, 365];
+const LOG_KINDS = ["sensor", "temperature", "analog_channel"];
+const LOG_HEAD = 20, LOG_REC = 8, FS_BLOCK = 4096;
+function canLog(b) { return !!b && LOG_KINDS.includes(b.kind); }
+function logOn(b) { return canLog(b) && Number(b.logEvery) > 0; }
+function logRecords(b) {
+  if (!logOn(b)) return 0;
+  return Math.max(2, Math.min(600000, Math.floor((Number(b.logKeep) || 7) * 86400 / Number(b.logEvery))));
+}
+/** Kolik bajtů zabere záznam v paměti (zaokrouhleno na bloky flash + blok na údaje o souboru). */
+function logBytes(b) {
+  const n = logRecords(b);
+  return n ? Math.ceil((LOG_HEAD + n * LOG_REC) / FS_BLOCK) * FS_BLOCK + FS_BLOCK : 0;
+}
+function logTotalBytes(config) { return ((config && config.blocks) || []).reduce((a, b) => a + logBytes(b), 0); }
+/** Kolik místa smí logy zabrat: 70 % souborového systému (zbytek nastavení, žurnál, dávkovač). */
+function logBudgetBytes(boardId) {
+  const b = BOARDS[boardId] || BOARDS[DEFAULT_BOARD];
+  return Math.floor(b.fsKB * 1024 * 0.7 / FS_BLOCK) * FS_BLOCK;
+}
+function fmtBytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return Math.round(n / 1024) + " kB";
+  return (Math.round(n / 1024 / 1024 * 10) / 10).toString().replace(".", ",") + " MB";
+}
+function logEveryText(sec) {
+  sec = Number(sec);
+  if (!sec) return "neukládat";
+  return sec >= 3600 ? (sec / 3600 === 1 ? "každou hodinu" : "každé " + sec / 3600 + " h") : (sec / 60 === 1 ? "každou minutu" : "každých " + sec / 60 + " min");
+}
+function logKeepText(days) {
+  days = Number(days);
+  if (days === 1) return "1 den";
+  if (days === 7) return "1 týden";
+  if (days === 14) return "2 týdny";
+  if (days === 30) return "1 měsíc";
+  if (days === 90) return "3 měsíce";
+  if (days === 365) return "1 rok";
+  return days + (days < 5 ? " dny" : " dní");
+}
+function normalizeLog(b) {
+  if (!canLog(b)) { delete b.logEvery; delete b.logKeep; return; }
+  const ev = Number(b.logEvery) || 0;
+  b.logEvery = LOG_EVERY.includes(ev) ? ev : 0;
+  const kp = Number(b.logKeep) || 7;
+  b.logKeep = LOG_KEEP.includes(kp) ? kp : 7;
+  if (!b.logEvery) { delete b.logEvery; delete b.logKeep; }
+}
 let boardNow = DEFAULT_BOARD;
 function boardOf(config) { return BOARDS[config && config.board] ? config.board : DEFAULT_BOARD; }
 function currentBoard() { return BOARDS[boardNow]; }
@@ -3126,6 +3207,11 @@ function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
   setBoard(boardOf(config));
+  for (const b of config.blocks) normalizeLog(b);
+  {
+    const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config));
+    if (need > have) return "Záznamy (logy) se nevejdou do paměti desky: potřebují " + fmtBytes(need) + ", pro záznamy je " + fmtBytes(have) + ". Zkrať dobu uchování nebo prodluž interval.";
+  }
   const kinds = new Set([
     "pwm_curve", "pwm_map", "pwm_group", "board_rgb", "pixel_strip",
     "digital_out", "digital_schedule", "schedule",
@@ -4752,6 +4838,7 @@ function importConfig(current, incoming) {
   if (err) return { config: null, error: "Návrh nejde použít: " + err };
   return { config: next, error: "" };
 }
+
 
 const DEMO = ESP_OS_MODE === "demo";
 const HOST = ESP_OS_MODE === "host" || DEMO;
@@ -6884,7 +6971,7 @@ function editHtml() {
     '<label>Název<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
     (pinUses(block).length || block.expanderId || block.busId ? '<label>' + lab("Kde je umístěné", "where") + '<input data-field="where" data-id="' + id + '" value="' + esc(whereOf(block)) + '" maxlength="40" placeholder="např. akvárium vlevo, sklep u kotle"></label>' : "") +
     whatBox(block) + wiringBox(block, false) +
-    ((block.kind === "sensor" || block.kind === "temperature" || block.kind === "analog_channel") ? historyBox(block) : "") +
+    ((block.kind === "sensor" || block.kind === "temperature" || block.kind === "analog_channel") ? historyBox(block) + logBox(block) : "") +
     (canExplainWhy(block) ? '<div data-why="' + esc(block.id) + '">' + whyBox(block) + "</div>" : "") +
     (block.kind === "temperature" || block.kind === "display" || block.kind === "i2c_expander" || block.kind === "doser" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" ? "" : pinSelect(block)) +
     "<div class=\"muted\">Podoba na ploše</div>" + looksHtml(block) +
@@ -7493,6 +7580,7 @@ function systemHtml() {
     "<p>Plocha běží v tomto prohlížeči. Křivky, termostat i spínače běží dál v desce, i když stránku zavřeš.</p>" +
     '<div class="muted" id="sys-meta"></div>' +
     (HOST ? boardPickHtml() : "") +
+    logsOverviewHtml() +
     "<h2>Připojená čidla</h2>" + discoverHtml() +
     "<h2>Čas</h2>" +
     (HOST ? "<p class=\"muted\">V náhledu se používá čas tohoto počítače. Na desce se čas vezme sám ze sítě, jakmile je deska přihlášená k Wi-Fi.</p>" :
@@ -7643,6 +7731,10 @@ function render() {
   applyBoard();
   paintLive();
   balloonAfterRender();
+  if (document.getElementById("log-body")) {
+    if (!ui.log || ui.log.id !== ui.editId) loadLog(ui.editId, "1d");
+    else paintLog();
+  }
   if (document.getElementById("hist-body")) {
     if (!ui.hist || ui.hist.id !== ui.editId) { ui.histAt = Date.now(); loadHistory(ui.editId, "short"); }
     else paintHistory();
@@ -8142,6 +8234,32 @@ function onField(ev) {
     scheduleSave();
     return;
   }
+  if (field === "logEvery" || field === "logKeep") {
+    if (!canLog(block)) return;
+    const before = { e: block.logEvery, k: block.logKeep };
+    const wasOn = logOn(block);
+    if (field === "logEvery") block.logEvery = Number(el.value) || 0;
+    else block.logKeep = Number(el.value) || 7;
+    if (logOn(block) && !block.logKeep) block.logKeep = 7;
+    const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config));
+    if (need > have) {
+      block.logEvery = before.e; block.logKeep = before.k;
+      toast("Tolik se do paměti nevejde: záznamy by zabraly " + fmtBytes(need) + ", pro záznamy je " + fmtBytes(have) + ". Zvol kratší dobu nebo delší interval.");
+      render();
+      return;
+    }
+    if (!HOST && wasOn && !confirm(logOn(block) ? "Změna smaže dosavadní záznam „" + block.name + "“ a začne znovu. Pokračovat?" : "Vypnutím se záznam „" + block.name + "“ smaže. Pokračovat?")) {
+      block.logEvery = before.e; block.logKeep = before.k;
+      render();
+      return;
+    }
+    if (!logOn(block)) { delete block.logEvery; delete block.logKeep; }
+    ui.log = null;
+    toast(logOn(block) ? "Záznam: " + logEveryText(block.logEvery) + ", drží " + logKeepText(block.logKeep) + " — zabere " + fmtBytes(logBytes(block)) + "." : "Záznam vypnutý.");
+    scheduleSave();
+    render();
+    return;
+  }
   if (field === "rgbPin") {
     if (!isBoardRgbBlock(block)) return;
     block.pin = currentBoard().rgb.includes(Number(el.value)) ? Number(el.value) : BOARD_RGB_PIN;
@@ -8516,6 +8634,13 @@ async function onClick(ev) {
   if (act === "share-download") { downloadDesign(); return; }
   if (act === "incoming-yes") { applyIncoming(); return; }
   if (act === "incoming-no") { ui.incoming = null; if (location.hash) history.replaceState(null, "", pageUrl()); render(); return; }
+  if (act === "log-range") { loadLog(el.dataset.id, el.dataset.range); document.querySelectorAll('[data-act="log-range"]').forEach((b) => b.classList.toggle("on", b === el)); return; }
+  if (act === "log-clear") {
+    const b = blockById(el.dataset.id);
+    if (!b || !confirm("Smazat celý uložený záznam „" + b.name + "“? Tohle nejde vrátit.")) return;
+    fetch("/api/log-clear?id=" + encodeURIComponent(b.id), { method: "POST" }).then(() => { toast("Záznam smazán."); loadLog(b.id, (ui.log && ui.log.range) || "1d"); });
+    return;
+  }
   if (act === "hist") { ui.histAt = Date.now(); loadHistory(el.dataset.id, el.dataset.range); document.querySelectorAll('[data-act="hist"]').forEach((b) => b.classList.toggle("on", b === el)); return; }
   if (act === "health") { ui.view = "system"; render(); const h = document.getElementById("health"); if (h) h.scrollIntoView({ behavior: "smooth" }); return; }
   if (act === "why") {
@@ -8658,7 +8783,8 @@ async function onClick(ev) {
     render();
     return;
   }
-  if (act === "guide") { ui.view = "guide"; render(); return; }
+  if (act === "guide") { ui.view = "guide"; ui.lesson = null; render(); return; }
+  if (act === "lesson") { openLesson(el.dataset.lesson); return; }
   if (act === "buzz-test" || (act === "toggle" && (blockById(el.dataset.id) || {}).kind === "buzzer")) {
     buzzTest(blockById(el.dataset.id));
     return;
@@ -9846,7 +9972,10 @@ function hideBalloon() {
 }
 /** Vysvětlení pro libovolný klíč: HELP, nebo dynamické (čidla, recepty…). */
 function helpEntry(key) {
-  if (HELP[key]) return HELP[key];
+  if (HELP[key]) {
+    const pic = helpPicture(key);
+    return pic ? { t: HELP[key].t, b: HELP[key].b + pic } : HELP[key];
+  }
   if (typeof dynamicHelp === "function") {
     const d = dynamicHelp(key);
     if (d) return d;
@@ -9859,7 +9988,7 @@ function helpEntry(key) {
  * =================================================================== */
 const WIRE_COLOR_NAMES = { "#e5484d": "červený", "#3b3f46": "černý", "#8AB4FF": "modrý", "#f5c542": "žlutý", "#30c48d": "zelený", "#b57bff": "fialový" };
 /** SVG obrázek: deska vlevo, čidlo vpravo, barevné drátky mezi nimi. */
-function wiringSvg(block) {
+/*@rich*/function wiringSvg(block) {
   const w = wiringFor(block);
   if (!w) return "";
   const n = w.wires.length;
@@ -9882,6 +10011,9 @@ function wiringSvg(block) {
     '<text x="431" y="30" text-anchor="middle" font-size="12" font-weight="800" fill="#ffd28a">' + esc((w.title || "ČIDLO").replace(/\s*\(.*\)\s*/, "").slice(0, 18).toUpperCase()) + "</text>" +
     rows + "</svg>";
 }
+/*@else
+function wiringSvg() { return ""; }
+@end*/
 /** Zapojení slovy: „1. Červený drátek: VCC → 3V3“. */
 function wiringSteps(block) {
   const w = wiringFor(block);
@@ -9899,7 +10031,7 @@ function wiringSteps(block) {
 /** Rozbalovací box „Jak to zapojit?“ — v nastavení karty i v průvodci. */
 function wiringBox(block, open) {
   if (!wiringFor(block)) return "";
-  return '<details class="wiring-box"' + (open ? " open" : "") + '><summary>🔌 Jak to zapojit? <span class="muted">(obrázek a postup)</span></summary>' +
+  return '<details class="wiring-box"' + (open ? " open" : "") + '><summary>🔌 Jak to zapojit? <span class="muted">(' + (LITE ? "postup" : "obrázek a postup") + ')</span></summary>' +
     wiringSvg(block) + wiringSteps(block) + "</details>";
 }
 /** Krátké „co to je“ k prvku. */
@@ -10011,7 +10143,7 @@ async function runDiscover() {
   render();
 }
 /* ---------- Návod pro úplné začátečníky ---------- */
-const GUIDE_EXAMPLES = [
+/*@rich*/const GUIDE_EXAMPLES = [
   {
     recipe: "aquarium", title: "Teploměr a topení do akvária",
     parts: ["Deska ESP32 (S3, C3 nebo klasická)", "Vodotěsný teploměr DS18B20 (kovová trubička na kabelu)", "Rezistor 4,7 kΩ (často je přibalený)", "Modul relé 1 kanál, 5 V", "Topítko do akvária (zapojené přes relé)"],
@@ -10038,6 +10170,9 @@ const GUIDE_EXAMPLES = [
     tips: ["Nedávej čidlo hned vedle desky — deska hřeje a teplota by byla vyšší.", "Kupuj BME280, ne BMP280 — BMP neumí vlhkost."]
   }
 ];
+/*@else
+const GUIDE_EXAMPLES = [];
+@end*/
 function guideExampleBlocks(ex) {
   const r = RECIPES.find((x) => x.id === ex.recipe);
   if (!r) return { blocks: [], error: "" };
@@ -10068,7 +10203,7 @@ function guideExampleHtml(ex, i) {
     '<button type="button" data-act="recipe" data-recipe="' + r.id + '">Nastavit sám</button></div>' +
     "</div></details>";
 }
-const GLOSSARY = [
+/*@rich*/const GLOSSARY = [
   ["Deska (ESP32)", "Malý počítač. Čte čidla, spíná věci a ukazuje tuhle stránku. Napájí se USB kabelem."],
   ["Pin / GPIO", "Kovová nožička na desce s číslem (GPIO 4). Na ni připojíš drátek od čidla."],
   ["3V3 a GND", "Napájení pro čidla: 3V3 = plus (+3,3 V), GND = mínus (zem). Každé čidlo potřebuje oba."],
@@ -10079,6 +10214,9 @@ const GLOSSARY = [
   ["Hystereze / rozmezí", "Dvě hranice místo jedné, aby se topení nezapínalo a nevypínalo každou vteřinu."],
   ["ntfy", "Bezplatná aplikace do mobilu. Přes ni ti deska posílá zprávy."]
 ];
+/*@else
+const GLOSSARY = [];
+@end*/
 const TROUBLES = [
   ["Karta ukazuje „Čekám“ nebo žádné číslo", "Čidlo neodpovídá. Otevři Systém → Kontrola — napíše, co zkontrolovat (drátky, rezistor, prohozené piny)."],
   ["Relé dělá pravý opak (zapne, když má vypnout)", "V nastavení spínače zaškrtni „Spíná nulou“ (active low). Většina levných relé modulů to tak má."],
@@ -10086,6 +10224,240 @@ const TROUBLES = [
   ["Nemůžu desku najít", "Připoj mobil k Wi-Fi síti ESP-OS-xxxx a otevři 192.168.4.1. Tam desku přihlásíš do domácí Wi-Fi."],
   ["Udělal jsem chybu", "Zmáčkni ↶ nahoře. Vrátí poslední změnu — i smazanou kartu nebo celý recept."]
 ];
+/*@rich*/
+/* ---------- v3.4 Úplné základy: lekce s obrázky (jen plná verze — PC, web, ESP32-S3) ----------
+ * Každá lekce: obrázek (SVG kreslené kódem), vysvětlení, „Pozor“ a „Zkontroluj si“.
+ * Bubliny s otazníkem u stejných pojmů ukazují obrázek z lekce (HELP_PICS). */
+const LC = { pcb: "#1F2A3A", pcbLine: "#8AB4FF", shield: "#9AA3AD", txt: "#E8E6E1", mut: "#A3A19B", amber: "#FFB547", red: "#FF6B5B", blk: "#6E6E6E", yel: "#F2D24B", grn: "#7DD3A0", blu: "#6FA8FF", org: "#FF9F43", pin: "#C9A227" };
+function lsvg(w, h, inner, label) {
+  return '<svg class="lesson-pic" viewBox="0 0 ' + w + " " + h + '" role="img" aria-label="' + esc(label) + '">' + inner + "</svg>";
+}
+function lt(x, y, s, o) {
+  o = o || {};
+  return '<text x="' + x + '" y="' + y + '" font-size="' + (o.size || 12) + '" fill="' + (o.fill || LC.txt) + '"' + (o.anchor ? ' text-anchor="' + o.anchor + '"' : "") + (o.bold ? ' font-weight="800"' : "") + ">" + s + "</text>";
+}
+function lpin(x, y) { return '<rect x="' + (x - 5) + '" y="' + (y - 5) + '" width="10" height="10" rx="2" fill="#2a2a29" stroke="' + LC.pin + '" stroke-width="2"/>'; }
+function lwire(d, color, w) { return '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="' + (w || 5) + '" stroke-linecap="round" stroke-linejoin="round"/>'; }
+function larrow(x1, y1, x2, y2) {
+  return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="' + LC.amber + '" stroke-width="2" marker-end="url(#lar)"/>';
+}
+const LDEFS = '<defs><marker id="lar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#FFB547"/></marker></defs>';
+
+/** Deska shora: modul s plechovým krytem, USB, tlačítka, dvě řady pinů. */
+function boardPic() {
+  const left = [["3V3", LC.red], ["3V3", LC.red], ["RST", LC.mut], ["4", LC.txt], ["5", LC.txt], ["6", LC.txt], ["7", LC.txt], ["15", LC.txt], ["16", LC.txt], ["17", LC.txt], ["18", LC.txt]];
+  const right = [["GND", LC.blk], ["TX", LC.mut], ["RX", LC.mut], ["1", LC.txt], ["2", LC.txt], ["42", LC.txt], ["41", LC.txt], ["40", LC.txt], ["39", LC.txt], ["38", LC.txt], ["5V", LC.org]];
+  let s = LDEFS + '<rect x="110" y="20" width="140" height="300" rx="10" fill="' + LC.pcb + '" stroke="' + LC.pcbLine + '" stroke-width="2"/>';
+  s += '<rect x="135" y="40" width="90" height="110" rx="4" fill="' + LC.shield + '" stroke="#C8CFD6"/>' + lt(180, 92, "ESP32-S3", { anchor: "middle", size: 12, fill: "#1b1b1b", bold: true }) + lt(180, 108, "WROOM-1", { anchor: "middle", size: 10, fill: "#1b1b1b" });
+  s += '<rect x="150" y="160" width="60" height="8" rx="2" fill="#2E2E2C"/>';
+  s += '<rect x="160" y="300" width="40" height="26" rx="5" fill="#B9BEC4" stroke="#E0E3E6"/>' + lt(180, 342, "USB", { anchor: "middle", fill: LC.mut, size: 11 });
+  s += '<circle cx="135" cy="275" r="8" fill="#3A3A38" stroke="#777"/>' + lt(135, 296, "BOOT", { anchor: "middle", size: 9, fill: LC.mut });
+  s += '<circle cx="225" cy="275" r="8" fill="#3A3A38" stroke="#777"/>' + lt(225, 296, "RST", { anchor: "middle", size: 9, fill: LC.mut });
+  s += '<circle cx="180" cy="240" r="7" fill="' + LC.grn + '" opacity=".85"/>' + lt(180, 262, "LED", { anchor: "middle", size: 9, fill: LC.mut });
+  left.forEach(([n, c], i) => { const y = 40 + i * 24; s += lpin(122, y) + lt(100, y + 4, n, { anchor: "end", fill: c, bold: true }); });
+  right.forEach(([n, c], i) => { const y = 40 + i * 24; s += lpin(238, y) + lt(260, y + 4, n, { fill: c, bold: true }); });
+  s += larrow(40, 175, 112, 112) + lt(8, 190, "piny (nožičky)", { fill: LC.amber, size: 11 });
+  s += larrow(320, 100, 228, 90) + lt(282, 118, "mozek + Wi-Fi", { fill: LC.amber, size: 11 });
+  s += larrow(320, 330, 204, 318) + lt(290, 346, "sem kabel", { fill: LC.amber, size: 11 });
+  return lsvg(360, 360, s, "Deska ESP32 shora");
+}
+function powerPic() {
+  let s = LDEFS + '<rect x="10" y="20" width="120" height="170" rx="10" fill="' + LC.pcb + '" stroke="' + LC.pcbLine + '"/>' + lt(70, 42, "DESKA", { anchor: "middle", bold: true, fill: "#B5CCFF" });
+  s += '<rect x="230" y="40" width="120" height="130" rx="10" fill="#3a2a12" stroke="' + LC.amber + '"/>' + lt(290, 62, "ČIDLO", { anchor: "middle", bold: true, fill: "#ffd28a" });
+  const rows = [["3V3", "VCC", LC.red, 85], ["GND", "GND", LC.blk, 120], ["GPIO 4", "DATA", LC.yel, 155]];
+  for (const [a, b, c, y] of rows) {
+    s += lpin(118, y) + lpin(242, y) + lwire("M118 " + y + " C170 " + y + " 190 " + y + " 242 " + y, c) + lt(105, y + 4, a, { anchor: "end", bold: true }) + lt(256, y + 4, b, { bold: true });
+  }
+  s += lt(180, 210, "+ napájení  ·  zem (mínus)  ·  signál", { anchor: "middle", fill: LC.mut, size: 11 });
+  return lsvg(360, 220, s, "Napájení čidla: 3V3, GND a signál");
+}
+function wiresPic() {
+  // konec drátu: samec = kolíček ven, samice = dutinka (černá dírka na konci)
+  const endL = (y, male) => male
+    ? '<rect x="34" y="' + (y - 7) + '" width="22" height="14" rx="2" fill="#2E2E2C" stroke="#555"/><line x1="20" y1="' + y + '" x2="34" y2="' + y + '" stroke="' + LC.pin + '" stroke-width="3"/>'
+    : '<rect x="26" y="' + (y - 8) + '" width="30" height="16" rx="2" fill="#2E2E2C" stroke="#555"/><rect x="26" y="' + (y - 3) + '" width="6" height="6" fill="#111"/>';
+  const endR = (y, male) => male
+    ? '<rect x="260" y="' + (y - 7) + '" width="22" height="14" rx="2" fill="#2E2E2C" stroke="#555"/><line x1="282" y1="' + y + '" x2="296" y2="' + y + '" stroke="' + LC.pin + '" stroke-width="3"/>'
+    : '<rect x="260" y="' + (y - 8) + '" width="30" height="16" rx="2" fill="#2E2E2C" stroke="#555"/><rect x="284" y="' + (y - 3) + '" width="6" height="6" fill="#111"/>';
+  let s = "";
+  const rows = [["samec – samec", true, true, LC.red, "do nepájivého pole"], ["samec – samice", true, false, LC.yel, "z pole na pin čidla"], ["samice – samice", false, false, LC.blu, "z pinu desky na pin čidla"]];
+  rows.forEach(([name, a, b, c, use], i) => {
+    const y = 40 + i * 62;
+    s += endL(y, a) + lwire("M56 " + y + " C120 " + (y - 22) + " 200 " + (y + 22) + " 260 " + y, c, 6) + endR(y, b);
+    s += lt(160, y + 30, name + " — " + use, { anchor: "middle", fill: LC.mut, size: 11 });
+  });
+  return lsvg(320, 220, s, "Tři druhy drátků dupont");
+}
+function breadboardPic() {
+  let s = '<rect x="10" y="10" width="340" height="200" rx="8" fill="#ECE7DA" stroke="#BDB6A6"/>';
+  s += '<line x1="22" y1="26" x2="338" y2="26" stroke="' + LC.red + '" stroke-width="2"/><line x1="22" y1="194" x2="338" y2="194" stroke="' + LC.blu + '" stroke-width="2"/>';
+  for (let c = 0; c < 15; c++) {
+    const x = 34 + c * 21;
+    for (let r = 0; r < 5; r++) s += '<rect x="' + (x - 3) + '" y="' + (46 + r * 12 - 3) + '" width="6" height="6" fill="#444"/>';
+    for (let r = 0; r < 5; r++) s += '<rect x="' + (x - 3) + '" y="' + (124 + r * 12 - 3) + '" width="6" height="6" fill="#444"/>';
+    s += '<rect x="' + (x - 3) + '" y="33" width="6" height="6" fill="#444"/><rect x="' + (x - 3) + '" y="181" width="6" height="6" fill="#444"/>';
+  }
+  s += '<rect x="20" y="104" width="320" height="10" fill="#D8D1C0"/>';
+  s += '<rect x="96" y="36" width="12" height="62" rx="5" fill="none" stroke="' + LC.grn + '" stroke-width="3"/>';
+  s += '<rect x="96" y="114" width="12" height="62" rx="5" fill="none" stroke="' + LC.amber + '" stroke-width="3"/>';
+  s += '<rect x="24" y="28" width="312" height="12" rx="5" fill="none" stroke="' + LC.red + '" stroke-width="2" stroke-dasharray="4 3"/>';
+  s += lt(180, 228, "zelené: 5 dírek pod sebou je spojených · žlutá skupina je oddělená žlábkem", { anchor: "middle", size: 10.5, fill: LC.mut });
+  s += lt(180, 244, "červená/modrá lišta po délce = + a − pro celé pole", { anchor: "middle", size: 10.5, fill: LC.mut });
+  return lsvg(360, 252, s, "Nepájivé pole: které dírky jsou spojené");
+}
+function resistorPic() {
+  let s = LDEFS + '<rect x="10" y="30" width="110" height="140" rx="10" fill="' + LC.pcb + '" stroke="' + LC.pcbLine + '"/>' + lt(65, 52, "DESKA", { anchor: "middle", bold: true, fill: "#B5CCFF" });
+  s += '<rect x="250" y="30" width="100" height="140" rx="10" fill="#3a2a12" stroke="' + LC.amber + '"/>' + lt(300, 52, "DS18B20", { anchor: "middle", bold: true, fill: "#ffd28a", size: 11 });
+  s += lpin(110, 80) + lt(98, 84, "3V3", { anchor: "end", bold: true, fill: LC.red }) + lpin(110, 130) + lt(98, 134, "GPIO 4", { anchor: "end", bold: true });
+  s += lpin(262, 80) + lt(276, 84, "VCC", { bold: true }) + lpin(262, 130) + lt(276, 134, "DATA", { bold: true });
+  s += lwire("M110 80 L262 80", LC.red) + lwire("M110 130 L262 130", LC.yel);
+  s += lwire("M185 80 L185 92", "#999", 3) + lwire("M185 118 L185 130", "#999", 3);
+  s += '<rect x="176" y="92" width="18" height="26" rx="6" fill="#D9C7A0" stroke="#8a7a5a"/>';
+  for (const [y, c] of [[97, "#F2D24B"], [103, "#8E5BD6"], [109, "#E0453A"], [114, "#C9A227"]]) s += '<rect x="176" y="' + y + '" width="18" height="3" fill="' + c + '"/>';
+  s += larrow(230, 190, 198, 112) + lt(150, 205, "rezistor 4,7 kΩ: žlutá · fialová · červená", { anchor: "middle", fill: LC.amber, size: 11 });
+  return lsvg(360, 215, s, "Rezistor 4,7 kΩ mezi DATA a 3V3");
+}
+function relayPic() {
+  let s = LDEFS + '<rect x="10" y="30" width="96" height="130" rx="10" fill="' + LC.pcb + '" stroke="' + LC.pcbLine + '"/>' + lt(58, 52, "DESKA", { anchor: "middle", bold: true, fill: "#B5CCFF" });
+  s += '<rect x="140" y="30" width="110" height="130" rx="8" fill="#1d3557" stroke="' + LC.blu + '"/>' + '<rect x="160" y="50" width="70" height="50" rx="4" fill="#2b6cb0"/>' + lt(195, 80, "RELÉ", { anchor: "middle", bold: true, size: 13 });
+  const pins = [["5V", "VCC", LC.org, 110], ["GND", "GND", LC.blk, 128], ["GPIO 5", "IN", LC.yel, 146]];
+  for (const [a, b, c, y] of pins) s += lpin(98, y) + lpin(150, y) + lwire("M98 " + y + " L150 " + y, c, 4) + lt(86, y + 4, a, { anchor: "end", size: 10.5, bold: true }) + lt(160, y + 4, b, { size: 10, fill: LC.mut });
+  s += '<rect x="250" y="50" width="22" height="66" rx="3" fill="#2f855a"/>' + lt(261, 62, "NO", { size: 8, bold: true, anchor: "middle" }) + lt(261, 86, "COM", { size: 7, bold: true, anchor: "middle" }) + lt(261, 110, "NC", { size: 8, bold: true, anchor: "middle" });
+  s += '<rect x="300" y="150" width="50" height="40" rx="6" fill="#3a1d1d" stroke="' + LC.red + '"/>' + lt(325, 175, "230 V", { anchor: "middle", size: 11, bold: true, fill: LC.red });
+  s += lwire("M272 58 C300 58 320 90 325 150", LC.red, 3) + lwire("M272 82 C292 82 300 120 312 150", "#999", 3);
+  s += lt(180, 210, "malé napětí zleva ovládá velké napětí vpravo — nikdy se nedotýkají", { anchor: "middle", size: 10.5, fill: LC.mut });
+  return lsvg(360, 220, s, "Modul relé: ovládání a spínaný obvod");
+}
+function signalPic() {
+  let s = lt(90, 22, "DIGITÁLNÍ", { anchor: "middle", bold: true, fill: LC.blu }) + lt(270, 22, "ANALOGOVÝ", { anchor: "middle", bold: true, fill: LC.grn });
+  s += lwire("M20 110 L50 110 L50 50 L90 50 L90 110 L110 110 L110 50 L160 50", LC.blu, 3);
+  s += lwire("M200 100 C220 40 240 40 255 80 C270 120 290 120 305 70 C315 45 330 55 340 75", LC.grn, 3);
+  s += lt(90, 140, "jen ZAP / VYP", { anchor: "middle", fill: LC.mut, size: 11 }) + lt(270, 140, "plynulé napětí 0–3,3 V", { anchor: "middle", fill: LC.mut, size: 11 });
+  s += lt(90, 160, "tlačítko, pohyb, dveře", { anchor: "middle", fill: LC.mut, size: 11 }) + lt(270, 160, "vlhkost půdy, pH, plyn", { anchor: "middle", fill: LC.mut, size: 11 });
+  return lsvg(360, 172, s, "Digitální a analogový signál");
+}
+function i2cPic() {
+  let s = '<rect x="10" y="30" width="90" height="120" rx="10" fill="' + LC.pcb + '" stroke="' + LC.pcbLine + '"/>' + lt(55, 52, "DESKA", { anchor: "middle", bold: true, fill: "#B5CCFF" });
+  s += lpin(92, 80) + lt(82, 84, "SDA", { anchor: "end", bold: true }) + lpin(92, 115) + lt(82, 119, "SCL", { anchor: "end", bold: true });
+  s += lwire("M92 80 L340 80", LC.blu, 4) + lwire("M92 115 L340 115", LC.grn, 4);
+  for (const [x, n, a] of [[150, "BH1750", "0x23"], [260, "SHT31", "0x44"]]) {
+    s += lwire("M" + (x + 15) + " 80 L" + (x + 15) + " 150", LC.blu, 3) + lwire("M" + (x + 35) + " 115 L" + (x + 35) + " 150", LC.grn, 3);
+    s += '<rect x="' + x + '" y="150" width="60" height="40" rx="6" fill="#3a2a12" stroke="' + LC.amber + '"/>' + lt(x + 30, 168, n, { anchor: "middle", size: 10, bold: true, fill: "#ffd28a" }) + lt(x + 30, 182, "adresa " + a, { anchor: "middle", size: 9, fill: LC.mut });
+  }
+  s += lt(220, 70, "data (SDA)", { anchor: "middle", fill: LC.blu, size: 11 }) + lt(220, 108, "takt (SCL)", { anchor: "middle", fill: LC.grn, size: 11 });
+  return lsvg(360, 200, s, "Sběrnice I2C: více čidel na dvou drátcích");
+}
+function uploadPic() {
+  let s = LDEFS + '<rect x="10" y="40" width="100" height="70" rx="6" fill="#2a2a29" stroke="#777"/><rect x="18" y="48" width="84" height="48" fill="#1F2A3A"/>' + lt(60, 128, "počítač", { anchor: "middle", fill: LC.mut, size: 11 });
+  s += lwire("M110 80 C140 80 140 80 170 80", "#BBB", 4);
+  s += '<rect x="170" y="55" width="60" height="50" rx="6" fill="' + LC.pcb + '" stroke="' + LC.pcbLine + '"/>' + lt(200, 84, "ESP32", { anchor: "middle", bold: true, size: 11, fill: "#B5CCFF" });
+  s += '<path d="M245 60 q15 20 0 40 M255 52 q24 28 0 56" fill="none" stroke="' + LC.grn + '" stroke-width="3"/>';
+  s += '<rect x="290" y="35" width="50" height="90" rx="8" fill="#2a2a29" stroke="#777"/>' + lt(315, 70, "ESP-OS", { anchor: "middle", size: 9, fill: LC.grn }) + lt(315, 86, "192.168", { anchor: "middle", size: 8, fill: LC.mut }) + lt(315, 96, ".4.1", { anchor: "middle", size: 8, fill: LC.mut });
+  s += lt(60, 160, "1. nahraj kabelem", { anchor: "middle", size: 11, fill: LC.amber }) + lt(200, 160, "2. deska vysílá Wi-Fi", { anchor: "middle", size: 11, fill: LC.amber }) + lt(315, 160, "3. mobil", { anchor: "middle", size: 11, fill: LC.amber });
+  return lsvg(360, 172, s, "Nahrání a první spuštění");
+}
+function safetyPic() {
+  let s = '<rect x="20" y="20" width="140" height="90" rx="10" fill="' + LC.pcb + '" stroke="' + LC.pcbLine + '"/>';
+  s += lpin(60, 80) + lt(60, 100, "3V3", { anchor: "middle", fill: LC.red, bold: true }) + lpin(120, 80) + lt(120, 100, "GND", { anchor: "middle", bold: true });
+  s += lwire("M60 80 C70 40 110 40 120 80", LC.red, 4);
+  s += '<line x1="78" y1="34" x2="102" y2="58" stroke="' + LC.red + '" stroke-width="6"/><line x1="102" y1="34" x2="78" y2="58" stroke="' + LC.red + '" stroke-width="6"/>';
+  s += lt(90, 130, "zkrat = spálená deska", { anchor: "middle", fill: LC.red, size: 11, bold: true });
+  s += '<rect x="200" y="20" width="140" height="90" rx="10" fill="#1C1C1B" stroke="#555"/>';
+  s += '<rect x="212" y="52" width="40" height="26" rx="5" fill="' + LC.pcb + '" stroke="' + LC.pcbLine + '"/><rect x="252" y="59" width="8" height="12" fill="#B9BEC4"/>';
+  s += '<rect x="284" y="58" width="22" height="14" rx="3" fill="#B9BEC4"/>' + lwire("M306 65 C318 65 322 80 330 80", "#BBB", 4);
+  s += lt(272, 46, "odpojeno", { anchor: "middle", fill: LC.amber, size: 11, bold: true }) + '<line x1="264" y1="65" x2="280" y2="65" stroke="' + LC.amber + '" stroke-width="2" stroke-dasharray="3 3"/>';
+  s += lt(270, 130, "zapojuj s odpojeným kabelem", { anchor: "middle", fill: LC.amber, size: 11, bold: true });
+  return lsvg(360, 142, s, "Bezpečnost: bez napájení a bez zkratu");
+}
+
+const LESSONS = [
+  { id: "deska", icon: "🧩", title: "Co je deska ESP32", pic: boardPic,
+    text: ["<b>ESP32 je malý počítač</b> velký jako žvýkačka. Má v sobě procesor, paměť a <b>Wi-Fi</b>. Když do něj nahraješ ESP OS, běží sám — měří, spíná a hlídá, i když máš počítač vypnutý.",
+      "Po stranách má <b>piny</b> (nožičky). Na ně se připojují drátky k čidlům a spínačům. Každý pin má <b>číslo</b> (GPIO 4, GPIO 5…), které je vytištěné vedle něj na desce — někdy jen „4“, jindy „IO4“ nebo „GPIO4“. V aplikaci uvidíš vždy to samé číslo.",
+      "Některé piny nemají číslo, ale nápis: <b>3V3</b> a <b>5V</b> dávají napájení, <b>GND</b> je zem (mínus). Těm se věnuje další lekce.",
+      "Tlačítko <b>BOOT</b> potřebuješ jen výjimečně při prvním nahrání, <b>RST</b> desku restartuje (jako vypnout a zapnout)."],
+    warn: ["Desku nepokládej na kovový stůl ani alobal — piny by se mohly navzájem propojit."],
+    check: ["Najdu na své desce piny 3V3 a GND?", "Vidím vedle pinů vytištěná čísla?", "Vím, jaký čip mám (nápis na plechovém krytu)?"] },
+  { id: "napajeni", icon: "🔋", title: "Napájení: 3V3, 5V a GND", pic: powerPic,
+    text: ["Skoro každé čidlo má tři drátky: <b>+</b> (napájení), <b>−</b> (zem) a <b>signál</b> (data).",
+      "<b>3V3</b> = 3,3 voltu. Na něj patří většina čidel (VCC, VIN, +). <b>5V</b> = 5 voltů přímo z USB — potřebují ho jen některé moduly, třeba relé nebo ultrazvuk HC-SR04.",
+      "<b>GND</b> (zem, mínus) musí být <b>společná</b>: zem čidla vždy spoj se zemí desky. Bez toho deska signál „neslyší“.",
+      "Signál (DATA, OUT, SDA…) jde na <b>číslovaný pin</b>, který ti aplikace vybrala."],
+    warn: ["Nikdy nespoj 5V s číslovaným pinem — piny desky snesou nejvýš 3,3 V.", "3V3 a GND se nesmí dotknout přímo (zkrat)."],
+    check: ["VCC čidla jde na 3V3 (nebo 5V, pokud to aplikace píše)?", "GND čidla jde na GND desky?", "Signál je na pinu, který ukazuje aplikace?"] },
+  { id: "dratky", icon: "🧵", title: "Drátky (dupont kabely)", pic: wiresPic,
+    text: ["Na propojení stačí hotové <b>dupont kabely</b> — kupují se v balení po 40 kusech a nic se nepájí.",
+      "Konce jsou dvojí: <b>samec</b> (kolíček) a <b>samice</b> (dutinka). Deska i většina čidel mají kolíčky, proto nejčastěji použiješ <b>samice–samice</b>.",
+      "Barvy drátků nejsou povinné, ale pomáhají: <b>červený = +</b>, <b>černý = GND</b>, ostatní barvy = signál. Aplikace u zapojení ukazuje stejné barvy."],
+    warn: ["Kabel nevytahuj za drát, ale za plastovou koncovku."],
+    check: ["Mám kabely, které na konci pasují na kolíčky desky (samice)?", "Používám červenou na + a černou na GND?"] },
+  { id: "pole", icon: "🔲", title: "Nepájivé pole (breadboard)", pic: breadboardPic,
+    text: ["Nepájivé pole je destička s dírkami, do které zastrkáváš drátky a součástky. Hodí se, když potřebuješ spojit víc věcí dohromady (třeba dva drátky na jeden pin).",
+      "Uvnitř jsou dírky propojené: <b>pět dírek pod sebou</b> (jeden sloupeček) je jedno místo. Prostřední žlábek je dělí na horní a dolní půlku.",
+      "Dlouhé <b>lišty po krajích</b> (červená +, modrá −) jsou spojené po celé délce — připoj do nich 3V3 a GND z desky a máš napájení pro všechna čidla."],
+    warn: ["Dva drátky ve stejném sloupečku jsou spojené — omylem tak vznikne zkrat."],
+    check: ["Vím, které dírky jsou spojené?", "Mám 3V3 v červené liště a GND v modré?"] },
+  { id: "rezistor", icon: "〰️", title: "Rezistor (odpor) a proč ho chce teploměr", pic: resistorPic,
+    text: ["Rezistor je malá součástka s barevnými proužky. Některá čidla — hlavně teploměr <b>DS18B20</b> — potřebují rezistor mezi <b>DATA</b> a <b>3V3</b>, jinak signál „plave“ a deska čte nesmysly.",
+      "Pro DS18B20 je to <b>4,7 kΩ</b> (proužky žlutá – fialová – červená). Často je přibalený k čidlu.",
+      "Spousta modulů na destičce už rezistor má — aplikace ti u zapojení napíše, jestli je potřeba."],
+    warn: ["Rezistor je jedno, kterým koncem zapojíš."],
+    check: ["Má můj teploměr rezistor (na destičce nebo přidaný)?", "Je mezi DATA a 3V3, ne mezi DATA a GND?"] },
+  { id: "rele", icon: "⚡", title: "Relé: jak spínat lampu nebo čerpadlo", pic: relayPic,
+    text: ["Deska sama umí dát jen slabounký proud. Na lampu, čerpadlo nebo topení potřebuješ <b>relé</b> — vypínač, který ovládá deska.",
+      "Levá strana relé (<b>VCC, GND, IN</b>) se připojí k desce. Pravá strana se šroubky je <b>vypínač</b> pro spotřebič: <b>COM</b> je společný, <b>NO</b> = sepne, když deska řekne zapni (běžná volba), <b>NC</b> = naopak.",
+      "Nejbezpečnější začátek: spínej něco na <b>malé napětí</b> (12 V LED pásek, 5 V čerpadlo). Na 230 V můžeš použít hotovou chytrou zásuvku nebo požádej elektrikáře."],
+    warn: ["230 V v zásuvce je životu nebezpečné. Nikdy nesahej na šroubky relé, když je zapojené do sítě.", "Relé dej do krabičky, aby se nikdo nedotkl holých drátů."],
+    check: ["Je spotřebič na NO a COM?", "Mám vše v krabičce a nesahám na 230 V?"] },
+  { id: "signal", icon: "📶", title: "Digitální a analogové čidlo", pic: signalPic,
+    text: ["<b>Digitální</b> čidlo hlásí jen dva stavy — <b>zapnuto/vypnuto</b> (tlačítko, pohyb, dveře). Funguje na skoro každém pinu.",
+      "<b>Analogové</b> čidlo posílá <b>napětí</b>, které se plynule mění (vlhkost půdy, pH, plyn). Deska ho umí změřit jen na <b>analogových pinech</b> — aplikace ti jiné ani nenabídne.",
+      "Čidla s nápisem SDA/SCL nebo DATA posílají rovnou číslo (teplota, světlo) — o těch je lekce I²C."],
+    warn: ["Analogové čidlo nesmí dát víc než 3,3 V — když má 5V verzi, napájej ho z 3V3."],
+    check: ["Vím, jestli je moje čidlo digitální, analogové, nebo I²C?"] },
+  { id: "i2c", icon: "🔗", title: "I²C: víc čidel na dvou drátcích", pic: i2cPic,
+    text: ["Hodně chytrých čidel (světlo BH1750, teplota SHT31, displej OLED…) mluví přes <b>I²C</b>. Stačí jim dva signálové drátky: <b>SDA</b> (data) a <b>SCL</b> (takt) — plus napájení.",
+      "Na stejné dva drátky můžeš připojit <b>několik čidel najednou</b>. Každé má svou <b>adresu</b> (číslo jako 0x23), podle které ho deska pozná.",
+      "V aplikaci v Systému je tlačítko <b>„Najít připojená čidla“</b> — ukáže, která čidla na sběrnici odpovídají."],
+    warn: ["SDA a SCL se nesmí prohodit — když čidlo nejde najít, zkus je vyměnit."],
+    check: ["Vedou SDA ze všech čidel na stejný pin?", "Ukáže „Najít připojená čidla“ moje čidlo?"] },
+  { id: "bezpecnost", icon: "🦺", title: "Než zapojíš: bezpečnost", pic: safetyPic,
+    text: ["Zapojuj vždy <b>s odpojeným USB kabelem</b>. Až je vše hotové a zkontrolované, kabel připoj.",
+      "Nejčastější chyba je <b>zkrat</b> — když se 3V3 nebo 5V dotkne GND. Deska se pak hřeje, nebo přestane fungovat.",
+      "Když po připojení něco <b>hřeje, voní spáleninou</b> nebo LED na desce nesvítí, hned kabel odpoj a zapojení zkontroluj."],
+    warn: ["Pozor na holé konce drátů — nesmí se dotýkat navzájem ani kovových předmětů."],
+    check: ["Je USB odpojené, když zapojuji?", "Nedotýká se + a − nikde přímo?", "Zkontroloval jsem zapojení podle obrázku v aplikaci?"] },
+  { id: "nahrani", icon: "🚀", title: "Nahrání do desky a první spuštění", pic: uploadPic,
+    text: ["<b>1.</b> V aplikaci na PC klikni na <b>Sestavit a nahrát</b>, připoj desku USB kabelem a klikni na <b>Nahrát kabelem</b>. Prohlížeč (Chrome nebo Edge) se zeptá na port — vyber desku.",
+      "<b>2.</b> Po nahrání deska vytvoří vlastní Wi-Fi <b>ESP-OS-xxxx</b>. Připoj se k ní mobilem.",
+      "<b>3.</b> Otevře se stránka (nebo zadej <b>192.168.4.1</b>). V <b>Systému → Wi-Fi</b> zadej svou domácí síť — deska se k ní připojí a ty ji pak otevřeš z domácí sítě.",
+      "Když prohlížeč desku nevidí: podrž <b>BOOT</b>, krátce stiskni <b>RST</b> a BOOT pusť. Pak to zkus znovu."],
+    warn: ["Používej datový USB kabel — některé kabely umí jen nabíjet a deska se přes ně neozve."],
+    check: ["Vidím po nahrání Wi-Fi ESP-OS?", "Otevřu na mobilu 192.168.4.1?"] }
+];
+/** Bubliny s otazníkem: u těchto pojmů ukaž i obrázek z lekce. */
+const HELP_PICS = { analog: "signal", i2c: "i2c", relay: "rele", pin: "deska", board: "deska", "wizard.pin": "deska" };
+function helpPicture(key) {
+  const l = LESSONS.find((x) => x.id === HELP_PICS[key]);
+  return l ? '<div class="help-pic">' + l.pic() + '<button type="button" class="linkish" data-act="lesson" data-lesson="' + l.id + '">🎓 Celá lekce: ' + esc(l.title) + "</button></div>" : "";
+}
+function lessonHtml(l, open) {
+  return '<details class="g-lesson" id="lesson-' + l.id + '"' + (open ? " open" : "") + "><summary><span class=\"r-icon\">" + l.icon + "</span> <b>" + esc(l.title) + "</b></summary>" +
+    '<div class="g-lesson-body"><div class="g-lesson-pic">' + l.pic() + "</div><div>" +
+    l.text.map((p) => "<p>" + p + "</p>").join("") +
+    (l.warn.length ? '<div class="g-warn"><b>⚠️ Pozor</b><ul>' + l.warn.map((w) => "<li>" + w + "</li>").join("") + "</ul></div>" : "") +
+    '<div class="g-check"><b>✅ Zkontroluj si</b><ul>' + l.check.map((c) => '<li><label><input type="checkbox"> ' + c + "</label></li>").join("") + "</ul></div>" +
+    "</div></div></details>";
+}
+function lessonsHtml() {
+  return '<h2 id="g-basics">🎓 Úplné základy</h2><p class="muted">Nikdy jsi nic nezapojoval? Projdi tyhle krátké lekce popořadě — každá má obrázek a na konci kontrolu.</p>' +
+    LESSONS.map((l, i) => lessonHtml(l, ui.lesson ? ui.lesson === l.id : false)).join("");
+}
+/*@else
+const LESSONS = [];
+function helpPicture() { return ""; }
+function lessonsHtml() { return '<h2 id="g-basics">🎓 Úplné základy</h2><p>Lekce s obrázky (deska, napájení, drátky, nepájivé pole, relé…) jsou v plné verzi na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">espos.nomix.cz</a>.</p>'; }
+@end*/
 function guideHtml() {
   const groups = FN_GROUPS.map((g) =>
     '<div class="step"><b>' + esc(g.title) + "</b>" +
@@ -10097,15 +10469,16 @@ function guideHtml() {
     : "Nic nenahráváš — jsi přímo v desce. Každá změna se uloží a deska ji hned použije.";
   return '<section class="panel guide g-new"><div class="inline g-top" style="justify-content:space-between"><h2>📘 Návod</h2><div class="actions">' +
     '<button type="button" data-act="tour">🧭 Prohlídka obrazovky</button><button type="button" data-act="print">🖨 Vytisknout</button><button type="button" data-act="dash">Plocha</button></div></div>' +
-    '<nav class="g-nav"><a href="#g-start">Jak začít</a><a href="#g-ex">Příklady zapojení</a><a href="#g-words">Slovníček</a><a href="#g-help">Když něco nejde</a></nav>' +
+    '<nav class="g-nav"><a href="#g-start">Jak začít</a><a href="#g-basics">Úplné základy</a><a href="#g-ex">Příklady zapojení</a><a href="#g-words">Slovníček</a><a href="#g-help">Když něco nejde</a></nav>' +
     '<h2 id="g-start">🚀 Jak začít — 4 kroky</h2><div class="g-steps">' +
     '<div class="g-step"><span>1</span><b>Vyber, co chceš</b><p>Klikni na <b>Přidat</b> a vyber recept, třeba „Zalévat květinu“. Odpovíš na 2–3 otázky.</p><button type="button" class="primary" data-act="add">✨ Ukázat recepty</button></div>' +
     '<div class="g-step"><span>2</span><b>Zapoj podle obrázku</b><p>Aplikace ukáže, který drátek kam. Barvy odpovídají drátkům. Zapojuj <b>bez napájení</b>.</p></div>' +
     '<div class="g-step"><span>3</span><b>' + (HOST ? "Nahraj do desky" : "Ulož") + "</b><p>" + upload + "</p></div>" +
     '<div class="g-step"><span>4</span><b>Hotovo</b><p>Na ploše uvidíš hodnoty. Automatizace běží v desce sama. U všeho je modrý <b>?</b> s vysvětlením.</p></div></div>' +
-    '<h2 id="g-ex">🔌 Příklady zapojení</h2><p class="muted">Rozklikni příklad. Uvidíš nákupní seznam, obrázek zapojení a jedním tlačítkem si ho přidáš.</p>' +
-    GUIDE_EXAMPLES.map(guideExampleHtml).join("") +
-    '<h2 id="g-words">📖 Slovníček</h2><dl class="g-dl">' + GLOSSARY.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" +
+    lessonsHtml() +
+    '<h2 id="g-ex">🔌 Příklady zapojení</h2>' + (LITE ? "" : '<p class="muted">Rozklikni příklad. Uvidíš nákupní seznam, obrázek zapojení a jedním tlačítkem si ho přidáš.</p>') +
+    (LITE ? '<p>Příklady s nákupním seznamem a obrázkem zapojení jsou v plné verzi návodu na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">espos.nomix.cz</a> (a v aplikaci na PC). Tahle deska má málo paměti, proto tu jsou jen stručně.</p>' : GUIDE_EXAMPLES.map(guideExampleHtml).join("")) +
+    (GLOSSARY.length ? '<h2 id="g-words">📖 Slovníček</h2><dl class="g-dl">' + GLOSSARY.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" : "") +
     '<h2 id="g-help">🛟 Když něco nejde</h2><dl class="g-dl">' + TROUBLES.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" +
     '<details class="adv"><summary><b>Pro pokročilé: tabule s bloky a čarami</b></summary>' +
     "<ol><li>Automatizace → <b>Prázdná tabule s bloky</b>.</li><li><b>+ vstup</b> = co hlídáš, <b>+ funkce</b> = jak rozhodnout, <b>+ Tak</b> = co se stane.</li>" +
@@ -10493,6 +10866,120 @@ function paintHistory() {
     return;
   }
   box.innerHTML = svg + historyStats(block, h.values);
+}
+/* ---------- v3.3 Záznamy (logy) čidel ---------- */
+function logSpaceHtml(block) {
+  const total = logTotalBytes(config);
+  const budget = logBudgetBytes(boardOf(config));
+  const pct = Math.min(100, Math.round(total / budget * 100));
+  const mine = logBytes(block);
+  return '<div class="log-space"><div class="log-bar"><span style="width:' + pct + '%"></span></div>' +
+    '<p class="muted">' + (mine ? "Tenhle záznam: <b>" + logRecords(block).toLocaleString("cs-CZ") + " hodnot</b> (" + esc(logEveryText(block.logEvery)) + ", " + esc(logKeepText(block.logKeep)) + ") → zabere <b>" + fmtBytes(mine) + "</b>. " : "") +
+    "Všechny záznamy dohromady: <b>" + fmtBytes(total) + "</b> z " + fmtBytes(budget) + " (" + pct + " %), které na desce " + esc(currentBoard().name) + " pro záznamy jsou.</p></div>";
+}
+function logBox(block) {
+  const id = esc(block.id);
+  const on = logOn(block);
+  const every = Number(block.logEvery) || 0;
+  const keep = Number(block.logKeep) || 7;
+  const evOpts = LOG_EVERY.map((v) => '<option value="' + v + '"' + (v === every ? " selected" : "") + ">" + esc(v ? logEveryText(v) : "Neukládat") + "</option>").join("");
+  const kpOpts = LOG_KEEP.map((v) => {
+    const bytes = logBytes({ kind: block.kind, logEvery: every || 600, logKeep: v });
+    return '<option value="' + v + '"' + (v === keep ? " selected" : "") + ">" + esc(logKeepText(v)) + (every ? " (" + fmtBytes(bytes) + ")" : "") + "</option>";
+  }).join("");
+  const range = ui.log && ui.log.id === block.id ? ui.log.range : "1d";
+  let body = "";
+  if (on && HOST) {
+    body = '<p class="muted">📌 Záznam se začne ukládat až v desce — potřebuje k tomu přesný čas z Wi-Fi. Tady v náhledu na PC se nic neukládá.</p>';
+  } else if (on) {
+    body = '<div class="inline" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div class="choices">' +
+      [["1d", "1 den"], ["7d", "7 dní"], ["30d", "30 dní"], ["all", "Vše"]].map(([r, t]) =>
+        '<button type="button" data-act="log-range" data-id="' + id + '" data-range="' + r + '" class="' + (range === r ? "on" : "") + '">' + t + "</button>").join("") +
+      '</div><div class="actions"><a class="btn" href="/api/log.csv?id=' + encodeURIComponent(block.id) + '" download>⬇ Stáhnout (Excel)</a>' +
+      '<button type="button" data-act="log-clear" data-id="' + id + '">Smazat záznam</button></div></div>' +
+      '<div id="log-body"><p class="muted">Načítám…</p></div>';
+  }
+  return '<div class="hist-box log-box"><h3>💾 Ukládat záznam' + helpDot("log") + "</h3>" +
+    '<p class="muted">Deska si bude hodnotu pamatovat i po vypnutí — třeba teplotu za celý týden. Nejstarší záznamy se samy přemazávají novými.</p>' +
+    '<div class="log-row"><label>Jak často ukládat<select data-field="logEvery" data-id="' + id + '">' + evOpts + "</select></label>" +
+    '<label>Jak dlouho držet<select data-field="logKeep" data-id="' + id + '"' + (on ? "" : " disabled") + ">" + kpOpts + "</select></label></div>" +
+    logSpaceHtml(block) +
+    (on ? '<p class="muted">⚠ Záznam zabírá místo v paměti desky (vypsané výše). Změna „jak často“ nebo „jak dlouho“ dosavadní záznam smaže a začne znovu.</p>' : "") +
+    body + "</div>";
+}
+const LOG_RANGE_S = { "1d": 86400, "7d": 7 * 86400, "30d": 30 * 86400, all: 0 };
+async function loadLog(id, range) {
+  ui.log = { id, range, loading: true, points: [] };
+  paintLog();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const from = LOG_RANGE_S[range] ? now - LOG_RANGE_S[range] : 0;
+    const res = await fetch("/api/log?id=" + encodeURIComponent(id) + "&from=" + from + "&max=400");
+    const body = await res.json();
+    ui.log = { id, range, points: body.points || [], count: body.count || 0, have: !!body.have, now: body.now || 0, every: body.every || 0 };
+  } catch (e) {
+    ui.log = { id, range, points: [], error: "Záznam se nepodařilo načíst." };
+  }
+  paintLog();
+}
+function logDate(t) {
+  const d = new Date(t * 1000);
+  return d.getDate() + ". " + (d.getMonth() + 1) + ". " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+function logSvg(block, points) {
+  if (points.length < 2) return "";
+  const W = 560, H = 170, L = 44, R = 8, T = 10, B = 24;
+  const ts = points.map((p) => p[0]), vs = points.map((p) => p[1]);
+  const t0 = ts[0], t1 = ts[ts.length - 1] > t0 ? ts[ts.length - 1] : t0 + 1;
+  let min = Math.min(...vs), max = Math.max(...vs);
+  if (max - min < 1) { max += 0.5; min -= 0.5; }
+  const pad = (max - min) * 0.08;
+  min -= pad; max += pad;
+  const x = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R);
+  const y = (v) => T + (1 - (v - min) / (max - min)) * (H - T - B);
+  const gap = Math.max(((t1 - t0) / points.length) * 3, (ui.log && ui.log.every ? ui.log.every * 3 : 0));
+  let path = "";
+  points.forEach((p, i) => {
+    const jump = i === 0 || p[0] - points[i - 1][0] > gap;  // výpadek (deska byla vypnutá) = mezera v čáře
+    path += (jump ? "M" : "L") + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1) + " ";
+  });
+  const ticks = [max - pad, (max + min) / 2, min + pad].map((v) =>
+    '<text x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="#A3A19B">' + (Math.round(v * 10) / 10) + "</text>" +
+    '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" stroke="#2E2E2C" stroke-dasharray="3 4"/>').join("");
+  return '<svg class="hist" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Graf záznamu">' + ticks +
+    '<path d="' + path + '" fill="none" stroke="#7DD3A0" stroke-width="2" stroke-linejoin="round"/>' +
+    '<text x="' + L + '" y="' + (H - 6) + '" font-size="11" fill="#A3A19B">' + logDate(t0) + "</text>" +
+    '<text x="' + (W - R) + '" y="' + (H - 6) + '" font-size="11" fill="#A3A19B" text-anchor="end">' + logDate(t1) + "</text></svg>";
+}
+function paintLog() {
+  const box = document.getElementById("log-body");
+  if (!box || !ui.log) return;
+  const block = blockById(ui.log.id);
+  if (!block) return;
+  const h = ui.log;
+  if (h.loading) { box.innerHTML = '<p class="muted">Načítám…</p>'; return; }
+  if (h.error) { box.innerHTML = '<p class="warn">' + esc(h.error) + "</p>"; return; }
+  if (!h.have) { box.innerHTML = '<p class="muted">Záznam se právě zakládá — ulož nastavení a chvíli počkej.</p>'; return; }
+  if (!h.now) { box.innerHTML = '<p class="warn">Deska ještě nezná přesný čas (chybí Wi-Fi s internetem), proto zatím nic neukládá.</p>'; return; }
+  const svg = logSvg(block, h.points);
+  if (!svg) {
+    box.innerHTML = '<p class="muted">Zatím málo dat — první hodnota přibude ' + esc(logEveryText(block.logEvery)) + ". Na desku se zapisuje po dávkách (nejpozději po hodině).</p>";
+    return;
+  }
+  box.innerHTML = svg + historyStats(block, h.points.map((p) => p[1])) +
+    '<p class="muted">' + h.count.toLocaleString("cs-CZ") + " uložených hodnot v tomto rozsahu" + (h.points.length < h.count ? " (graf je zjednodušený na " + h.points.length + " bodů, v souboru Excel je vše)" : "") + ".</p>";
+}
+function logsOverviewHtml() {
+  const list = config.blocks.filter(logOn);
+  const total = logTotalBytes(config);
+  const budget = logBudgetBytes(boardOf(config));
+  return "<h2>Záznamy (logy)" + helpDot("log") + "</h2>" +
+    (list.length
+      ? '<div class="log-space"><div class="log-bar"><span style="width:' + Math.min(100, Math.round(total / budget * 100)) + '%"></span></div></div>' +
+        '<ul class="log-list">' + list.map((b) => "<li><button type=\"button\" data-act=\"open\" data-id=\"" + esc(b.id) + "\">" + esc(b.name) + "</button> " +
+          esc(logEveryText(b.logEvery)) + ", drží " + esc(logKeepText(b.logKeep)) + " · " + fmtBytes(logBytes(b)) + "</li>").join("") + "</ul>" +
+        '<p class="muted">Dohromady ' + fmtBytes(total) + " z " + fmtBytes(budget) + ", které jsou na desce " + esc(currentBoard().name) + " pro záznamy.</p>"
+      : '<p class="muted">Žádné čidlo si zatím nic neukládá. Zapneš to v nastavení čidla → <b>💾 Ukládat záznam</b>. Na desce ' + esc(currentBoard().name) + " je pro záznamy " + fmtBytes(budget) + ".</p>");
 }
 function historyBox(block) {
   const id = esc(block.id);
@@ -11173,6 +11660,7 @@ Object.assign(HELP, {
   "sentence": { t: "Automatizace jako věta", b: "<p>Automatizaci napíšeš jako obyčejnou větu — jen vybíráš z nabídek (oranžové) a píšeš čísla (modré).</p><ul><li><b>Když hodnota přeleze mez</b> — jednorázový stav (teplo → zpráva).</li><li><b>Udržuj v rozmezí</b> — zapni pod jednou hranicí, vypni nad druhou. Ideální pro topení, zalévání, větrák.</li><li><b>Když se něco stane</b> — pohyb, otevřené dveře, voda.</li><li><b>Podle hodin</b> — každý den od–do.</li></ul>" },
   "s.max": { t: "Pojistka „nejdéle na“", b: "<p>Když by se něco pokazilo (čidlo vypadne z hlíny, odpojí se teploměr), výstup by mohl běžet pořád. Pojistka ho po zadané době vypne, i když podmínka dál platí.</p><p>Znovu se zapne, až podmínka jednou přestane platit a pak zase začne.</p>", ex: "Čerpadlo nejdéle 1 min — i kdyby čidlo hlásilo sucho, nevyčerpá celou nádrž." },
   "whatif": { t: "Co kdyby…?", b: "<p>Vyzkoušíš automatizaci bez skutečného čidla: posuneš hodnotu a hned vidíš, jestli by se něco zapnulo.</p><p>Hodnota s 🧪 je jen naoko. Tlačítkem <b>Vrátit skutečnost</b> se vrátíš k měření.</p>" },
+  "log": { t: "Ukládat záznam (log)", b: "<p>Deska si zapisuje hodnotu čidla do své paměti, takže ji máš i po vypnutí a můžeš si ji stáhnout do Excelu.</p><ul><li><b>Jak často</b> — každých 10 minut se uloží <b>průměr</b> za těch 10 minut.</li><li><b>Jak dlouho držet</b> — po týdnu se nejstarší hodnoty začnou přemazávat novými. Záznam nikdy neroste a paměť nezaplní.</li><li><b>Místo</b> — záznam si celé své místo zabere hned. Kolik to je, vidíš u výběru. Deska ESP32-S3 má pro záznamy asi 1,1 MB, desky se 4 MB paměti jen asi 130 kB.</li></ul><p>Záznam potřebuje <b>přesný čas</b>, který si deska bere z Wi-Fi s internetem. Bez něj se nic neukládá. Na paměť se zapisuje po dávkách (nejpozději jednou za hodinu), aby se zbytečně neopotřebovávala, takže při výpadku proudu se může ztratit poslední hodina.</p>" },
   "history": { t: "Historie", b: "<p>Graf ukazuje, jak se hodnota měnila. <b>15 minut</b> = bod každých 10 s, <b>24 hodin</b> = průměr každých 5 minut.</p><p>Zelený pruh = rozsah, který je pro dané místo v pořádku (podle „Kde čidlo je“).</p><p>Deska si historii pamatuje jen do vypnutí nebo restartu (až 12 čidel).</p>" },
   "health": { t: "Kontrola", b: "<p>Aplikace sama prochází tvůj návrh a hledá problémy: čidlo, které nic neposílá, nedokončenou automatizaci, zprávu bez adresy, desku bez času…</p><p>U každého problému napíše lidsky, <b>co zkontrolovat</b>. Červená = nefunguje, oranžová = pozor, modrá = jen tip.</p>" },
   "share": { t: "Sdílení a záloha", b: "<p><b>Odkaz</b> — celý návrh se zabalí do odkazu. Kdo ho otevře ve své aplikaci ESP OS, uvidí nabídku „Načíst návrh“.</p><p><b>Soubor</b> — záloha na disk. Hodí se před velkými změnami.</p><p>Hesla k Wi-Fi a MQTT ani adresy zpráv na mobil se do odkazu ani souboru <b>nedávají</b>. Při načtení zůstanou ty tvoje.</p>" },
@@ -11233,6 +11721,13 @@ function tourEnd() {
   hideBalloon();
   try { localStorage.setItem("espos-tour-done", "1"); } catch (e) {}
 }
+/** Otevře Návod na lekci (z bubliny s otazníkem nebo odkazu). */
+function openLesson(id) {
+  hideBalloon();
+  ui.view = "guide"; ui.wizard = null; ui.lesson = id; render();
+  const d = document.getElementById("lesson-" + id);
+  if (d) d.scrollIntoView({ block: "start" });
+}
 function helpInit() {
   applyHelpMode();
   document.addEventListener("click", (ev) => {
@@ -11242,6 +11737,12 @@ function helpInit() {
       ev.stopPropagation();
       if (balloonAnchor === dot) { hideBalloon(); return; }
       showBalloon(dot, helpEntry(dot.dataset.help));
+      return;
+    }
+    const lb = ev.target.closest && ev.target.closest('[data-act="lesson"]');
+    if (lb && !lb.closest("#app")) {
+      ev.preventDefault();
+      openLesson(lb.dataset.lesson);
       return;
     }
     const bb = ev.target.closest && ev.target.closest("[data-balloon]");
