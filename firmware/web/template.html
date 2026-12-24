@@ -876,6 +876,17 @@ header > div:first-child { display: flex; align-items: center; gap: 22px; }
 #clock { font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; font-stretch: condensed; font-weight: 500; font-size: 28px; letter-spacing: 0; line-height: 1; }
 #clock-note { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }
 .net { font-size: 12px; }
+.board-badge { font-size: 12px; padding: 4px 10px; border: 1px solid #2E2E2C; border-radius: 999px; background: #1E1E1D; color: #A3A19B; cursor: pointer; }
+.board-badge:hover { color: #E8E6E1; border-color: #FFB547; }
+.board-badge.warn { color: #FFB547; border-color: #FFB547; }
+.board-first { border-color: #FFB547; }
+.board-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 12px 0; }
+.board-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 14px; border: 1px solid #2E2E2C; border-radius: 10px; background: #1E1E1D; color: #E8E6E1; cursor: pointer; }
+.board-card strong { font-size: 16px; }
+.board-card span { color: #A3A19B; font-size: 13px; }
+.board-card small { color: #A3A19B; font-size: 12px; }
+.board-card:hover, .board-card.on { border-color: #FFB547; }
+.board-card.on strong { color: #FFB547; }
 .head-actions { gap: 4px 20px; }
 .head-actions button { background: none; border: 0; border-radius: 0; min-height: 44px; padding: 10px 0; text-transform: uppercase; letter-spacing: .1em; font-size: 13px; font-weight: 600; color: #A3A19B; box-shadow: none; outline: none; }
 .head-actions button:hover:not(:disabled) { color: #E8E6E1; }
@@ -1396,6 +1407,62 @@ function pinFits(block, p, which) {
   if (which === 1 && pinNeedsAnalog(block) && !pinAnalog(p)) return false;
   return true;
 }
+function switchBoard(id) {
+    if (!HOST || !BOARDS[id]) return false;
+    const nb = BOARDS[id];
+    if (!nb.rgb.length && config.blocks.some((x) => x.kind === "board_rgb")) {
+      toast("Deska " + nb.name + " nemá barevnou LED — nejdřív smaž prvek Signalní LED.");
+      render();
+      return false;
+    }
+    const oldBoard = boardOf(config);
+    const backup = JSON.stringify(config.blocks);
+    config.board = id;
+    setBoard(id);
+    // piny, které na nové desce nejdou, přesuň na volné (a řekni, které)
+    const moved = [];
+    const failed = new Set();
+    const seen = new Set();
+    for (const x of pinsInvalidFor(config, id)) {
+      if (seen.has(x.block.id) && x.field !== "pin3" && x.field !== "pin4") continue;
+      seen.add(x.block.id);
+      if (x.block.kind === "board_rgb") { x.block.pin = BOARD_RGB_PIN; continue; }
+      if (x.field === "pin3" || x.field === "pin4") { x.block[x.field] = -1; moved.push(x.block.name + " (" + (x.field === "pin4" ? "koncák" : "tlačítko") + " odpojen)"); continue; }
+      const before = x.block.pin + "/" + x.block.pin2;
+      if (x.field === "pin2") x.block.pin2 = -1;
+      const err = assignPins(config, x.block);
+      if (err) failed.add(x.block.name);
+      else if (before !== x.block.pin + "/" + x.block.pin2) moved.push(x.block.name + " → GPIO " + x.block.pin + (Number(x.block.pin2) >= 0 && pinRole(x.block) !== "single" ? "/" + x.block.pin2 : ""));
+    }
+    if (failed.size || validate(config)) {
+      const why = failed.size ? "nevejde se " + failed.size + "× prvek (" + [...failed].slice(0, 4).join(", ") + (failed.size > 4 ? "…" : "") + ")" : validate(config);
+      config.blocks = JSON.parse(backup);
+      config.board = oldBoard;
+      setBoard(oldBoard);
+      toast("Na " + nb.name + " (" + nb.pins.length + " volných pinů) návrh přepnout nejde: " + why + ". Uber prvky a zkus to znovu.");
+      render();
+      return false;
+    }
+    toast(moved.length ? "Deska " + nb.name + " — přesunuté piny: " + moved.join(", ") + ". Zkontroluj zapojení." : "Návrh je teď pro " + nb.name + ".");
+    scheduleSave();
+    render();
+    return true;
+}
+/** Velké karty „Jakou máš desku?“ — první krok návrhu (na PC, dokud deska není vybraná). */
+function boardChooserHtml() {
+  const cur = config.board;
+  const cards = Object.keys(BOARDS).map((k) => {
+    const b = BOARDS[k];
+    return '<button type="button" class="board-card' + (cur === k ? " on" : "") + '" data-act="pick-board" data-board="' + k + '">' +
+      "<strong>" + esc(b.name) + "</strong><span>" + esc(b.boards) + "</span>" +
+      "<small>" + b.pins.length + " volných pinů · flash " + esc(b.flash) + (k === "esp32s3" ? " · doporučená" : "") + "</small></button>";
+  }).join("");
+  return '<section class="panel board-first"><h2>1. krok: Jakou máš desku?' + helpDot("board") + "</h2>" +
+    '<p>Každá deska má jiné volné piny. Vyber ji <b>dřív, než začneš přidávat čidla</b> — aplikace ti pak nabídne jen piny, které na ní opravdu fungují.</p>' +
+    '<div class="board-cards">' + cards + "</div>" +
+    '<details class="adv"><summary class="muted">Jak poznám, jakou desku mám?</summary><p class="muted">Podívej se na nápis na plechovém krytu modulu: <b>ESP32-S3-WROOM-1</b> → ESP32-S3 · <b>ESP32-WROOM-32</b> (levná „DevKit V1“) → ESP32 klasická · <b>ESP32-S2</b> (často „S2 mini“) → ESP32-S2 · <b>ESP32-C3</b> (malinká „SuperMini“) → ESP32-C3. Desku jde později změnit v Systému — piny se pak přesunou samy.</p></details>' +
+    "</section>";
+}
 function boardPickHtml() {
   const id = boardOf(config);
   const b = BOARDS[id];
@@ -1612,7 +1679,7 @@ function dashHtml() {
   ensureLayout();
   const list = dashList();
   const hidden = hiddenList();
-  let html = incomingHtml() + healthHtml(true) + deckHtml() + quickStartHtml();
+  let html = (HOST && !DEMO && !config.board ? boardChooserHtml() : "") + incomingHtml() + healthHtml(true) + deckHtml() + quickStartHtml();
   if (!list.length) {
     html += '<p class="muted">Plocha je prázdná. Tlačítkem Přidat vybereš předvolbu, nebo znovu připni skrytou kartu.</p>';
   } else {
@@ -3115,6 +3182,7 @@ function wizardStepsHtml(step) {
     "</div>";
 }
 function addHtml() {
+  if (HOST && !DEMO && !config.board) return boardChooserHtml();
   if (ui.recipe) return recipeHtml();
   const w = ui.wizard || { step: 0 };
   if (w.step === 1) {
@@ -3789,6 +3857,7 @@ function shell() {
   else if (ui.view === "pins") main = pinsHtml();
   else if (ui.view === "rules") main = rulesHtml();
   return banner + '<header><div><button type="button" class="brand" data-act="dash" data-tour="brand">ESP OS</button><div data-tour="clock"><div id="clock">--:--:--</div><div id="clock-note"></div></div></div><div class="net" id="net"></div>' +
+    (HOST && !DEMO ? '<button type="button" class="board-badge' + (config.board ? "" : " warn") + '" data-act="board-open" title="Deska, pro kterou návrh děláš — klikni pro změnu">Deska: ' + esc(config.board ? currentBoard().name : "nevybraná") + "</button>" : "") +
     panelTabsHeader() +
     '<nav class="head-actions">' + navBtn("dash", "Přehled", "") + navBtn("kdyz", "Automatizace", ' data-tour="rules"') + navBtn("add", "Přidat", ' data-tour="add"') + navBtn("pins", "Zapojení", "") + navBtn("guide", "Návod", "") + navBtn("system", "Systém", "") +
     '<button type="button" data-act="undo" title="Vrátit poslední změnu (Ctrl+Z)"' + (undoStack.length ? "" : " disabled") + '>↶</button><button type="button" data-act="redo" title="Zopakovat (Ctrl+Y)"' + (redoStack.length ? "" : " disabled") + '>↷</button>' +
@@ -4043,47 +4112,7 @@ function onField(ev) {
     }
     return;
   }
-  if (field === "board") {
-    if (!HOST || !BOARDS[el.value]) return;
-    const nb = BOARDS[el.value];
-    if (!nb.rgb.length && config.blocks.some((x) => x.kind === "board_rgb")) {
-      toast("Deska " + nb.name + " nemá barevnou LED — nejdřív smaž prvek Signalní LED.");
-      render();
-      return;
-    }
-    const oldBoard = boardOf(config);
-    const backup = JSON.stringify(config.blocks);
-    config.board = el.value;
-    setBoard(el.value);
-    // piny, které na nové desce nejdou, přesuň na volné (a řekni, které)
-    const moved = [];
-    const failed = new Set();
-    const seen = new Set();
-    for (const x of pinsInvalidFor(config, el.value)) {
-      if (seen.has(x.block.id) && x.field !== "pin3" && x.field !== "pin4") continue;
-      seen.add(x.block.id);
-      if (x.block.kind === "board_rgb") { x.block.pin = BOARD_RGB_PIN; continue; }
-      if (x.field === "pin3" || x.field === "pin4") { x.block[x.field] = -1; moved.push(x.block.name + " (" + (x.field === "pin4" ? "koncák" : "tlačítko") + " odpojen)"); continue; }
-      const before = x.block.pin + "/" + x.block.pin2;
-      if (x.field === "pin2") x.block.pin2 = -1;
-      const err = assignPins(config, x.block);
-      if (err) failed.add(x.block.name);
-      else if (before !== x.block.pin + "/" + x.block.pin2) moved.push(x.block.name + " → GPIO " + x.block.pin + (Number(x.block.pin2) >= 0 && pinRole(x.block) !== "single" ? "/" + x.block.pin2 : ""));
-    }
-    if (failed.size || validate(config)) {
-      const why = failed.size ? "nevejde se " + failed.size + "× prvek (" + [...failed].slice(0, 4).join(", ") + (failed.size > 4 ? "…" : "") + ")" : validate(config);
-      config.blocks = JSON.parse(backup);
-      config.board = oldBoard;
-      setBoard(oldBoard);
-      toast("Na " + nb.name + " (" + nb.pins.length + " volných pinů) návrh přepnout nejde: " + why + ". Uber prvky a zkus to znovu.");
-      render();
-      return;
-    }
-    toast(moved.length ? "Deska " + nb.name + " — přesunuté piny: " + moved.join(", ") + ". Zkontroluj zapojení." : "Návrh je teď pro " + nb.name + ".");
-    scheduleSave();
-    render();
-    return;
-  }
+  if (field === "board") { switchBoard(el.value); return; }
   if (field === "ssid") { config.wifi.ssid = el.value.slice(0, 32); scheduleSave(); return; }
   if (field === "password") { config.wifi.password = el.value.slice(0, 64); scheduleSave(); return; }
   if (field === "wifi-static") {
@@ -4822,6 +4851,18 @@ async function onClick(ev) {
     ui.view = "edit";
     ui.rulePick = null;
     render();
+    return;
+  }
+  if (act === "pick-board") {
+    const id = el.dataset.board;
+    const first = !config.board;
+    if (switchBoard(id) && first) toast("Deska " + BOARDS[id].name + " vybraná. Teď přidej čidla a výstupy — nabídnu jen piny, které na ní jdou.");
+    return;
+  }
+  if (act === "board-open") {
+    ui.view = "system"; ui.wizard = null; render();
+    const sel = document.querySelector('[data-field="board"]');
+    if (sel) { sel.scrollIntoView({ block: "center" }); sel.focus(); }
     return;
   }
   if (act === "dash") { ui.view = "dash"; ui.wizard = null; ui.rulePick = null; ui.editBack = null; render(); return; }
