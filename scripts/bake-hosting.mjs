@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assemble } from "../shared/page-build.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = path.join(root, "Hosting", "espos");
@@ -57,11 +58,8 @@ function pickDemoSource() {
 
 const logic = stripExports(fs.readFileSync(path.join(root, "shared", "logic.mjs"), "utf8"));
 const demo = sanitizeDemoConfig(pickDemoSource());
-let html = fs.readFileSync(path.join(root, "firmware", "web", "template.html"), "utf8");
-html = html
-  .replace("/*__LOGIC__*/", logic)
-  .replace("__ESP_OS_MODE__", "demo")
-  .replace("/*__DEMO_DEFAULT__*/null", JSON.stringify(demo));
+// web je vždy plná verze — co nejvíc obrázků a vysvětlivek
+const html = assemble({ template: fs.readFileSync(path.join(root, "firmware", "web", "template.html"), "utf8"), logic: fs.readFileSync(path.join(root, "shared", "logic.mjs"), "utf8"), mode: "demo", demo, variant: "full" });
 
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, "index.html"), html, "utf8");

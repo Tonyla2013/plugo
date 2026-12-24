@@ -986,6 +986,9 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #FFB547; ou
 <div id="tour-dim"><div class="hole"></div></div>
 <script>
 const ESP_OS_MODE = "__ESP_OS_MODE__";
+/* v3.4: ořezaná verze pro desky se 4 MB flash — bez obrázků, příkladů a dlouhých vysvětlivek (viz shared/page-build.mjs) */
+const LITE = "__ESP_OS_VARIANT__" === "lite";
+const WEB_GUIDE = "https://espos.nomix.cz/";
 /*__LOGIC__*/
 const DEMO = ESP_OS_MODE === "demo";
 const HOST = ESP_OS_MODE === "host" || DEMO;
@@ -6131,7 +6134,7 @@ function helpEntry(key) {
  * =================================================================== */
 const WIRE_COLOR_NAMES = { "#e5484d": "červený", "#3b3f46": "černý", "#8AB4FF": "modrý", "#f5c542": "žlutý", "#30c48d": "zelený", "#b57bff": "fialový" };
 /** SVG obrázek: deska vlevo, čidlo vpravo, barevné drátky mezi nimi. */
-function wiringSvg(block) {
+/*@rich*/function wiringSvg(block) {
   const w = wiringFor(block);
   if (!w) return "";
   const n = w.wires.length;
@@ -6154,6 +6157,9 @@ function wiringSvg(block) {
     '<text x="431" y="30" text-anchor="middle" font-size="12" font-weight="800" fill="#ffd28a">' + esc((w.title || "ČIDLO").replace(/\s*\(.*\)\s*/, "").slice(0, 18).toUpperCase()) + "</text>" +
     rows + "</svg>";
 }
+/*@else
+function wiringSvg() { return ""; }
+@end*/
 /** Zapojení slovy: „1. Červený drátek: VCC → 3V3“. */
 function wiringSteps(block) {
   const w = wiringFor(block);
@@ -6171,7 +6177,7 @@ function wiringSteps(block) {
 /** Rozbalovací box „Jak to zapojit?“ — v nastavení karty i v průvodci. */
 function wiringBox(block, open) {
   if (!wiringFor(block)) return "";
-  return '<details class="wiring-box"' + (open ? " open" : "") + '><summary>🔌 Jak to zapojit? <span class="muted">(obrázek a postup)</span></summary>' +
+  return '<details class="wiring-box"' + (open ? " open" : "") + '><summary>🔌 Jak to zapojit? <span class="muted">(' + (LITE ? "postup" : "obrázek a postup") + ')</span></summary>' +
     wiringSvg(block) + wiringSteps(block) + "</details>";
 }
 /** Krátké „co to je“ k prvku. */
@@ -6283,7 +6289,7 @@ async function runDiscover() {
   render();
 }
 /* ---------- Návod pro úplné začátečníky ---------- */
-const GUIDE_EXAMPLES = [
+/*@rich*/const GUIDE_EXAMPLES = [
   {
     recipe: "aquarium", title: "Teploměr a topení do akvária",
     parts: ["Deska ESP32 (S3, C3 nebo klasická)", "Vodotěsný teploměr DS18B20 (kovová trubička na kabelu)", "Rezistor 4,7 kΩ (často je přibalený)", "Modul relé 1 kanál, 5 V", "Topítko do akvária (zapojené přes relé)"],
@@ -6310,6 +6316,9 @@ const GUIDE_EXAMPLES = [
     tips: ["Nedávej čidlo hned vedle desky — deska hřeje a teplota by byla vyšší.", "Kupuj BME280, ne BMP280 — BMP neumí vlhkost."]
   }
 ];
+/*@else
+const GUIDE_EXAMPLES = [];
+@end*/
 function guideExampleBlocks(ex) {
   const r = RECIPES.find((x) => x.id === ex.recipe);
   if (!r) return { blocks: [], error: "" };
@@ -6340,7 +6349,7 @@ function guideExampleHtml(ex, i) {
     '<button type="button" data-act="recipe" data-recipe="' + r.id + '">Nastavit sám</button></div>' +
     "</div></details>";
 }
-const GLOSSARY = [
+/*@rich*/const GLOSSARY = [
   ["Deska (ESP32)", "Malý počítač. Čte čidla, spíná věci a ukazuje tuhle stránku. Napájí se USB kabelem."],
   ["Pin / GPIO", "Kovová nožička na desce s číslem (GPIO 4). Na ni připojíš drátek od čidla."],
   ["3V3 a GND", "Napájení pro čidla: 3V3 = plus (+3,3 V), GND = mínus (zem). Každé čidlo potřebuje oba."],
@@ -6351,6 +6360,9 @@ const GLOSSARY = [
   ["Hystereze / rozmezí", "Dvě hranice místo jedné, aby se topení nezapínalo a nevypínalo každou vteřinu."],
   ["ntfy", "Bezplatná aplikace do mobilu. Přes ni ti deska posílá zprávy."]
 ];
+/*@else
+const GLOSSARY = [];
+@end*/
 const TROUBLES = [
   ["Karta ukazuje „Čekám“ nebo žádné číslo", "Čidlo neodpovídá. Otevři Systém → Kontrola — napíše, co zkontrolovat (drátky, rezistor, prohozené piny)."],
   ["Relé dělá pravý opak (zapne, když má vypnout)", "V nastavení spínače zaškrtni „Spíná nulou“ (active low). Většina levných relé modulů to tak má."],
@@ -6375,9 +6387,9 @@ function guideHtml() {
     '<div class="g-step"><span>2</span><b>Zapoj podle obrázku</b><p>Aplikace ukáže, který drátek kam. Barvy odpovídají drátkům. Zapojuj <b>bez napájení</b>.</p></div>' +
     '<div class="g-step"><span>3</span><b>' + (HOST ? "Nahraj do desky" : "Ulož") + "</b><p>" + upload + "</p></div>" +
     '<div class="g-step"><span>4</span><b>Hotovo</b><p>Na ploše uvidíš hodnoty. Automatizace běží v desce sama. U všeho je modrý <b>?</b> s vysvětlením.</p></div></div>' +
-    '<h2 id="g-ex">🔌 Příklady zapojení</h2><p class="muted">Rozklikni příklad. Uvidíš nákupní seznam, obrázek zapojení a jedním tlačítkem si ho přidáš.</p>' +
-    GUIDE_EXAMPLES.map(guideExampleHtml).join("") +
-    '<h2 id="g-words">📖 Slovníček</h2><dl class="g-dl">' + GLOSSARY.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" +
+    '<h2 id="g-ex">🔌 Příklady zapojení</h2>' + (LITE ? "" : '<p class="muted">Rozklikni příklad. Uvidíš nákupní seznam, obrázek zapojení a jedním tlačítkem si ho přidáš.</p>') +
+    (LITE ? '<p>Příklady s nákupním seznamem a obrázkem zapojení jsou v plné verzi návodu na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">espos.nomix.cz</a> (a v aplikaci na PC). Tahle deska má málo paměti, proto tu jsou jen stručně.</p>' : GUIDE_EXAMPLES.map(guideExampleHtml).join("")) +
+    (GLOSSARY.length ? '<h2 id="g-words">📖 Slovníček</h2><dl class="g-dl">' + GLOSSARY.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" : "") +
     '<h2 id="g-help">🛟 Když něco nejde</h2><dl class="g-dl">' + TROUBLES.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" +
     '<details class="adv"><summary><b>Pro pokročilé: tabule s bloky a čarami</b></summary>' +
     "<ol><li>Automatizace → <b>Prázdná tabule s bloky</b>.</li><li><b>+ vstup</b> = co hlídáš, <b>+ funkce</b> = jak rozhodnout, <b>+ Tak</b> = co se stane.</li>" +

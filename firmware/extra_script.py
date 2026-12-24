@@ -20,7 +20,27 @@ def write_page():
     html = (root / "web" / "template.html").read_text(encoding="utf-8")
     if "/*__LOGIC__*/" not in html:
         raise SystemExit("template chybi /*__LOGIC__*/")
-    page = html.replace("/*__LOGIC__*/", strip_export(logic), 1).replace("__ESP_OS_MODE__", "device", 1)
+    # v3.4: ESP32-S3 dostane plnou stránku, desky se 4 MB flash ořezanou (bez obrázků,
+    # příkladů a dlouhých vysvětlivek). Ořezání dělá shared/page-build.mjs (Node.js);
+    # bez Node se použije plná verze (vejde se taky, jen zabere víc místa).
+    variant = "full" if env["PIOENV"] == "esp32s3" else "lite"
+    page = None
+    import subprocess, shutil
+    node = shutil.which("node")
+    if node:
+        try:
+            page = subprocess.run(
+                [node, str(repo / "shared" / "page-build.mjs"), "--mode", "device", "--variant", variant],
+                check=True, capture_output=True, cwd=str(repo),
+            ).stdout.decode("utf-8")
+        except Exception as e:
+            print("ESP OS page: page-build.mjs selhal (" + str(e) + "), pouziji plnou verzi")
+            page = None
+    else:
+        print("ESP OS page: Node.js nenalezen, pouziji plnou verzi")
+    if page is None:
+        variant = "full"
+        page = html.replace("/*__LOGIC__*/", strip_export(logic), 1).replace("__ESP_OS_MODE__", "device", 1)
     if ")HTML" in page:
         raise SystemExit("HTML obsahuje oddelovac )HTML")
     # v3.2: stránka jde do desky zkomprimovaná (gzip, ~160 kB místo ~600 kB),
@@ -37,7 +57,7 @@ def write_page():
         "static const size_t INDEX_HTML_GZ_LEN = " + str(len(gz)) + ";\n",
         encoding="utf-8",
     )
-    print("ESP OS page", len(raw), "B, gzip", len(gz), "B")
+    print("ESP OS page (" + variant + ")", len(raw), "B, gzip", len(gz), "B")
 
 
 def write_bake():

@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BOARDS, DEFAULT_BOARD } from "../shared/logic.mjs";
+import { assemble, readSources } from "../shared/page-build.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -42,15 +43,9 @@ function writeProject(data) {
   fs.writeFileSync(projectPath, JSON.stringify(data, null, 2));
 }
 
-function devicePage() {
-  const logic = fs.readFileSync(path.join(root, "shared", "logic.mjs"), "utf8")
-    .split(/\r?\n/)
-    .map((line) => (line.startsWith("export ") ? line.slice(7) : line))
-    .join("\n");
-  return fs.readFileSync(path.join(firmwareDir, "web", "template.html"), "utf8")
-    .replace("/*__LOGIC__*/", logic)
-    .replace("__ESP_OS_MODE__", "host")
-    .replace("/*__DEMO_DEFAULT__*/null", "null");
+// Návrh na PC je vždy plná verze; /ui?lite=1 ukáže, jak bude vypadat ořezaná verze pro 4MB desky.
+function devicePage(lite) {
+  return assemble({ ...readSources(), mode: "host", variant: lite ? "lite" : "full" });
 }
 
 function canRun(cmd, args) {
@@ -279,7 +274,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === "GET" && (url.pathname === "/ui" || url.pathname === "/ui/")) {
-      send(res, 200, devicePage(), "text/html; charset=utf-8");
+      send(res, 200, devicePage(url.searchParams.get("lite") === "1"), "text/html; charset=utf-8");
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/config") {
