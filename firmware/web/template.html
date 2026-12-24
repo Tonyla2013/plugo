@@ -876,6 +876,13 @@ header > div:first-child { display: flex; align-items: center; gap: 22px; }
 #clock { font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; font-stretch: condensed; font-weight: 500; font-size: 28px; letter-spacing: 0; line-height: 1; }
 #clock-note { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }
 .net { font-size: 12px; }
+.log-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.log-bar { height: 8px; border-radius: 4px; background: #1E1E1D; border: 1px solid #2E2E2C; overflow: hidden; margin: 10px 0 4px; }
+.log-bar span { display: block; height: 100%; background: #7DD3A0; }
+.log-box a.btn { display: inline-block; padding: 8px 12px; border: 1px solid #2E2E2C; border-radius: 8px; background: #1E1E1D; color: #E8E6E1; text-decoration: none; font-size: 13px; }
+.log-box a.btn:hover { border-color: #FFB547; }
+.log-list { margin: 6px 0; padding-left: 18px; color: #A3A19B; }
+.log-list button { background: none; border: none; color: #FFB547; padding: 0; cursor: pointer; font: inherit; }
 .board-badge { font-size: 12px; padding: 4px 10px; border: 1px solid #2E2E2C; border-radius: 999px; background: #1E1E1D; color: #A3A19B; cursor: pointer; }
 .board-badge:hover { color: #E8E6E1; border-color: #FFB547; }
 .board-badge.warn { color: #FFB547; border-color: #FFB547; }
@@ -3111,7 +3118,7 @@ function editHtml() {
     '<label>Název<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
     (pinUses(block).length || block.expanderId || block.busId ? '<label>' + lab("Kde je umístěné", "where") + '<input data-field="where" data-id="' + id + '" value="' + esc(whereOf(block)) + '" maxlength="40" placeholder="např. akvárium vlevo, sklep u kotle"></label>' : "") +
     whatBox(block) + wiringBox(block, false) +
-    ((block.kind === "sensor" || block.kind === "temperature" || block.kind === "analog_channel") ? historyBox(block) : "") +
+    ((block.kind === "sensor" || block.kind === "temperature" || block.kind === "analog_channel") ? historyBox(block) + logBox(block) : "") +
     (canExplainWhy(block) ? '<div data-why="' + esc(block.id) + '">' + whyBox(block) + "</div>" : "") +
     (block.kind === "temperature" || block.kind === "display" || block.kind === "i2c_expander" || block.kind === "doser" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" ? "" : pinSelect(block)) +
     "<div class=\"muted\">Podoba na ploše</div>" + looksHtml(block) +
@@ -3720,6 +3727,7 @@ function systemHtml() {
     "<p>Plocha běží v tomto prohlížeči. Křivky, termostat i spínače běží dál v desce, i když stránku zavřeš.</p>" +
     '<div class="muted" id="sys-meta"></div>' +
     (HOST ? boardPickHtml() : "") +
+    logsOverviewHtml() +
     "<h2>Připojená čidla</h2>" + discoverHtml() +
     "<h2>Čas</h2>" +
     (HOST ? "<p class=\"muted\">V náhledu se používá čas tohoto počítače. Na desce se čas vezme sám ze sítě, jakmile je deska přihlášená k Wi-Fi.</p>" :
@@ -3870,6 +3878,10 @@ function render() {
   applyBoard();
   paintLive();
   balloonAfterRender();
+  if (document.getElementById("log-body")) {
+    if (!ui.log || ui.log.id !== ui.editId) loadLog(ui.editId, "1d");
+    else paintLog();
+  }
   if (document.getElementById("hist-body")) {
     if (!ui.hist || ui.hist.id !== ui.editId) { ui.histAt = Date.now(); loadHistory(ui.editId, "short"); }
     else paintHistory();
@@ -4369,6 +4381,32 @@ function onField(ev) {
     scheduleSave();
     return;
   }
+  if (field === "logEvery" || field === "logKeep") {
+    if (!canLog(block)) return;
+    const before = { e: block.logEvery, k: block.logKeep };
+    const wasOn = logOn(block);
+    if (field === "logEvery") block.logEvery = Number(el.value) || 0;
+    else block.logKeep = Number(el.value) || 7;
+    if (logOn(block) && !block.logKeep) block.logKeep = 7;
+    const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config));
+    if (need > have) {
+      block.logEvery = before.e; block.logKeep = before.k;
+      toast("Tolik se do paměti nevejde: záznamy by zabraly " + fmtBytes(need) + ", pro záznamy je " + fmtBytes(have) + ". Zvol kratší dobu nebo delší interval.");
+      render();
+      return;
+    }
+    if (!HOST && wasOn && !confirm(logOn(block) ? "Změna smaže dosavadní záznam „" + block.name + "“ a začne znovu. Pokračovat?" : "Vypnutím se záznam „" + block.name + "“ smaže. Pokračovat?")) {
+      block.logEvery = before.e; block.logKeep = before.k;
+      render();
+      return;
+    }
+    if (!logOn(block)) { delete block.logEvery; delete block.logKeep; }
+    ui.log = null;
+    toast(logOn(block) ? "Záznam: " + logEveryText(block.logEvery) + ", drží " + logKeepText(block.logKeep) + " — zabere " + fmtBytes(logBytes(block)) + "." : "Záznam vypnutý.");
+    scheduleSave();
+    render();
+    return;
+  }
   if (field === "rgbPin") {
     if (!isBoardRgbBlock(block)) return;
     block.pin = currentBoard().rgb.includes(Number(el.value)) ? Number(el.value) : BOARD_RGB_PIN;
@@ -4743,6 +4781,13 @@ async function onClick(ev) {
   if (act === "share-download") { downloadDesign(); return; }
   if (act === "incoming-yes") { applyIncoming(); return; }
   if (act === "incoming-no") { ui.incoming = null; if (location.hash) history.replaceState(null, "", pageUrl()); render(); return; }
+  if (act === "log-range") { loadLog(el.dataset.id, el.dataset.range); document.querySelectorAll('[data-act="log-range"]').forEach((b) => b.classList.toggle("on", b === el)); return; }
+  if (act === "log-clear") {
+    const b = blockById(el.dataset.id);
+    if (!b || !confirm("Smazat celý uložený záznam „" + b.name + "“? Tohle nejde vrátit.")) return;
+    fetch("/api/log-clear?id=" + encodeURIComponent(b.id), { method: "POST" }).then(() => { toast("Záznam smazán."); loadLog(b.id, (ui.log && ui.log.range) || "1d"); });
+    return;
+  }
   if (act === "hist") { ui.histAt = Date.now(); loadHistory(el.dataset.id, el.dataset.range); document.querySelectorAll('[data-act="hist"]').forEach((b) => b.classList.toggle("on", b === el)); return; }
   if (act === "health") { ui.view = "system"; render(); const h = document.getElementById("health"); if (h) h.scrollIntoView({ behavior: "smooth" }); return; }
   if (act === "why") {
@@ -6721,6 +6766,120 @@ function paintHistory() {
   }
   box.innerHTML = svg + historyStats(block, h.values);
 }
+/* ---------- v3.3 Záznamy (logy) čidel ---------- */
+function logSpaceHtml(block) {
+  const total = logTotalBytes(config);
+  const budget = logBudgetBytes(boardOf(config));
+  const pct = Math.min(100, Math.round(total / budget * 100));
+  const mine = logBytes(block);
+  return '<div class="log-space"><div class="log-bar"><span style="width:' + pct + '%"></span></div>' +
+    '<p class="muted">' + (mine ? "Tenhle záznam: <b>" + logRecords(block).toLocaleString("cs-CZ") + " hodnot</b> (" + esc(logEveryText(block.logEvery)) + ", " + esc(logKeepText(block.logKeep)) + ") → zabere <b>" + fmtBytes(mine) + "</b>. " : "") +
+    "Všechny záznamy dohromady: <b>" + fmtBytes(total) + "</b> z " + fmtBytes(budget) + " (" + pct + " %), které na desce " + esc(currentBoard().name) + " pro záznamy jsou.</p></div>";
+}
+function logBox(block) {
+  const id = esc(block.id);
+  const on = logOn(block);
+  const every = Number(block.logEvery) || 0;
+  const keep = Number(block.logKeep) || 7;
+  const evOpts = LOG_EVERY.map((v) => '<option value="' + v + '"' + (v === every ? " selected" : "") + ">" + esc(v ? logEveryText(v) : "Neukládat") + "</option>").join("");
+  const kpOpts = LOG_KEEP.map((v) => {
+    const bytes = logBytes({ kind: block.kind, logEvery: every || 600, logKeep: v });
+    return '<option value="' + v + '"' + (v === keep ? " selected" : "") + ">" + esc(logKeepText(v)) + (every ? " (" + fmtBytes(bytes) + ")" : "") + "</option>";
+  }).join("");
+  const range = ui.log && ui.log.id === block.id ? ui.log.range : "1d";
+  let body = "";
+  if (on && HOST) {
+    body = '<p class="muted">📌 Záznam se začne ukládat až v desce — potřebuje k tomu přesný čas z Wi-Fi. Tady v náhledu na PC se nic neukládá.</p>';
+  } else if (on) {
+    body = '<div class="inline" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div class="choices">' +
+      [["1d", "1 den"], ["7d", "7 dní"], ["30d", "30 dní"], ["all", "Vše"]].map(([r, t]) =>
+        '<button type="button" data-act="log-range" data-id="' + id + '" data-range="' + r + '" class="' + (range === r ? "on" : "") + '">' + t + "</button>").join("") +
+      '</div><div class="actions"><a class="btn" href="/api/log.csv?id=' + encodeURIComponent(block.id) + '" download>⬇ Stáhnout (Excel)</a>' +
+      '<button type="button" data-act="log-clear" data-id="' + id + '">Smazat záznam</button></div></div>' +
+      '<div id="log-body"><p class="muted">Načítám…</p></div>';
+  }
+  return '<div class="hist-box log-box"><h3>💾 Ukládat záznam' + helpDot("log") + "</h3>" +
+    '<p class="muted">Deska si bude hodnotu pamatovat i po vypnutí — třeba teplotu za celý týden. Nejstarší záznamy se samy přemazávají novými.</p>' +
+    '<div class="log-row"><label>Jak často ukládat<select data-field="logEvery" data-id="' + id + '">' + evOpts + "</select></label>" +
+    '<label>Jak dlouho držet<select data-field="logKeep" data-id="' + id + '"' + (on ? "" : " disabled") + ">" + kpOpts + "</select></label></div>" +
+    logSpaceHtml(block) +
+    (on ? '<p class="muted">⚠ Záznam zabírá místo v paměti desky (vypsané výše). Změna „jak často“ nebo „jak dlouho“ dosavadní záznam smaže a začne znovu.</p>' : "") +
+    body + "</div>";
+}
+const LOG_RANGE_S = { "1d": 86400, "7d": 7 * 86400, "30d": 30 * 86400, all: 0 };
+async function loadLog(id, range) {
+  ui.log = { id, range, loading: true, points: [] };
+  paintLog();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const from = LOG_RANGE_S[range] ? now - LOG_RANGE_S[range] : 0;
+    const res = await fetch("/api/log?id=" + encodeURIComponent(id) + "&from=" + from + "&max=400");
+    const body = await res.json();
+    ui.log = { id, range, points: body.points || [], count: body.count || 0, have: !!body.have, now: body.now || 0, every: body.every || 0 };
+  } catch (e) {
+    ui.log = { id, range, points: [], error: "Záznam se nepodařilo načíst." };
+  }
+  paintLog();
+}
+function logDate(t) {
+  const d = new Date(t * 1000);
+  return d.getDate() + ". " + (d.getMonth() + 1) + ". " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+function logSvg(block, points) {
+  if (points.length < 2) return "";
+  const W = 560, H = 170, L = 44, R = 8, T = 10, B = 24;
+  const ts = points.map((p) => p[0]), vs = points.map((p) => p[1]);
+  const t0 = ts[0], t1 = ts[ts.length - 1] > t0 ? ts[ts.length - 1] : t0 + 1;
+  let min = Math.min(...vs), max = Math.max(...vs);
+  if (max - min < 1) { max += 0.5; min -= 0.5; }
+  const pad = (max - min) * 0.08;
+  min -= pad; max += pad;
+  const x = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R);
+  const y = (v) => T + (1 - (v - min) / (max - min)) * (H - T - B);
+  const gap = Math.max(((t1 - t0) / points.length) * 3, (ui.log && ui.log.every ? ui.log.every * 3 : 0));
+  let path = "";
+  points.forEach((p, i) => {
+    const jump = i === 0 || p[0] - points[i - 1][0] > gap;  // výpadek (deska byla vypnutá) = mezera v čáře
+    path += (jump ? "M" : "L") + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1) + " ";
+  });
+  const ticks = [max - pad, (max + min) / 2, min + pad].map((v) =>
+    '<text x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="#A3A19B">' + (Math.round(v * 10) / 10) + "</text>" +
+    '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" stroke="#2E2E2C" stroke-dasharray="3 4"/>').join("");
+  return '<svg class="hist" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Graf záznamu">' + ticks +
+    '<path d="' + path + '" fill="none" stroke="#7DD3A0" stroke-width="2" stroke-linejoin="round"/>' +
+    '<text x="' + L + '" y="' + (H - 6) + '" font-size="11" fill="#A3A19B">' + logDate(t0) + "</text>" +
+    '<text x="' + (W - R) + '" y="' + (H - 6) + '" font-size="11" fill="#A3A19B" text-anchor="end">' + logDate(t1) + "</text></svg>";
+}
+function paintLog() {
+  const box = document.getElementById("log-body");
+  if (!box || !ui.log) return;
+  const block = blockById(ui.log.id);
+  if (!block) return;
+  const h = ui.log;
+  if (h.loading) { box.innerHTML = '<p class="muted">Načítám…</p>'; return; }
+  if (h.error) { box.innerHTML = '<p class="warn">' + esc(h.error) + "</p>"; return; }
+  if (!h.have) { box.innerHTML = '<p class="muted">Záznam se právě zakládá — ulož nastavení a chvíli počkej.</p>'; return; }
+  if (!h.now) { box.innerHTML = '<p class="warn">Deska ještě nezná přesný čas (chybí Wi-Fi s internetem), proto zatím nic neukládá.</p>'; return; }
+  const svg = logSvg(block, h.points);
+  if (!svg) {
+    box.innerHTML = '<p class="muted">Zatím málo dat — první hodnota přibude ' + esc(logEveryText(block.logEvery)) + ". Na desku se zapisuje po dávkách (nejpozději po hodině).</p>";
+    return;
+  }
+  box.innerHTML = svg + historyStats(block, h.points.map((p) => p[1])) +
+    '<p class="muted">' + h.count.toLocaleString("cs-CZ") + " uložených hodnot v tomto rozsahu" + (h.points.length < h.count ? " (graf je zjednodušený na " + h.points.length + " bodů, v souboru Excel je vše)" : "") + ".</p>";
+}
+function logsOverviewHtml() {
+  const list = config.blocks.filter(logOn);
+  const total = logTotalBytes(config);
+  const budget = logBudgetBytes(boardOf(config));
+  return "<h2>Záznamy (logy)" + helpDot("log") + "</h2>" +
+    (list.length
+      ? '<div class="log-space"><div class="log-bar"><span style="width:' + Math.min(100, Math.round(total / budget * 100)) + '%"></span></div></div>' +
+        '<ul class="log-list">' + list.map((b) => "<li><button type=\"button\" data-act=\"open\" data-id=\"" + esc(b.id) + "\">" + esc(b.name) + "</button> " +
+          esc(logEveryText(b.logEvery)) + ", drží " + esc(logKeepText(b.logKeep)) + " · " + fmtBytes(logBytes(b)) + "</li>").join("") + "</ul>" +
+        '<p class="muted">Dohromady ' + fmtBytes(total) + " z " + fmtBytes(budget) + ", které jsou na desce " + esc(currentBoard().name) + " pro záznamy.</p>"
+      : '<p class="muted">Žádné čidlo si zatím nic neukládá. Zapneš to v nastavení čidla → <b>💾 Ukládat záznam</b>. Na desce ' + esc(currentBoard().name) + " je pro záznamy " + fmtBytes(budget) + ".</p>");
+}
 function historyBox(block) {
   const id = esc(block.id);
   const range = ui.hist && ui.hist.id === block.id ? ui.hist.range : "short";
@@ -7400,6 +7559,7 @@ Object.assign(HELP, {
   "sentence": { t: "Automatizace jako věta", b: "<p>Automatizaci napíšeš jako obyčejnou větu — jen vybíráš z nabídek (oranžové) a píšeš čísla (modré).</p><ul><li><b>Když hodnota přeleze mez</b> — jednorázový stav (teplo → zpráva).</li><li><b>Udržuj v rozmezí</b> — zapni pod jednou hranicí, vypni nad druhou. Ideální pro topení, zalévání, větrák.</li><li><b>Když se něco stane</b> — pohyb, otevřené dveře, voda.</li><li><b>Podle hodin</b> — každý den od–do.</li></ul>" },
   "s.max": { t: "Pojistka „nejdéle na“", b: "<p>Když by se něco pokazilo (čidlo vypadne z hlíny, odpojí se teploměr), výstup by mohl běžet pořád. Pojistka ho po zadané době vypne, i když podmínka dál platí.</p><p>Znovu se zapne, až podmínka jednou přestane platit a pak zase začne.</p>", ex: "Čerpadlo nejdéle 1 min — i kdyby čidlo hlásilo sucho, nevyčerpá celou nádrž." },
   "whatif": { t: "Co kdyby…?", b: "<p>Vyzkoušíš automatizaci bez skutečného čidla: posuneš hodnotu a hned vidíš, jestli by se něco zapnulo.</p><p>Hodnota s 🧪 je jen naoko. Tlačítkem <b>Vrátit skutečnost</b> se vrátíš k měření.</p>" },
+  "log": { t: "Ukládat záznam (log)", b: "<p>Deska si zapisuje hodnotu čidla do své paměti, takže ji máš i po vypnutí a můžeš si ji stáhnout do Excelu.</p><ul><li><b>Jak často</b> — každých 10 minut se uloží <b>průměr</b> za těch 10 minut.</li><li><b>Jak dlouho držet</b> — po týdnu se nejstarší hodnoty začnou přemazávat novými. Záznam nikdy neroste a paměť nezaplní.</li><li><b>Místo</b> — záznam si celé své místo zabere hned. Kolik to je, vidíš u výběru. Deska ESP32-S3 má pro záznamy asi 1,1 MB, desky se 4 MB paměti jen asi 130 kB.</li></ul><p>Záznam potřebuje <b>přesný čas</b>, který si deska bere z Wi-Fi s internetem. Bez něj se nic neukládá. Na paměť se zapisuje po dávkách (nejpozději jednou za hodinu), aby se zbytečně neopotřebovávala, takže při výpadku proudu se může ztratit poslední hodina.</p>" },
   "history": { t: "Historie", b: "<p>Graf ukazuje, jak se hodnota měnila. <b>15 minut</b> = bod každých 10 s, <b>24 hodin</b> = průměr každých 5 minut.</p><p>Zelený pruh = rozsah, který je pro dané místo v pořádku (podle „Kde čidlo je“).</p><p>Deska si historii pamatuje jen do vypnutí nebo restartu (až 12 čidel).</p>" },
   "health": { t: "Kontrola", b: "<p>Aplikace sama prochází tvůj návrh a hledá problémy: čidlo, které nic neposílá, nedokončenou automatizaci, zprávu bez adresy, desku bez času…</p><p>U každého problému napíše lidsky, <b>co zkontrolovat</b>. Červená = nefunguje, oranžová = pozor, modrá = jen tip.</p>" },
   "share": { t: "Sdílení a záloha", b: "<p><b>Odkaz</b> — celý návrh se zabalí do odkazu. Kdo ho otevře ve své aplikaci ESP OS, uvidí nabídku „Načíst návrh“.</p><p><b>Soubor</b> — záloha na disk. Hodí se před velkými změnami.</p><p>Hesla k Wi-Fi a MQTT ani adresy zpráv na mobil se do odkazu ani souboru <b>nedávají</b>. Při načtení zůstanou ty tvoje.</p>" },

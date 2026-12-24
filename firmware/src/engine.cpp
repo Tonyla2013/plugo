@@ -11,6 +11,7 @@
 #include "expander.h"
 #include "daylight.h"
 #include "board.h"
+#include "datalog.h"
 
 #include <Arduino.h>
 #include <new>
@@ -569,7 +570,17 @@ static void rebind() {
 
 void engineKick() { kick = true; }
 
+static String logSig;
 void engineNoteConfig() {
+  {
+    String ls;
+    for (auto &b : gCfg.blocks) if (datalogWanted(b)) ls += b.id + ":" + b.logEvery + ":" + b.logKeep + ";";
+    if (!ls.length()) ls = "-";
+    if (ls != logSig) {
+      logSig = ls;
+      datalogRebind();
+    }
+  }
   String sig = signature();
   if (sig != hwSig) {
     hwSig = sig;
@@ -1886,6 +1897,7 @@ static void historyTick(uint32_t now) {
     if (!b || !histWanted(*b)) continue;
     bool isOut = histIsOutput(*b);
     if (!isOut && !(lives[i].flags & HasTemp)) continue;
+    if (!isOut) datalogOffer(*b, lives[i].valid ? lives[i].temp : NAN);
     HistSeries *h = histSlot(lives[i].id, true);
     if (!h) continue;
     float v;

@@ -74,7 +74,9 @@ Block::Block()
       passive(false),
       stepCount(3200),
       accel(1600),
-      pulseMs(0) {}
+      pulseMs(0),
+      logEvery(0),
+      logKeep(7) {}
 
 const char *kindName(Kind kind) {
   switch (kind) {
@@ -736,6 +738,16 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       int pm = item["pulseMs"] | 0;
       b.pulseMs = pm <= 0 ? 0 : (pm < 100 ? 100 : (pm > 60000 ? 60000 : pm));
     }
+    if (b.kind == Kind::Sensor || b.kind == Kind::Temperature || b.kind == Kind::AnalogChannel) {
+      // v3.3 záznam: jen nabízené hodnoty (stejné jako LOG_EVERY / LOG_KEEP v logic.mjs)
+      static const int kEvery[] = {60, 300, 600, 900, 1800, 3600};
+      static const int kKeep[] = {1, 3, 7, 14, 30, 90, 365};
+      int ev = item["logEvery"] | 0, kp = item["logKeep"] | 7;
+      b.logEvery = 0;
+      for (int v : kEvery) if (v == ev) b.logEvery = v;
+      b.logKeep = 7;
+      for (int v : kKeep) if (v == kp) b.logKeep = v;
+    }
     if (b.kind == Kind::Cover) b.travel = clampRange(item["travel"] | 20.0f, 2, 300);
     if (b.kind == Kind::Stepper) {
       b.stepCount = (int)clampRange(item["stepCount"] | 3200.0f, 10, 1000000);
@@ -1360,6 +1372,10 @@ String configToJson(const AppConfig &cfg) {
       o["on"] = b.on;
     }
     if (b.kind == Kind::DigitalOut && b.pulseMs > 0) o["pulseMs"] = b.pulseMs;
+    if (b.logEvery > 0) {
+      o["logEvery"] = b.logEvery;
+      o["logKeep"] = b.logKeep;
+    }
     if (b.kind == Kind::DigitalSchedule) {
       o["manual"] = b.manual;
       JsonArray wins = o["windows"].to<JsonArray>();

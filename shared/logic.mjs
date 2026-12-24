@@ -9,7 +9,7 @@ export const CURVE_H = 300;
  * stránka v desce použije čip, na kterém běží. */
 export const BOARDS = {
   esp32s3: {
-    name: "ESP32-S3", env: "esp32s3", chipFamily: "ESP32-S3", flash: "8 MB",
+    name: "ESP32-S3", env: "esp32s3", fsKB: 1600, chipFamily: "ESP32-S3", flash: "8 MB",
     boards: "DevKitC-1, N16R8 a klony",
     pins: [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47],
     inputOnly: [], analog: [1, 2, 4, 5, 6, 7, 8, 9, 10], rgb: [48, 38], i2c: [8, 9], ledc: 8,
@@ -17,7 +17,7 @@ export const BOARDS = {
     rgbNames: { 48: "GPIO 48 — DevKitC-1 v1.0 / klony", 38: "GPIO 38 — DevKitC-1 v1.1" }
   },
   esp32: {
-    name: "ESP32 (klasická)", env: "esp32", chipFamily: "ESP32", flash: "4 MB",
+    name: "ESP32 (klasická)", env: "esp32", fsKB: 192, chipFamily: "ESP32", flash: "4 MB",
     boards: "ESP32-WROOM-32, DevKit V1 (30/38 pinů), NodeMCU-32S",
     pins: [2, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39],
     inputOnly: [34, 35, 36, 39], analog: [32, 33, 34, 35, 36, 39], rgb: [], i2c: [21, 22], ledc: 16,
@@ -25,7 +25,7 @@ export const BOARDS = {
     rgbNames: {}
   },
   esp32s2: {
-    name: "ESP32-S2", env: "esp32s2", chipFamily: "ESP32-S2", flash: "4 MB",
+    name: "ESP32-S2", env: "esp32s2", fsKB: 192, chipFamily: "ESP32-S2", flash: "4 MB",
     boards: "Lolin/Wemos S2 mini, Saola-1 (bez Bluetooth)",
     pins: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42],
     inputOnly: [], analog: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], rgb: [18], i2c: [33, 35], ledc: 8,
@@ -33,7 +33,7 @@ export const BOARDS = {
     rgbNames: { 18: "GPIO 18 — Saola-1" }
   },
   esp32c3: {
-    name: "ESP32-C3", env: "esp32c3", chipFamily: "ESP32-C3", flash: "4 MB",
+    name: "ESP32-C3", env: "esp32c3", fsKB: 192, chipFamily: "ESP32-C3", flash: "4 MB",
     boards: "SuperMini, XIAO ESP32C3, DevKitM-1",
     pins: [0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21],
     inputOnly: [], analog: [0, 1, 2, 3, 4], rgb: [8], i2c: [4, 5], ledc: 6,
@@ -42,6 +42,60 @@ export const BOARDS = {
   }
 };
 export const DEFAULT_BOARD = "esp32s3";
+
+/* ---------- v3.3 Záznamy (logy) čidel ----------
+ * Deska ukládá průměr za interval do paměti flash, drží ho zvolený počet dní a pak
+ * nejstarší přepisuje. Soubor má pevnou velikost (zabere se hned celý). Stejné volby
+ * a výpočet jako firmware/src/datalog.cpp. */
+export const LOG_EVERY = [0, 60, 300, 600, 900, 1800, 3600];
+export const LOG_KEEP = [1, 3, 7, 14, 30, 90, 365];
+export const LOG_KINDS = ["sensor", "temperature", "analog_channel"];
+const LOG_HEAD = 20, LOG_REC = 8, FS_BLOCK = 4096;
+export function canLog(b) { return !!b && LOG_KINDS.includes(b.kind); }
+export function logOn(b) { return canLog(b) && Number(b.logEvery) > 0; }
+export function logRecords(b) {
+  if (!logOn(b)) return 0;
+  return Math.max(2, Math.min(600000, Math.floor((Number(b.logKeep) || 7) * 86400 / Number(b.logEvery))));
+}
+/** Kolik bajtů zabere záznam v paměti (zaokrouhleno na bloky flash + blok na údaje o souboru). */
+export function logBytes(b) {
+  const n = logRecords(b);
+  return n ? Math.ceil((LOG_HEAD + n * LOG_REC) / FS_BLOCK) * FS_BLOCK + FS_BLOCK : 0;
+}
+export function logTotalBytes(config) { return ((config && config.blocks) || []).reduce((a, b) => a + logBytes(b), 0); }
+/** Kolik místa smí logy zabrat: 70 % souborového systému (zbytek nastavení, žurnál, dávkovač). */
+export function logBudgetBytes(boardId) {
+  const b = BOARDS[boardId] || BOARDS[DEFAULT_BOARD];
+  return Math.floor(b.fsKB * 1024 * 0.7 / FS_BLOCK) * FS_BLOCK;
+}
+export function fmtBytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return Math.round(n / 1024) + " kB";
+  return (Math.round(n / 1024 / 1024 * 10) / 10).toString().replace(".", ",") + " MB";
+}
+export function logEveryText(sec) {
+  sec = Number(sec);
+  if (!sec) return "neukládat";
+  return sec >= 3600 ? (sec / 3600 === 1 ? "každou hodinu" : "každé " + sec / 3600 + " h") : (sec / 60 === 1 ? "každou minutu" : "každých " + sec / 60 + " min");
+}
+export function logKeepText(days) {
+  days = Number(days);
+  if (days === 1) return "1 den";
+  if (days === 7) return "1 týden";
+  if (days === 14) return "2 týdny";
+  if (days === 30) return "1 měsíc";
+  if (days === 90) return "3 měsíce";
+  if (days === 365) return "1 rok";
+  return days + (days < 5 ? " dny" : " dní");
+}
+export function normalizeLog(b) {
+  if (!canLog(b)) { delete b.logEvery; delete b.logKeep; return; }
+  const ev = Number(b.logEvery) || 0;
+  b.logEvery = LOG_EVERY.includes(ev) ? ev : 0;
+  const kp = Number(b.logKeep) || 7;
+  b.logKeep = LOG_KEEP.includes(kp) ? kp : 7;
+  if (!b.logEvery) { delete b.logEvery; delete b.logKeep; }
+}
 let boardNow = DEFAULT_BOARD;
 export function boardOf(config) { return BOARDS[config && config.board] ? config.board : DEFAULT_BOARD; }
 export function currentBoard() { return BOARDS[boardNow]; }
@@ -2145,6 +2199,11 @@ export function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
   setBoard(boardOf(config));
+  for (const b of config.blocks) normalizeLog(b);
+  {
+    const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config));
+    if (need > have) return "Záznamy (logy) se nevejdou do paměti desky: potřebují " + fmtBytes(need) + ", pro záznamy je " + fmtBytes(have) + ". Zkrať dobu uchování nebo prodluž interval.";
+  }
   const kinds = new Set([
     "pwm_curve", "pwm_map", "pwm_group", "board_rgb", "pixel_strip",
     "digital_out", "digital_schedule", "schedule",

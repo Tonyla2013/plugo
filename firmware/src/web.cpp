@@ -6,6 +6,7 @@
 #include <WebServer.h>
 
 #include "board.h"
+#include "datalog.h"
 #include <WiFi.h>
 
 #include "app.h"
@@ -215,6 +216,65 @@ static void handleHistory() {
   sendJson(200, out);
 }
 
+/* v3.3 záznamy čidel */
+static void handleLog() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  uint32_t from = (uint32_t)server.arg("from").toInt();
+  int maxPts = server.hasArg("max") ? server.arg("max").toInt() : 400;
+  if (maxPts > 1500) maxPts = 1500;
+  doc["have"] = datalogWriteJson(server.arg("id"), from, maxPts, doc.as<JsonObject>());
+  String out;
+  serializeJson(doc, out);
+  sendJson(200, out);
+}
+struct CsvCtx { String buf; };
+static void csvRow(uint32_t t, float v, void *c) {
+  CsvCtx *x = (CsvCtx *)c;
+  time_t tt = t;
+  struct tm lt;
+  localtime_r(&tt, &lt);
+  char row[48];
+  strftime(row, sizeof(row), "%Y-%m-%d %H:%M;", &lt);
+  x->buf += row;
+  String val = String(v, 2);
+  val.replace(".", ",");  // český Excel
+  x->buf += val;
+  x->buf += "\r\n";
+  if (x->buf.length() > 1400) {
+    server.sendContent(x->buf);
+    x->buf = "";
+  }
+}
+static void handleLogCsv() {
+  String id = server.arg("id");
+  const Block *b = nullptr;
+  for (auto &x : gCfg.blocks) if (x.id == id) b = &x;
+  if (!b) { server.send(404, "text/plain", "nenalezeno"); return; }
+  String safe = id;
+  for (size_t i = 0; i < safe.length(); i++) if (!isalnum((unsigned char)safe[i])) safe[i] = (char)95;
+  server.sendHeader("Content-Disposition", "attachment; filename=\"zaznam-" + safe + ".csv\"");
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "text/csv; charset=utf-8", "");
+  CsvCtx ctx;
+  ctx.buf = String("\xEF\xBB\xBF") + "čas;" + b->name + "\r\n";
+  datalogEach(id, csvRow, &ctx);
+  if (ctx.buf.length()) server.sendContent(ctx.buf);
+  server.sendContent("");
+}
+static void handleLogClear() {
+  bool ok = datalogClear(server.arg("id"));
+  sendJson(ok ? 200 : 404, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+}
+static void handleFs() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  datalogStats(doc.as<JsonObject>());
+  String out;
+  serializeJson(doc, out);
+  sendJson(200, out);
+}
+
 static void handleDoseHistory() {
   JsonDocument doc;
   doc["ok"] = true;
@@ -416,6 +476,7 @@ static void handleReboot() {
   sendJson(200, "{\"ok\":true}");
   delay(200);
   saveNow();
+  datalogFlushAll();
   ESP.restart();
 }
 
@@ -424,6 +485,7 @@ static void handleReset() {
   LittleFS.remove("/config.json");
   sendJson(200, "{\"ok\":true}");
   delay(200);
+  datalogFlushAll();
   ESP.restart();
 }
 
@@ -432,6 +494,7 @@ static void handleOtaDone() {
   sendJson(ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
   if (ok) {
     delay(250);
+    datalogFlushAll();
     ESP.restart();
   }
 }
@@ -467,6 +530,10 @@ void webBegin() {
   server.on("/api/dose-history", HTTP_GET, handleDoseHistory);
   server.on("/api/journal", HTTP_GET, handleJournal);
   server.on("/api/history", HTTP_GET, handleHistory);
+  server.on("/api/log", HTTP_GET, handleLog);
+  server.on("/api/log.csv", HTTP_GET, handleLogCsv);
+  server.on("/api/log-clear", HTTP_POST, handleLogClear);
+  server.on("/api/fs", HTTP_GET, handleFs);
   server.on("/api/state", HTTP_GET, handleState);
   server.on("/api/time", HTTP_POST, handleTime);
   server.on("/api/wifi", HTTP_POST, handleWifi);

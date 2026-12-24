@@ -202,6 +202,8 @@ struct Block {
   int stepCount;     // krokový motor: kroků na celou dráhu (0→100 %)
   float accel;       // krokový motor: zrychlení (kroků/s²); speed = max kroků/s
   int pulseMs;       // spínač: >0 = impulz (cvaknutí) této délky místo trvalého zapnutí
+  int logEvery;      // v3.3 čidlo: ukládat záznam každých N s (0 = neukládat)
+  int logKeep;       // v3.3 čidlo: držet záznam N dní (starší se přepisují)
   String layoutJson;
   String uxJson;  // v3: data jen pro UI (věta automatizace…), deska je jen uloží a vrátí
 };
