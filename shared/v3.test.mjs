@@ -1,6 +1,6 @@
 // Testy funkcí ESP OS v3 (čidla, zapojení, verdikty, hledání I2C).
 import assert from "node:assert/strict";
-import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS, normBleAddr, needsPin } from "./logic.mjs";
+import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS, normBleAddr, needsPin, REMOTE_RE } from "./logic.mjs";
 
 const preset = (id) => JSON.parse(JSON.stringify(PRESETS.find((p) => p.id === id).block));
 const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "b" + i }, b)) });
@@ -49,7 +49,7 @@ assert.equal(i2cSuggestions([0x62], { blocks: [preset("scd40-co2")] })[0].alread
 
 // každé čidlo v katalogu má zapojení a aspoň jednu metriku
 for (const [k, s] of Object.entries(SENSOR_SPECS)) {
-  if (s.bus !== "ble") assert.ok(s.wires && s.wires.length >= 2, k);  // BLE je bezdrátové
+  if (s.bus !== "ble" && s.bus !== "espnow") assert.ok(s.wires && s.wires.length >= 2, k);  // BLE je bezdrátové
   assert.ok(Object.keys(s.metrics).length >= 1, k);
 }
 
@@ -174,3 +174,19 @@ console.log("v3 ok");
   assert.ok(/nemá Bluetooth/.test(validate(c)));
 }
 console.log("ble ok");
+
+// ESP-NOW: karta z jiné desky — MAC se srovná na velká písmena, id zůstane; nepotřebuje pin
+{
+  const c = { board: "esp32", espnow: { share: 1, name: "Skleník — dlouhé jméno přes limit", group: "" },
+    blocks: [{ ...preset("espnow-remote"), id: "r", remote: "7c:df:a1:3b:90:14/tVenku" }] };
+  assert.equal(validate(c), "");
+  assert.equal(c.blocks[0].remote, "7C:DF:A1:3B:90:14/tVenku");
+  assert.equal(c.espnow.share, true);
+  assert.equal(c.espnow.name.length, 23);
+  assert.equal(needsPin(c.blocks[0]), false);
+  assert.equal(isTempSource(c.blocks[0]), true);
+  c.blocks[0].remote = "7C:DF:A1:3B:90/x";
+  assert.ok(/Najít/.test(validate(c)));
+  assert.ok(REMOTE_RE.test("7C:DF:A1:3B:90:14/a"));
+}
+console.log("espnow ok");

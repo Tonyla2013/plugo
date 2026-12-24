@@ -246,7 +246,7 @@ enum class PinUse : uint8_t { None, Exclusive, SharedDht, I2c };
 static bool knownSensor(const char *source) {
   if (!source) return false;
   static const char *ok[] = {"dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341",
-                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble"};
+                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow"};
   for (const char *s : ok) if (!strcmp(source, s)) return true;
   return false;
 }
@@ -312,7 +312,7 @@ static int ownExtraPins(const Block &b, int *out) {
 static bool isTempInput(const Block &b) {
   if (b.kind == Kind::Temperature) return true;
   if (b.kind != Kind::Sensor || b.metric == "hum") return false;
-  if (b.source == "bme280" || b.source == "scd40" || b.source == "ble") return b.metric == "temp";
+  if (b.source == "bme280" || b.source == "scd40" || b.source == "ble" || b.source == "espnow") return b.metric == "temp";
   return b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "aht10" || b.source == "htu21" || b.source == "ntc";
 }
 
@@ -476,8 +476,18 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     next.mqttPass = cleanText(doc["mqtt"]["password"] | "", 64);
     next.mqttPrefix = cleanText(doc["mqtt"]["prefix"] | "esp_os", 32);
   }
+  next.espnowShare = false;
+  next.espnowName = "";
+  next.espnowGroup = "";
+  if (!doc["espnow"].isNull()) {
+    next.espnowShare = doc["espnow"]["share"] | false;
+    next.espnowName = cleanText(doc["espnow"]["name"] | "", 23);
+    next.espnowGroup = cleanText(doc["espnow"]["group"] | "", 24);
+  }
 
   int index = 0;
+  // rovnou celá kapacita — postupné zvětšování vektoru potřebuje na chvíli starý i nový blok RAM najednou
+  next.blocks.reserve(doc["blocks"].as<JsonArray>().size());
   for (JsonObject item : doc["blocks"].as<JsonArray>()) {
     if (next.blocks.size() >= 32) {
       err = "Nejvýše 32 prvků.";
@@ -583,6 +593,13 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.source = "sim";
     }
     b.place = cleanText(item["place"] | "", 10);
+    if (b.kind == Kind::Sensor && b.source == "espnow") {
+      // „AA:BB:CC:DD:EE:FF/id“ — MAC velkými písmeny, id karty beze změny
+      String rem = cleanText(item["remote"] | "", 34);
+      String mac = rem.substring(0, 17);
+      mac.toUpperCase();
+      b.remote = mac + rem.substring(17);
+    }
     if (b.kind == Kind::Sensor && b.source == "ble") {
       b.bleAddr = cleanText(item["bleAddr"] | "", 17);
       b.bleAddr.toUpperCase();
@@ -1260,6 +1277,10 @@ String configToJson(const AppConfig &cfg) {
   mqtt["user"] = cfg.mqttUser;
   mqtt["password"] = cfg.mqttPass;
   mqtt["prefix"] = cfg.mqttPrefix.length() ? cfg.mqttPrefix : "esp_os";
+  JsonObject en = doc["espnow"].to<JsonObject>();
+  en["share"] = cfg.espnowShare;
+  en["name"] = cfg.espnowName;
+  en["group"] = cfg.espnowGroup;
   JsonArray blocks = doc["blocks"].to<JsonArray>();
   for (auto &b : cfg.blocks) {
     JsonObject o = blocks.add<JsonObject>();
@@ -1410,6 +1431,7 @@ String configToJson(const AppConfig &cfg) {
       o["invert"] = b.invert;
     }
     if (b.kind == Kind::Sensor && b.source == "ble") o["bleAddr"] = b.bleAddr;
+    if (b.kind == Kind::Sensor && b.source == "espnow") o["remote"] = b.remote;
     if (b.kind == Kind::Sensor || b.kind == Kind::Display) {
       o["source"] = b.source;
       o["metric"] = b.metric;

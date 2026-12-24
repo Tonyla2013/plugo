@@ -6,6 +6,7 @@
 #include "board.h"
 #include "config.h"
 #include "ble_sensors.h"
+#include "espnow_link.h"
 
 static const size_t CFG_LINE_MAX = 320;
 static const size_t CFG_MAX = 65536;  // stejný strop jako POST /api/config
@@ -64,6 +65,7 @@ static void finish(const String &crcHex) {
     resetTransfer();
     return;
   }
+  bleSensorsRelease();  // Bluetooth zabírá ~50 kB RAM, velký návrh by se jinak nemusel vejít
   AppConfig next;
   String err;
   if (!parseConfig(body, next, err)) {
@@ -110,6 +112,10 @@ static void handleLine(const String &l) {
     finish(rest.substring(4));
   } else if (rest == "BLETEST") {
     reply("BLETEST " + bleSelfTest());
+  } else if (rest == "ESPNOWTEST") {
+    reply("ESPNOWTEST " + espnowSelfTest());
+  } else if (rest == "ESPNOW") {
+    reply("ESPNOW " + espnowJson());
   } else if (rest == "BLE") {
     reply("BLE " + bleSensorsJson());
   } else if (rest == "ABORT") {

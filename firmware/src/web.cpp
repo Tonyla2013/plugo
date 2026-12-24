@@ -2,6 +2,7 @@
 
 #include <DNSServer.h>
 #include "ble_sensors.h"
+#include "espnow_link.h"
 #include <LittleFS.h>
 #include <Update.h>
 #include <WebServer.h>
@@ -234,6 +235,8 @@ static void handleConfigPost() {
     sendJson(400, "{\"ok\":false,\"error\":\"Prázdné nebo velké nastavení.\"}");
     return;
   }
+  // Málo RAM (Bluetooth zabírá ~50 kB)? Uvolni ho; bleSensorsLoop ho za sekundu zase zapne.
+  if (ESP.getMaxAllocHeap() < body.length() * 4 + 40000) bleSensorsRelease();
   AppConfig next;
   String err;
   if (!parseConfig(body, next, err)) {
@@ -503,6 +506,8 @@ static void handleCmd() {
   sendJson(400, out);
 }
 
+static void handleEspnow() { sendJson(200, espnowJson()); }
+
 static void handleBle() {
   sendJson(200, bleSensorsJson());
 }
@@ -605,6 +610,7 @@ void webBegin() {
   server.on("/api/pwm-sim", HTTP_POST, handlePwmSim);
   server.on("/api/scan", HTTP_GET, handleScan);
   server.on("/api/ble", HTTP_GET, handleBle);
+  server.on("/api/espnow", HTTP_GET, handleEspnow);
   server.on("/api/i2c-scan", HTTP_GET, handleI2cScan);
   server.on("/api/notify-test", HTTP_POST, handleNotifyTest);
   server.on("/api/cmd", HTTP_POST, handleCmd);

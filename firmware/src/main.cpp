@@ -13,6 +13,7 @@
 #include "ble_prov.h"
 #include "serial_cfg.h"
 #include "ble_sensors.h"
+#include "espnow_link.h"
 
 void setup() {
   Serial.begin(115200);
@@ -46,4 +47,5 @@ void loop() {
   storeLoop();
   serialCfgLoop();
   bleSensorsLoop();
+  espnowLoop();
 }

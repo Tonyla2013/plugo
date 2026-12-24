@@ -26,3 +26,5 @@ bool bleSensorsGet(const String &addr, BleReading &out);
 String bleSensorsJson();
 // Autotest dekodérů na vzorových paketech: „6/6 BTHome:ok pvvx:ok …“
 String bleSelfTest();
+// Uvolní Bluetooth z RAM (před zpracováním velkého návrhu); bleSensorsLoop ho podle potřeby zase zapne.
+void bleSensorsRelease();

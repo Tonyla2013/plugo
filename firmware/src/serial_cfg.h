@@ -9,6 +9,8 @@
  *   @CFG D <data>         → @ESPOS ACK <přijato bajtů>   (data = kus JSONu, max 200 B na řádek)
  *   @CFG END <crc32 hex>  → @ESPOS DONE <prvků> a restart | @ESPOS ERR <důvod>
  *   @CFG ABORT            → @ESPOS ABORTED
+ *   @CFG ESPNOW           → @ESPOS ESPNOW {json}  (ESP-NOW: stav a co deska slyší, jako /api/espnow)
+ *   @CFG ESPNOWTEST       → @ESPOS ESPNOWTEST 4/4 …  (autotest příjmu)
  *   @CFG BLE              → @ESPOS BLE {json}  (co deska slyší přes Bluetooth, jako /api/ble)
  * Ostatní řádky deska ignoruje. */
 

@@ -301,6 +301,18 @@ static void stopScan() {
   Serial.println("BLE sken zastaven");
 }
 
+void bleSensorsRelease() {
+#if !defined(ESP_OS_BLE_PROV) || !ESP_OS_BLE_PROV
+  if (!inited) return;
+  NimBLEDevice::getScan()->stop();
+  NimBLEDevice::deinit(true);
+  inited = false;
+  scanning = false;
+  lastCheck = millis();  // znovu nejdřív za sekundu
+  Serial.printf("BLE uvolneno, volna RAM %u\n", (unsigned)ESP.getFreeHeap());
+#endif
+}
+
 bool bleSensorsAvailable() { return true; }
 
 void bleSensorsLoop() {
@@ -369,6 +381,7 @@ String bleSensorsJson() {
 
 String bleSelfTest() { return "bez Bluetooth"; }
 bool bleSensorsAvailable() { return false; }
+void bleSensorsRelease() {}
 void bleSensorsLoop() {}
 bool bleSensorsGet(const String &, BleReading &) { return false; }
 String bleSensorsJson() { return "{\"ok\":true,\"available\":false,\"scanning\":false,\"devices\":[]}"; }

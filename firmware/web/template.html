@@ -3775,6 +3775,7 @@ function systemHtml() {
     '<label>Uživatel<input data-field="mqtt-user" value="' + esc(mqtt.user || "") + '" maxlength="32"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
     '<label>Heslo<input data-field="mqtt-password" type="password" value="' + esc(mqtt.password || "") + '" maxlength="64" autocomplete="off"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
     '<label>Předpona topic<input data-field="mqtt-prefix" value="' + esc(mqtt.prefix || "esp_os") + '" maxlength="32"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
+    espnowSystemHtml() +
     "<h2>Záloha konfigurace</h2>" +
     "<p class=\"muted\">Celý návrh (prvky, automatizace, Wi‑Fi) jako jeden JSON soubor. Na jinou desku nebo po obnově nahrej stejný soubor.</p>" +
     '<div class="actions"><button type="button" class="primary" data-act="export-config">Stáhnout konfiguraci</button>' +
@@ -4182,6 +4183,13 @@ function onField(ev) {
   if (field === "wifi-ip" || field === "wifi-gateway" || field === "wifi-mask" || field === "wifi-dns") {
     const key = field.slice("wifi-".length);
     config.wifi[key] = el.value.slice(0, 15);
+    scheduleSave();
+    return;
+  }
+  if (field === "espnow-share" || field === "espnow-name" || field === "espnow-group") {
+    if (!config.espnow) config.espnow = { share: false, name: "", group: "" };
+    if (field === "espnow-share") config.espnow.share = !!el.checked;
+    else config.espnow[field === "espnow-name" ? "name" : "group"] = el.value.slice(0, field === "espnow-name" ? 23 : 24);
     scheduleSave();
     return;
   }
@@ -4646,6 +4654,13 @@ function onField(ev) {
     scheduleSave();
     return;
   }
+  if (field === "remote") {
+    const v = el.value.trim();
+    const fixed = v.slice(0, 17).toUpperCase() + v.slice(17);
+    if (!v) { block.remote = ""; scheduleSave(); }
+    else if (REMOTE_RE.test(fixed)) { block.remote = fixed; scheduleSave(); }
+    return;
+  }
   if (field === "bleAddr") {
     const a = normBleAddr(el.value);
     if (a) { block.bleAddr = a; scheduleSave(); if (ev.type === "change") { el.value = a; paintBleList(); } }
@@ -4908,6 +4923,24 @@ async function onClick(ev) {
   }
   if (act === "n-test") { notifyTest(blockById(el.dataset.id)); return; }
   if (act === "ble-find") { runBleFind(el.dataset.id); return; }
+  if (act === "espnow-find") { runEspnowFind(el.dataset.id); return; }
+  if (act === "espnow-use") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    const it = (ui.espnowSeen || {})[el.dataset.remote];
+    b.remote = el.dataset.remote;
+    b.metric = it && it.unit === "C" ? "temp" : it && it.unit === "%" ? "hum" : "value";
+    if (it && (!b.name || b.name === "Z jiné desky")) b.name = String(it.name).slice(0, 32);
+    scheduleSave();
+    render();
+    toast("Vybráno. Hodnota přijde s dalším vysíláním druhé desky (do 5 s).");
+    return;
+  }
+  if (act === "espnow-status") {
+    fetch("/api/espnow", { cache: "no-store" }).then((r) => r.json()).then((d) => { ui.espnowStatus = d; render(); })
+      .catch(() => { ui.espnowStatus = { error: "Deska neodpovídá." }; render(); });
+    return;
+  }
   if (act === "ble-use") {
     const b = blockById(el.dataset.id);
     if (!b) return;
@@ -6280,7 +6313,7 @@ function metricSelect(block) {
   if (list.length < 2) return "";
   const cur = block.metric && list.some((m) => m.id === block.metric) ? block.metric : list[0].id;
   return '<label>' + lab("Co ukazovat", "metric") + '<select data-field="metric" data-id="' + esc(block.id) + '">' +
-    list.map((m) => '<option value="' + m.id + '"' + (cur === m.id ? " selected" : "") + ">" + esc(m.label) + " (" + esc(m.unit) + ")</option>").join("") +
+    list.map((m) => '<option value="' + m.id + '"' + (cur === m.id ? " selected" : "") + ">" + esc(m.label) + (m.unit ? " (" + esc(m.unit) + ")" : "") + "</option>").join("") +
     "</select></label>";
 }
 /** Kde čidlo je — podle toho se hodnotí „je to normální?“. */
@@ -6308,8 +6341,105 @@ function sensorFieldsV3(block) {
   if (s === "encoder") return encoderFieldsHtml(block);
   if (s === "counter") return counterFieldsHtml(block);
   if (s === "ble") return bleFieldsHtml(block);
+  if (s === "espnow") return espnowFieldsHtml(block);
   if (s === "flow") return numField(block, "scale", "Pulzů na litr", "1", "1", "100000") + '<p class="muted">YF-S201 ≈ 450, YF-B5 ≈ 660. Celkem proteklo: <b data-live="extra:' + esc(block.id) + '">—</b> l.</p>';
   return "";
+}
+/* ---------- ESP-NOW: čidla z jiných desek ---------- */
+function espnowFieldsHtml(block) {
+  const id = esc(block.id);
+  const r = block.remote || "";
+  const pick = r ? (ui.espnowSeen || {})[r] : null;
+  return '<label>Karta z jiné desky<input data-field="remote" data-id="' + id + '" value="' + esc(r) + '" placeholder="AA:BB:CC:DD:EE:FF/idKarty" maxlength="34" autocomplete="off" spellcheck="false"></label>' +
+    (pick ? '<p class="muted">' + esc(pick.dev) + " → " + esc(pick.name) + "</p>" : "") +
+    (r ? "" : '<p class="warn">Zatím není vybraná žádná karta — klepni na <b>Najít desky</b>. Na druhé desce musí být v Systému zapnuté <b>Posílat hodnoty jiným deskám</b>.</p>') +
+    (block.metric === "temp" ? numField(block, "offset", "Korekce (+/−)", "0.1", "-20", "20") : "") +
+    '<div class="actions"><button type="button" data-act="espnow-find" data-id="' + id + '">📶 Najít desky</button></div>' +
+    '<div id="espnow-list">' + espnowListHtml(block) + "</div>";
+}
+function espnowItemsDemo() {
+  return [
+    { remote: "7C:DF:A1:3B:90:14/tVenku", dev: "Skleník", name: "Teplota venku", unit: "C", value: 6.4, age: 2 },
+    { remote: "7C:DF:A1:3B:90:14/hSkl", dev: "Skleník", name: "Vlhkost skleník", unit: "%", value: 71, age: 2 },
+    { remote: "7C:DF:A1:3B:90:14/pump", dev: "Skleník", name: "Čerpadlo", unit: "", onoff: true, value: 0, age: 2 },
+    { remote: "34:85:18:0A:5E:C2/soil1", dev: "ESP-OS-5EC2", name: "Vlhkost půdy", unit: "%", value: 38, age: 4 }
+  ];
+}
+function espnowValText(it) {
+  if (it.value == null) return "bez hodnoty";
+  if (it.onoff) return it.value ? "zapnuto" : "vypnuto";
+  const u = it.unit === "C" ? " °C" : it.unit ? " " + it.unit : "";
+  return fmtNum(it.value) + u;
+}
+function espnowListHtml(block) {
+  const f = ui.espnowFind;
+  if (!f || f.id !== block.id) return "";
+  if (f.error) return '<p class="warn">' + esc(f.error) + "</p>";
+  const head = f.demo ? '<p class="muted">Tohle je <b>ukázka</b> — v náhledu na počítači žádné desky neslyšíme. Na skutečné desce tu uvidíš karty z desek v okolí.</p>' : "";
+  const items = f.items || [];
+  if (!items.length) {
+    return head + '<p class="muted">📶 Poslouchám… Desky posílají každých 5 s. Nic? Na druhé desce zapni v Systému <b>Posílat hodnoty jiným deskám</b>' +
+      " a zkontroluj, že jsou obě ve stejné domácí Wi‑Fi (nebo obě bez ní) a mají stejnou skupinu.</p>";
+  }
+  const groups = {};
+  for (const it of items) (groups[it.dev] = groups[it.dev] || []).push(it);
+  return head + Object.keys(groups).sort().map((dev) =>
+    '<p class="muted"><b>' + esc(dev) + "</b></p>" + '<div class="found-list">' + groups[dev].map((it) => {
+      const mine = it.remote === block.remote;
+      return '<div class="found"><span>' + esc(it.name) + " — " + esc(espnowValText(it)) +
+        (it.age > 30 ? ' <span class="muted">· naposledy před ' + it.age + " s</span>" : "") + "</span>" +
+        (mine ? '<span class="chip">vybraná</span>' : '<button type="button" class="primary" data-act="espnow-use" data-id="' + esc(block.id) + '" data-remote="' + esc(it.remote) + '">Použít</button>') +
+        "</div>";
+    }).join("") + "</div>").join("");
+}
+function paintEspnowList() {
+  const box = document.getElementById("espnow-list");
+  const block = ui.espnowFind && blockById(ui.espnowFind.id);
+  if (box && block) box.innerHTML = espnowListHtml(block);
+}
+function rememberEspnow(items) {
+  ui.espnowSeen = ui.espnowSeen || {};
+  for (const it of items) ui.espnowSeen[it.remote] = it;
+}
+async function runEspnowFind(id) {
+  const token = {};
+  ui.espnowFind = { id, items: [], token };
+  if (HOST) {
+    ui.espnowFind.demo = true;
+    ui.espnowFind.items = espnowItemsDemo();
+    rememberEspnow(ui.espnowFind.items);
+    paintEspnowList();
+    return;
+  }
+  paintEspnowList();
+  for (let i = 0; i < 40; i++) {
+    if (!ui.espnowFind || ui.espnowFind.token !== token) return;
+    try {
+      const data = await fetch("/api/espnow", { cache: "no-store" }).then((r) => r.json());
+      if (!ui.espnowFind || ui.espnowFind.token !== token) return;
+      ui.espnowFind.items = data.items || [];
+      ui.espnowFind.error = null;
+      rememberEspnow(ui.espnowFind.items);
+    } catch (e) {
+      ui.espnowFind.error = "Deska neodpovídá. Je zapnutá a jsi s ní na stejné Wi-Fi?";
+    }
+    paintEspnowList();
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+}
+function espnowSystemHtml() {
+  const e = config.espnow || { share: false, name: "", group: "" };
+  const st = ui.espnowStatus;
+  return "<h2>Desky mezi sebou (ESP-NOW)</h2>" +
+    '<p class="muted">Desky ESP OS si můžou posílat hodnoty čidel napřímo, bez routeru — třeba teplotu ze skleníku na desku v domě. ' +
+    "Na druhé desce pak přidej kartu <b>Čidlo z jiné desky</b>.</p>" +
+    '<label class="inline"><input type="checkbox" data-field="espnow-share"' + (e.share ? " checked" : "") + "> Posílat hodnoty jiným deskám (každých 5 s)</label>" +
+    '<label>Jméno této desky<input data-field="espnow-name" value="' + esc(e.name || "") + '" maxlength="23" placeholder="např. Skleník"></label>' +
+    '<label>Skupina (nepovinné)<input data-field="espnow-group" value="' + esc(e.group || "") + '" maxlength="24" placeholder="prázdné = všechny desky"></label>' +
+    '<p class="muted">Desky se slyší jen se stejnou skupinou. Není to heslo — data nejsou šifrovaná, ale sousedova deska ti je nepomíchá.</p>' +
+    (HOST ? "" : '<div class="actions"><button type="button" data-act="espnow-status">Stav ESP-NOW</button></div>' +
+      (st ? '<p class="muted">' + (st.error ? esc(st.error) : "Adresa desky " + esc(st.mac) + " · kanál " + st.channel + " · odesláno " + st.sent +
+        (st.sendFail ? " (chyby " + st.sendFail + ")" : "") + " · přijato " + st.received + " · slyším " + (st.items || []).length + " karet") + "</p>" : ""));
 }
 /* ---------- Bluetooth (BLE) teploměry ---------- */
 function bleFieldsHtml(block) {

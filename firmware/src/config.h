@@ -205,6 +205,7 @@ struct Block {
   int logEvery;      // v3.3 čidlo: ukládat záznam každých N s (0 = neukládat)
   int logKeep;       // v3.3 čidlo: držet záznam N dní (starší se přepisují)
   String layoutJson;
+  String remote;   // ESP-NOW čidlo: „AA:BB:CC:DD:EE:FF/idKarty“ jiné desky (espnow_link.cpp)
   String bleAddr;  // BLE čidlo: adresa „A4:C1:38:12:34:56“ (ble_sensors.cpp)
   String uxJson;  // v3: data jen pro UI (věta automatizace…), deska je jen uloží a vrátí
 };
@@ -224,6 +225,9 @@ struct AppConfig {
   String mqttUser;
   String mqttPass;
   String mqttPrefix;
+  bool espnowShare;    // posílat hodnoty čidel jiným deskám přes ESP-NOW
+  String espnowName;   // jméno desky pro ostatní (prázdné = ESP-OS-XXXX)
+  String espnowGroup;  // skupina: desky s jinou skupinou se navzájem ignorují
   std::vector<Block> blocks;
   std::vector<Panel> panels;
   String activePanel;

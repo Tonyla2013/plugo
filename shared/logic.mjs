@@ -636,6 +636,11 @@ export const PRESETS = [
     block: sensorBlock("Vlhkost BLE", "ble", -1, { metric: "hum", bleAddr: "", place: "room" })
   },
   {
+    id: "espnow-remote", group: "Čidla", name: "Čidlo z jiné desky",
+    text: "Teplota nebo jiná hodnota z druhé desky ESP OS přes ESP-NOW — bez routeru. V kartě ji najdeš tlačítkem Najít.",
+    block: sensorBlock("Z jiné desky", "espnow", -1, { metric: "temp", remote: "", place: "outside" })
+  },
+  {
     id: "dht22-temp",
     group: "Čidla",
     name: "DHT22 teplota",
@@ -1293,6 +1298,11 @@ export const SENSOR_SPECS = {
       "Xiaomi LYWSD03MMC s původním firmwarem vysílá šifrovaně — nahraj mu zdarma firmware pvvx (stránka „Telink Flasher“ v prohlížeči na mobilu).",
       "Dosah je kolem 10 m přes zeď. ESP32-S2 Bluetooth nemá."],
     metrics: { temp: M_TEMP, hum: M_HUM, batt: { unit: "%", label: "Baterie", min: 0, max: 100, step: 1, def: 20, def2: 50 } } },
+  espnow: { name: "Čidlo z jiné desky (ESP-NOW)", what: "Hodnota z jiné desky ESP OS v dosahu — bez routeru, bez drátů. Třeba teplota ze skleníku na desku v domě.", bus: "espnow", wires: [],
+    notes: ["Na druhé desce zapni v Systému „Posílat hodnoty jiným deskám“.",
+      "Dosah je jako u Wi‑Fi (desítky metrů, venku i přes 100 m). Obě desky musí být na stejném Wi‑Fi kanálu: ve stejné domácí Wi‑Fi to platí samo, deska bez domácí Wi‑Fi vysílá na kanálu 6.",
+      "Desky se stejnou „skupinou“ se slyší; jiná skupina = ignorují se."],
+    metrics: { temp: M_TEMP, hum: { ...M_HUM, label: "Procenta (vlhkost, půda…)" }, value: { unit: "", label: "Hodnota", min: -100000, max: 100000, step: 0.01, def: 1, def2: 10 } } },
   flow: { name: "Průtokoměr vody (YF-S201)", what: "Kolik vody teče (litry za minutu) a kolik už proteklo.", bus: "pulse", wires: W.flow, notes: ["YF-S201 dává asi 450 pulzů na litr (nastav v „Pulzů na litr“)."], metrics: { value: { unit: "l/min", label: "Průtok", min: 0, max: 60, step: 0.1, def: 1, def2: 5 } } }
 };
 
@@ -1325,7 +1335,10 @@ export function specMetric(block) {
 }
 
 /** Zdroje, které jsou nové ve v3 — staré mají vlastní větve ve watchProfile. */
-export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble"]);
+export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow"]);
+
+/** Vzdálená karta ESP-NOW: „AA:BB:CC:DD:EE:FF/idKarty“. */
+export const REMOTE_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}\/[^\s\/]{1,16}$/;
 
 /** BLE adresa ve tvaru „A4:C1:38:12:34:56“ (velká písmena). Prázdná = zatím nevybraný teploměr. */
 export function normBleAddr(v) {
@@ -1982,7 +1995,7 @@ export function isTempSource(block) {
   if (!block) return false;
   if (block.kind === "temperature") return true;
   if (block.kind !== "sensor" || block.metric === "hum") return false;
-  if (block.source === "bme280" || block.source === "scd40" || block.source === "ble") return block.metric === "temp";
+  if (block.source === "bme280" || block.source === "scd40" || block.source === "ble" || block.source === "espnow") return block.metric === "temp";
   return block.source === "dht11" || block.source === "dht22" || block.source === "sht31" || block.source === "aht10" || block.source === "htu21" || block.source === "ntc";
 }
 
@@ -2078,6 +2091,7 @@ export function sourceLabel(block) {
     sim: "Simulace",
     ds18b20: "DS18B20",
     ble: "Bluetooth",
+    espnow: "Jiná deska",
     dht11: "DHT11",
     dht22: "DHT22",
     sht31: "SHT31",
@@ -2224,6 +2238,13 @@ export function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
   setBoard(boardOf(config));
+  if (config.espnow != null) {
+    const e = config.espnow;
+    if (typeof e !== "object") return "Nastavení ESP-NOW je poškozené.";
+    e.share = !!e.share;
+    e.name = String(e.name || "").slice(0, 23);
+    e.group = String(e.group || "").slice(0, 24);
+  }
   for (const b of config.blocks) normalizeLog(b);
   {
     const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config));
@@ -2270,6 +2291,16 @@ export function validate(config) {
       return "GPIO " + b.pin + " je jen pro prvek Signalní LED desky (katalog Signál) — ne pro PWM.";
     }
     if (b.kind === "sensor" && !sensorSources.has(b.source)) return "Neznámé čidlo u „" + b.name + "“.";
+    if (b.kind === "sensor" && b.source === "espnow") {
+      const r = String(b.remote || "").trim();
+      if (r) {
+        const fixed = r.slice(0, 17).toUpperCase() + r.slice(17);
+        if (!REMOTE_RE.test(fixed)) return "„" + b.name + "“: vyber kartu z jiné desky tlačítkem Najít (tvar AA:BB:CC:DD:EE:FF/id).";
+        b.remote = fixed;
+      } else b.remote = "";
+      if (b.metric !== "temp" && b.metric !== "hum") b.metric = "value";
+      b.pin = -1;
+    }
     if (b.kind === "sensor" && b.source === "ble") {
       if (!boardHasBle(boardOf(config))) return "„" + b.name + "“: deska " + currentBoard().name + " nemá Bluetooth. Vyber jinou desku, nebo čidlo smaž.";
       if (b.bleAddr) {

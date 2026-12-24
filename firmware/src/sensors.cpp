@@ -501,6 +501,7 @@ static bool readHtu();
 
 #include "sensors_v3.inc"
 #include "ble_sensors.h"
+#include "espnow_link.h"
 
 void sensorsPoll(uint32_t now) {
   // knoflík reaguje hned, ne až po 2,5 s
@@ -536,6 +537,15 @@ void sensorsPoll(uint32_t now) {
     r = Reading{0, 0, false, false};
     if (b.kind != Kind::Sensor) continue;
     if (v3Read(b, i, r)) continue;
+    if (b.source == "espnow") {
+      RemoteReading rr;
+      // druhá deska posílá každých 5 s; po minutě ticha hodnotu zahodíme
+      if (b.remote.length() && espnowGet(b.remote, rr) && rr.valid && rr.ageS < 60) {
+        r.value = rr.value + (b.metric == "temp" ? b.offset : 0);
+        r.valid = true;
+      }
+      continue;
+    }
     if (b.source == "ble") {
       BleReading br;
       // vysílají každých pár sekund až minut; po 15 minutách ticha hodnotu zahodíme
@@ -671,6 +681,7 @@ const char *sensorUnit(const Block &block) {
     const char *u = v3Unit(block);
     if (u) return u;
   }
+  if (block.source == "espnow") return block.metric == "temp" ? "C" : block.metric == "hum" ? "%" : "";
   if (block.metric == "hum" || block.metric == "batt") return "%";
   if (block.source == "ph") return "pH";
   if (block.source == "tds") return "ppm";
