@@ -205,6 +205,7 @@ struct Block {
   int logEvery;      // v3.3 čidlo: ukládat záznam každých N s (0 = neukládat)
   int logKeep;       // v3.3 čidlo: držet záznam N dní (starší se přepisují)
   String layoutJson;
+  String bleAddr;  // BLE čidlo: adresa „A4:C1:38:12:34:56“ (ble_sensors.cpp)
   String uxJson;  // v3: data jen pro UI (věta automatizace…), deska je jen uloží a vrátí
 };
 

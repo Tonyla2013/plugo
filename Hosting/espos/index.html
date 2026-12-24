@@ -1634,6 +1634,16 @@ const PRESETS = [
     }
   },
   {
+    id: "ble-temp", group: "Čidla", name: "Bluetooth teploměr",
+    text: "Bezdrátový teploměr na baterku (Xiaomi s pvvx, BTHome, Govee). Žádné dráty — v nastavení karty ho najdeš tlačítkem Najít.",
+    block: sensorBlock("Teplota BLE", "ble", -1, { metric: "temp", bleAddr: "", place: "room" })
+  },
+  {
+    id: "ble-hum", group: "Čidla", name: "Bluetooth vlhkoměr",
+    text: "Vlhkost ze stejného Bluetooth teploměru — vyber v kartě stejnou adresu jako u teploty.",
+    block: sensorBlock("Vlhkost BLE", "ble", -1, { metric: "hum", bleAddr: "", place: "room" })
+  },
+  {
     id: "dht22-temp",
     group: "Čidla",
     name: "DHT22 teplota",
@@ -2286,6 +2296,11 @@ const SENSOR_SPECS = {
   hcsr04: { name: "Ultrazvukový dálkoměr (HC-SR04)", what: "Levně změří vzdálenost — např. hladinu v nádrži.", bus: "dual", wires: W.hcsr04, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 30, def2: 100 } } },
   encoder: { name: "Otočný knoflík (KY-040)", what: "Točením nastavíš číslo — jas lampy, cílovou teplotu, rychlost motoru. Stiskem zapneš / vypneš.", bus: "dual", wires: W.encoder, notes: ["Modul KY-040 má vlastní pull-up odpory, holý enkodér zapoj mezi piny a GND (deska si zapne vnitřní pull-up).", "Točí se obráceně? Prohoď CLK a DT, nebo zaškrtni „Obrátit směr“."], metrics: { value: { unit: "", label: "Hodnota", min: -100000, max: 100000, step: 1, def: 50, def2: 80 } } },
   counter: { name: "Čítač pulzů", what: "Počítá impulzy — elektroměr (S0), vodoměr, anemometr, srážkoměr, otáčky.", bus: "pulse", wires: W.counter, notes: ["Elektroměr S0: S0+ na pin, S0− na GND. Vodoměr s jazýčkem: kontakt mezi pin a GND.", "Počet „celkem“ se počítá od zapnutí desky."], metrics: { min: { unit: "/min", label: "Za minutu", min: 0, max: 100000, step: 0.01, def: 1, def2: 10 }, hour: { unit: "/h", label: "Za hodinu", min: 0, max: 1000000, step: 0.01, def: 1, def2: 3 }, total: { unit: "", label: "Celkem", min: 0, max: 10000000, step: 0.01, def: 10, def2: 100 } } },
+  ble: { name: "Bluetooth teploměr (BLE)", what: "Bezdrátový teploměr a vlhkoměr na baterku — žádné dráty, deska jen poslouchá, co vysílá.", bus: "ble", wires: [],
+    notes: ["Umí: Xiaomi LYWSD03MMC / MHO-C401 / CGG1 s firmwarem pvvx nebo ATC, BTHome (Shelly BLU H&T…), starší Xiaomi LYWSDCGQ a Govee H5072/H5075/H5074.",
+      "Xiaomi LYWSD03MMC s původním firmwarem vysílá šifrovaně — nahraj mu zdarma firmware pvvx (stránka „Telink Flasher“ v prohlížeči na mobilu).",
+      "Dosah je kolem 10 m přes zeď. ESP32-S2 Bluetooth nemá."],
+    metrics: { temp: M_TEMP, hum: M_HUM, batt: { unit: "%", label: "Baterie", min: 0, max: 100, step: 1, def: 20, def2: 50 } } },
   flow: { name: "Průtokoměr vody (YF-S201)", what: "Kolik vody teče (litry za minutu) a kolik už proteklo.", bus: "pulse", wires: W.flow, notes: ["YF-S201 dává asi 450 pulzů na litr (nastav v „Pulzů na litr“)."], metrics: { value: { unit: "l/min", label: "Průtok", min: 0, max: 60, step: 0.1, def: 1, def2: 5 } } }
 };
 
@@ -2318,7 +2333,16 @@ function specMetric(block) {
 }
 
 /** Zdroje, které jsou nové ve v3 — staré mají vlastní větve ve watchProfile. */
-const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter"]);
+const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble"]);
+
+/** BLE adresa ve tvaru „A4:C1:38:12:34:56“ (velká písmena). Prázdná = zatím nevybraný teploměr. */
+function normBleAddr(v) {
+  const hex = String(v || "").toUpperCase().replace(/[^0-9A-F]/g, "");
+  if (hex.length !== 12) return null;
+  return hex.match(/../g).join(":");
+}
+/** Deska umí Bluetooth (ESP32-S2 ne). */
+function boardHasBle(boardId) { return boardId !== "esp32s2"; }
 
 /** Seznam metrik čidla pro výběr v nastavení: [{id,label,unit}]. */
 function metricChoices(block) {
@@ -2966,7 +2990,7 @@ function isTempSource(block) {
   if (!block) return false;
   if (block.kind === "temperature") return true;
   if (block.kind !== "sensor" || block.metric === "hum") return false;
-  if (block.source === "bme280" || block.source === "scd40") return block.metric === "temp";
+  if (block.source === "bme280" || block.source === "scd40" || block.source === "ble") return block.metric === "temp";
   return block.source === "dht11" || block.source === "dht22" || block.source === "sht31" || block.source === "aht10" || block.source === "htu21" || block.source === "ntc";
 }
 
@@ -3061,6 +3085,7 @@ function sourceLabel(block) {
   const names = {
     sim: "Simulace",
     ds18b20: "DS18B20",
+    ble: "Bluetooth",
     dht11: "DHT11",
     dht22: "DHT22",
     sht31: "SHT31",
@@ -3253,6 +3278,15 @@ function validate(config) {
       return "GPIO " + b.pin + " je jen pro prvek Signalní LED desky (katalog Signál) — ne pro PWM.";
     }
     if (b.kind === "sensor" && !sensorSources.has(b.source)) return "Neznámé čidlo u „" + b.name + "“.";
+    if (b.kind === "sensor" && b.source === "ble") {
+      if (!boardHasBle(boardOf(config))) return "„" + b.name + "“: deska " + currentBoard().name + " nemá Bluetooth. Vyber jinou desku, nebo čidlo smaž.";
+      if (b.bleAddr) {
+        const a = normBleAddr(b.bleAddr);
+        if (!a) return "„" + b.name + "“: adresa Bluetooth musí mít 12 znaků 0–9 a A–F, např. A4:C1:38:12:34:56.";
+        b.bleAddr = a;
+      } else b.bleAddr = "";
+      b.pin = -1;
+    }
     if (b.kind === "display" && b.source && !displaySources.has(b.source)) return "Neznámý displej u „" + b.name + "“.";
     if (b.kind === "i2c_expander") {
       const a = Math.round(Number(b.offset != null ? b.offset : b.i2cAddr) || 32);
@@ -7591,10 +7625,10 @@ function systemHtml() {
     "<h2>Wi-Fi</h2><label>Název sítě<input data-field=\"ssid\" value=\"" + esc(wifi.ssid || "") + "\" maxlength=\"32\"></label>" +
     "<label>Heslo<input data-field=\"password\" type=\"password\" value=\"" + esc(wifi.password || "") + "\" maxlength=\"64\" autocomplete=\"off\"></label>" +
     checkWifiStatic(wifi) +
-    '<label>Pevná IP<input data-field="wifi-ip" value="' + esc(wifi.ip || "") + '" placeholder="192.168.1.50" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
-    '<label>Brána<input data-field="wifi-gateway" value="' + esc(wifi.gateway || "") + '" placeholder="192.168.1.1" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
-    '<label>Maska<input data-field="wifi-mask" value="' + esc(wifi.mask || "255.255.255.0") + '" placeholder="255.255.255.0" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
-    '<label>DNS<input data-field="wifi-dns" value="' + esc(wifi.dns || "") + '" placeholder="192.168.1.1" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
+    '<label>Pevná IP<input data-field="wifi-ip" inputmode="decimal" autocomplete="off" value="' + esc(wifi.ip || "") + '" placeholder="192.168.1.50" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
+    '<label>Brána<input data-field="wifi-gateway" inputmode="decimal" autocomplete="off" value="' + esc(wifi.gateway || "") + '" placeholder="192.168.1.1" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
+    '<label>Maska<input data-field="wifi-mask" inputmode="decimal" autocomplete="off" value="' + esc(wifi.mask || "255.255.255.0") + '" placeholder="255.255.255.0" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
+    '<label>DNS<input data-field="wifi-dns" inputmode="decimal" autocomplete="off" value="' + esc(wifi.dns || "") + '" placeholder="192.168.1.1" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
     '<p class="muted">Bez pevné IP bere deska adresu z DHCP. Po změně adresy se může stránka přestat otevírat na staré IP — použij novou.</p>' +
     '<div class="actions"><button type="button" class="primary" data-act="wifi-save">' + (HOST ? "Uložit do návrhu" : "Připojit") + "</button>" +
     (HOST ? "" : '<button type="button" data-act="scan">Vyhledat sítě</button>') + "</div>" +
@@ -7727,9 +7761,33 @@ function shell() {
     '<button type="button" class="help-toggle' + (helpEnabled() ? " on" : "") + '" data-act="help-toggle" data-tour="help" title="Zapnout / vypnout otazníky s vysvětlením">? Nápověda</button></nav></header><main>' +
     main + '</main><div id="toast"' + (ui.toast ? ' class="show"' : "") + ">" + esc(ui.toast) + "</div>";
 }
+// Překreslení vymění všechna pole za nová. Pole, do kterého se právě píše, znovu zaměříme
+// (i s kurzorem), jinak by mobil po každém znaku schoval klávesnici.
+function focusSnapshot() {
+  const a = document.activeElement;
+  const app = document.getElementById("app");
+  if (!a || !app || !app.contains(a) || !a.dataset || !a.dataset.field) return null;
+  if (!/^(INPUT|TEXTAREA)$/.test(a.tagName) || /^(checkbox|radio|range|file|button)$/.test(a.type)) return null;
+  let start = null, end = null;
+  try { start = a.selectionStart; end = a.selectionEnd; } catch (e) {}
+  const attrs = {};
+  for (const k of Object.keys(a.dataset)) attrs[k] = a.dataset[k];
+  return { attrs, start, end };
+}
+function restoreFocus(snap) {
+  if (!snap) return;
+  const sel = Object.keys(snap.attrs).map((k) => "[data-" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()) + '="' + CSS.escape(String(snap.attrs[k])) + '"]').join("");
+  let el = null;
+  try { el = document.querySelector(sel); } catch (e) {}
+  if (!el || el.disabled || document.activeElement === el) return;
+  el.focus({ preventScroll: true });
+  try { if (snap.start != null) el.setSelectionRange(snap.start, snap.end); } catch (e) {}
+}
 function render() {
   syncBoard();
+  const keepFocus = focusSnapshot();
   document.getElementById("app").innerHTML = shell();
+  restoreFocus(keepFocus);
   applyBoard();
   paintLive();
   balloonAfterRender();
@@ -8455,6 +8513,12 @@ function onField(ev) {
     scheduleSave();
     return;
   }
+  if (field === "bleAddr") {
+    const a = normBleAddr(el.value);
+    if (a) { block.bleAddr = a; scheduleSave(); if (ev.type === "change") { el.value = a; paintBleList(); } }
+    else if (!el.value.trim()) { block.bleAddr = ""; scheduleSave(); }
+    return;
+  }
   const numeric = ["freq", "offset", "target", "hysteresis", "tmin", "tmax", "inMin", "inMax", "outMin", "outMax", "v4", "v7", "scale", "kh"];
   if (numeric.includes(field)) {
     block[field] = field === "freq" ? clamp(parseInt(el.value, 10) || 5000, 100, 20000) : Number(el.value);
@@ -8710,6 +8774,16 @@ async function onClick(ev) {
     return;
   }
   if (act === "n-test") { notifyTest(blockById(el.dataset.id)); return; }
+  if (act === "ble-find") { runBleFind(el.dataset.id); return; }
+  if (act === "ble-use") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    b.bleAddr = el.dataset.addr;
+    scheduleSave();
+    render();
+    toast("Teploměr vybraný. Hodnota se ukáže s jeho dalším vysíláním.");
+    return;
+  }
   if (act === "tare") {
     const b = blockById(el.dataset.id);
     const live = state.blocks && state.blocks[el.dataset.id];
@@ -10100,8 +10174,77 @@ function sensorFieldsV3(block) {
   if (s === "hcsr04") return numField(block, "offset", "Korekce (cm)", "0.1", "-50", "50") + '<p class="muted">Měří 2–400 cm. Pro hladinu: čidlo nahoru nad nádrž, měří vzdálenost k hladině (čím méně cm, tím víc vody).</p>';
   if (s === "encoder") return encoderFieldsHtml(block);
   if (s === "counter") return counterFieldsHtml(block);
+  if (s === "ble") return bleFieldsHtml(block);
   if (s === "flow") return numField(block, "scale", "Pulzů na litr", "1", "1", "100000") + '<p class="muted">YF-S201 ≈ 450, YF-B5 ≈ 660. Celkem proteklo: <b data-live="extra:' + esc(block.id) + '">—</b> l.</p>';
   return "";
+}
+/* ---------- Bluetooth (BLE) teploměry ---------- */
+function bleFieldsHtml(block) {
+  const id = esc(block.id);
+  if (!boardHasBle(boardOf(config))) {
+    return '<p class="bad">Deska ' + esc(currentBoard().name) + " nemá Bluetooth. Bluetooth teploměr potřebuje ESP32, ESP32-S3 nebo ESP32-C3.</p>";
+  }
+  const addr = block.bleAddr || "";
+  return '<label>Adresa teploměru<input data-field="bleAddr" data-id="' + id + '" value="' + esc(addr) + '" placeholder="A4:C1:38:12:34:56" maxlength="17" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>' +
+    (addr ? "" : '<p class="warn">Zatím není vybraný žádný teploměr — klepni na <b>Najít teploměry</b> a vyber ho ze seznamu.</p>') +
+    (block.metric === "batt" ? "" : numField(block, "offset", "Korekce (+/−)", "0.1", "-20", "20")) +
+    '<div class="actions"><button type="button" data-act="ble-find" data-id="' + id + '">📡 Najít teploměry</button></div>' +
+    '<div id="ble-list">' + bleListHtml(block) + "</div>" +
+    '<details class="adv"><summary class="muted">Který teploměr funguje?</summary><p class="muted">' +
+    "Xiaomi LYWSD03MMC, MHO-C401 a CGG1 s firmwarem <b>pvvx</b> nebo <b>ATC</b> (nahraješ ho zdarma z mobilu přes stránku „Telink Flasher“), " +
+    "teploměry s <b>BTHome</b> (Shelly BLU H&amp;T, pvvx), starší Xiaomi <b>LYWSDCGQ</b> (kulatý displej) a <b>Govee</b> H5072, H5075, H5074. " +
+    "Xiaomi LYWSD03MMC s původním firmwarem vysílá šifrovaně a deska ho nepřečte.</p></details>";
+}
+function bleListHtml(block) {
+  const f = ui.bleFind;
+  if (!f || f.id !== block.id) return "";
+  if (f.error) return '<p class="warn">' + esc(f.error) + "</p>";
+  const list = (f.devices || []).slice().sort((a, b) => b.rssi - a.rssi);
+  const head = f.demo ? '<p class="muted">Tohle je <b>ukázka</b> — v náhledu na počítači deska nic neslyší. Na skutečné desce tu uvidíš teploměry v okolí.</p>' : "";
+  if (!list.length) return head + '<p class="muted">📡 Poslouchám… Teploměry vysílají každých pár sekund, seznam se sám doplní. Nic? Vyměň baterku nebo dej teploměr blíž k desce.</p>';
+  const used = new Set(config.blocks.filter((b) => b.source === "ble" && b.bleAddr && b.id !== block.id).map((b) => b.bleAddr));
+  return head + '<div class="found-list">' + list.map((d) => {
+    const vals = [d.temp != null ? fmtNum(d.temp, 1) + " °C" : "", d.hum != null ? Math.round(d.hum) + " %" : "", d.batt != null ? "🔋" + d.batt + " %" : ""].filter(Boolean).join(" · ");
+    const mine = d.addr === block.bleAddr;
+    return '<div class="found"><span class="addr">' + esc(d.addr) + "</span><span>" + esc(d.name || d.fmt || "teploměr") + (vals ? " — " + vals : "") +
+      ' <span class="muted">' + esc(d.fmt || "") + " · signál " + d.rssi + " dBm" + (d.age > 60 ? " · naposledy před " + Math.round(d.age / 60) + " min" : "") + "</span></span>" +
+      (mine ? '<span class="chip">vybraný</span>' : '<button type="button" class="primary" data-act="ble-use" data-id="' + esc(block.id) + '" data-addr="' + esc(d.addr) + '">Použít</button>' + (used.has(d.addr) ? ' <span class="muted">už má jiná karta</span>' : "")) +
+      "</div>";
+  }).join("") + "</div>";
+}
+function paintBleList() {
+  const box = document.getElementById("ble-list");
+  const block = ui.bleFind && blockById(ui.bleFind.id);
+  if (box && block) box.innerHTML = bleListHtml(block);
+}
+async function runBleFind(id) {
+  const token = {};
+  ui.bleFind = { id, devices: [], token };
+  if (HOST) {
+    ui.bleFind.demo = true;
+    ui.bleFind.devices = [
+      { addr: "A4:C1:38:5D:21:0F", name: "ATC_5D210F", fmt: "pvvx", rssi: -58, age: 3, temp: 22.4, hum: 48, batt: 87 },
+      { addr: "A4:C1:38:9B:7E:42", name: "LYWSD03MMC", fmt: "BTHome", rssi: -71, age: 8, temp: 19.1, hum: 61, batt: 64 },
+      { addr: "E3:60:1C:44:A2:90", name: "GVH5075_A290", fmt: "Govee", rssi: -83, age: 12, temp: 4.6, hum: 79, batt: 52 }
+    ];
+    paintBleList();
+    return;
+  }
+  paintBleList();
+  for (let i = 0; i < 40; i++) {
+    if (!ui.bleFind || ui.bleFind.token !== token) return;
+    try {
+      const data = await fetch("/api/ble", { cache: "no-store" }).then((r) => r.json());
+      if (!ui.bleFind || ui.bleFind.token !== token) return;
+      if (data.available === false) { ui.bleFind.error = "Tahle deska Bluetooth nemá."; paintBleList(); return; }
+      ui.bleFind.devices = data.devices || [];
+      ui.bleFind.error = null;
+    } catch (e) {
+      ui.bleFind.error = "Deska neodpovídá. Je zapnutá a jsi s ní na stejné Wi-Fi?";
+    }
+    paintBleList();
+    await new Promise((r) => setTimeout(r, 3000));
+  }
 }
 /* ---------- Bod 4: automatické hledání čidel na I²C ---------- */
 function discoverHtml() {
@@ -11464,6 +11607,14 @@ function shareHtml() {
     '<details class="adv"><summary class="muted">🔵 Proč nejde nastavení přes Bluetooth?</summary><p class="muted">Kód pro nastavení Wi-Fi přes Bluetooth v desce je, ale je vypnutý. Na ESP32-S3 deska padala, když měla zároveň zapnutý Bluetooth a vlastní Wi-Fi síť. Než to výrobce opraví, použij tuhle cestu: připoj mobil k Wi-Fi <b>ESP-OS-xxxx</b> → otevře se stránka (nebo zadej 192.168.4.1) → Systém → Wi-Fi.</p></details>' +
     "</section>";
 }
+// odkaz z jiné stránky (např. install.html) rovnou na část aplikace: ./#v=system
+function openHashView() {
+  const m = /^#v=(dash|kdyz|add|pins|guide|system)$/.exec(location.hash || "");
+  if (!m) return;
+  history.replaceState(null, "", pageUrl());
+  const btn = document.querySelector('.head-actions [data-act="' + m[1] + '"]');
+  if (btn) btn.click();
+}
 async function readIncomingHash() {
   const m = /^#navrh=([A-Za-z0-9_-]+)/.exec(location.hash || "");
   if (!m) return;
@@ -11844,6 +11995,7 @@ async function boot() {
   lastSnap = snapConfig();
   render();
   readIncomingHash();
+  openHashView();
   setInterval(frame, 250);
   if (!HOST) {
     poll();
@@ -11855,7 +12007,9 @@ async function boot() {
           const msg = JSON.parse(ev.data);
           if (msg.kind === "journal") {
             ui.journal = msg.items || [];
-            if (ui.view === "system") render();
+            // jen rámeček žurnálu — celé překreslení by na mobilu schovalo klávesnici (každé uložení = záznam)
+            const jl = document.getElementById("journal-log");
+            if (jl) jl.innerHTML = journalLogHtml();
             return;
           }
           if (msg.blocks) {

@@ -9,6 +9,7 @@
  *   @CFG D <data>         → @ESPOS ACK <přijato bajtů>   (data = kus JSONu, max 200 B na řádek)
  *   @CFG END <crc32 hex>  → @ESPOS DONE <prvků> a restart | @ESPOS ERR <důvod>
  *   @CFG ABORT            → @ESPOS ABORTED
+ *   @CFG BLE              → @ESPOS BLE {json}  (co deska slyší přes Bluetooth, jako /api/ble)
  * Ostatní řádky deska ignoruje. */
 
 void serialCfgBegin();  // v setup() hned po Serial.begin

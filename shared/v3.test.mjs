@@ -1,6 +1,6 @@
 // Testy funkcí ESP OS v3 (čidla, zapojení, verdikty, hledání I2C).
 import assert from "node:assert/strict";
-import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS } from "./logic.mjs";
+import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS, normBleAddr, needsPin } from "./logic.mjs";
 
 const preset = (id) => JSON.parse(JSON.stringify(PRESETS.find((p) => p.id === id).block));
 const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "b" + i }, b)) });
@@ -49,7 +49,7 @@ assert.equal(i2cSuggestions([0x62], { blocks: [preset("scd40-co2")] })[0].alread
 
 // každé čidlo v katalogu má zapojení a aspoň jednu metriku
 for (const [k, s] of Object.entries(SENSOR_SPECS)) {
-  assert.ok(s.wires && s.wires.length >= 2, k);
+  if (s.bus !== "ble") assert.ok(s.wires && s.wires.length >= 2, k);  // BLE je bezdrátové
   assert.ok(Object.keys(s.metrics).length >= 1, k);
 }
 
@@ -159,3 +159,18 @@ import("./logic.mjs").then(async (L) => {
 });
 
 console.log("v3 ok");
+
+// Bluetooth teploměr: adresa se srovná do tvaru A4:C1:38:…, S2 Bluetooth nemá
+{
+  assert.equal(normBleAddr("a4c1385d210f"), "A4:C1:38:5D:21:0F");
+  assert.equal(normBleAddr("A4-C1-38-5D-21-0F"), "A4:C1:38:5D:21:0F");
+  assert.equal(normBleAddr("A4:C1:38"), null);
+  const c = { board: "esp32c3", blocks: [{ ...preset("ble-temp"), id: "b", bleAddr: "a4:c1:38:5d:21:0f" }] };
+  assert.equal(validate(c), "");
+  assert.equal(c.blocks[0].bleAddr, "A4:C1:38:5D:21:0F");
+  assert.equal(isTempSource(c.blocks[0]), true);
+  assert.equal(needsPin(c.blocks[0]), false);
+  c.board = "esp32s2";
+  assert.ok(/nemá Bluetooth/.test(validate(c)));
+}
+console.log("ble ok");

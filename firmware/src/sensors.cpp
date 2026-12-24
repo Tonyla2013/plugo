@@ -500,6 +500,7 @@ static bool readAht();
 static bool readHtu();
 
 #include "sensors_v3.inc"
+#include "ble_sensors.h"
 
 void sensorsPoll(uint32_t now) {
   // knoflík reaguje hned, ne až po 2,5 s
@@ -535,6 +536,17 @@ void sensorsPoll(uint32_t now) {
     r = Reading{0, 0, false, false};
     if (b.kind != Kind::Sensor) continue;
     if (v3Read(b, i, r)) continue;
+    if (b.source == "ble") {
+      BleReading br;
+      // vysílají každých pár sekund až minut; po 15 minutách ticha hodnotu zahodíme
+      if (b.bleAddr.length() && bleSensorsGet(b.bleAddr, br) && br.ageS < 900) {
+        if (b.metric == "hum" && br.hasHum) { r.value = br.hum + b.offset; r.valid = true; }
+        else if (b.metric == "batt" && br.hasBatt) { r.value = br.batt; r.valid = true; }
+        else if (b.metric != "hum" && b.metric != "batt" && br.hasTemp) { r.value = br.temp + b.offset; r.valid = true; }
+        if (r.valid && b.metric == "hum") r.value = r.value < 0 ? 0 : r.value > 100 ? 100 : r.value;
+      }
+      continue;
+    }
     if (b.source == "dht11" || b.source == "dht22") {
       int ix = dhtIndex(b.pin);
       if (ix >= 0 && dhtValid[ix]) {
@@ -659,7 +671,7 @@ const char *sensorUnit(const Block &block) {
     const char *u = v3Unit(block);
     if (u) return u;
   }
-  if (block.metric == "hum") return "%";
+  if (block.metric == "hum" || block.metric == "batt") return "%";
   if (block.source == "ph") return "pH";
   if (block.source == "tds") return "ppm";
   if (block.source == "bh1750" || block.source == "veml7700") return "lx";

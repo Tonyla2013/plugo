@@ -1,6 +1,7 @@
 #include "web.h"
 
 #include <DNSServer.h>
+#include "ble_sensors.h"
 #include <LittleFS.h>
 #include <Update.h>
 #include <WebServer.h>
@@ -51,76 +52,134 @@ static const char PORTAL_HTML[] PROGMEM = R"PORTAL(<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>ESP OS — přihlášení</title>
+<title>ESP OS — Wi-Fi</title>
 <style>
-body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #0e1218; color: #e8eef6; }
-main { max-width: 420px; margin: 0 auto; padding: 24px 16px 48px; }
-h1 { font-size: 22px; margin: 0 0 8px; }
-p { color: #93a0b4; line-height: 1.4; }
-label { display: block; margin: 12px 0; color: #93a0b4; font-size: 13px; }
-input, button { width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: #222a38; border: 1px solid #2c3648; border-radius: 12px; padding: 12px 14px; min-height: 44px; }
-button { cursor: pointer; margin-top: 8px; }
-button.primary { background: #e6a23c; color: #1c1408; border-color: #e6a23c; font-weight: 700; }
-.nets { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 16px; }
-.nets button { text-align: left; }
-#msg { min-height: 1.2em; }
-a { color: #e6a23c; }
+*{box-sizing:border-box}
+body{margin:0;font-family:"Barlow","Segoe UI",system-ui,sans-serif;font-size:15px;background:#141414;color:#E8E6E1;line-height:1.45}
+header{background:#0C0C0C;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
+.brand{font-family:"Barlow Condensed","Roboto Condensed","Arial Narrow",sans-serif;font-weight:600;font-size:20px;letter-spacing:.08em;text-transform:uppercase}
+header a{color:#A3A19B;font-size:13px;text-transform:uppercase;letter-spacing:.1em;text-decoration:none;font-weight:600}
+main{max-width:460px;margin:0 auto;padding:16px 16px 48px}
+h1{font-size:20px;margin:6px 0}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:#A3A19B;font-weight:600;margin:18px 0 8px}
+p,.muted{color:#A3A19B;margin:0 0 10px}
+.panel{background:#1C1C1B;border:1px solid #262625;border-radius:4px;padding:14px;margin:12px 0}
+label{display:block;margin:10px 0;color:#A3A19B;font-size:13px}
+input,button{width:100%;font:inherit;color:inherit;background:#1E1E1D;border:1px solid #3A3A38;border-radius:3px;padding:12px;min-height:46px}
+input:focus,button:focus-visible{outline:2px solid #FFB547;outline-offset:1px}
+button{background:#2A2A28;border-color:#2A2A28;font-weight:600;cursor:pointer}
+button.primary{background:#FFB547;border-color:#FFB547;color:#1c1408;margin-top:6px}
+button:disabled{opacity:.5}
+.pw{display:flex;gap:6px}.pw input{flex:1}.pw button{width:auto;flex:none;padding:0 14px}
+.nets{display:flex;flex-direction:column;gap:6px}
+.net{display:flex;align-items:center;gap:10px;text-align:left;font-weight:500}
+.net.on{box-shadow:inset 3px 0 0 #FFB547;color:#FFB547}
+.net .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px}
+.bars i{width:4px;background:#3A3A38;display:block}
+.bars i.f{background:#7DD3A0}
+.st{padding:10px 12px;border-radius:3px;border-left:3px solid #FFB547;background:rgba(255,181,71,.08);margin:10px 0}
+.st.ok{border-color:#7DD3A0;background:rgba(125,211,160,.1)}
+.st.bad{border-color:#d9534f;background:#3a1717;color:#ffc9c7}
+.st a{color:#FFB547;font-weight:600}
+details summary{cursor:pointer;color:#A3A19B;margin:12px 0 4px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
 </style>
 </head>
 <body>
+<header><span class="brand">ESP OS</span><a href="/">Plocha</a></header>
 <main>
-<h1>ESP OS</h1>
-<p>Přihlas desku do domácí Wi-Fi. Hodiny se pak vezmou samy ze sítě a čidla půjdou testovat na opravdové ploše.</p>
-<div class="nets" id="nets"></div>
-<label>Název sítě<input id="ssid" maxlength="32" autocomplete="off"></label>
-<label>Heslo<input id="pass" type="password" maxlength="64" autocomplete="off"></label>
+<h1>Připojit k Wi-Fi</h1>
+<p>Vyber domácí síť a zadej heslo. Deska si nastavení zapamatuje.</p>
+<div id="now"></div>
+<h2>Sítě v okolí</h2>
+<div class="nets" id="nets"><p class="muted">Hledám sítě…</p></div>
+<button type="button" id="scan" style="margin-top:8px">Hledat znovu</button>
+<div class="panel">
+<label>Název sítě<input id="ssid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>Heslo<span class="pw"><input id="pass" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" id="eye" aria-label="Ukázat heslo">👁</button></span></label>
+<details id="adv"><summary>Pevná IP adresa (nepovinné)</summary>
+<p class="muted">Bez ní dostane deska adresu od routeru sama.</p>
+<div class="grid">
+<label>IP desky<input id="ip" inputmode="decimal" placeholder="192.168.1.50" maxlength="15" autocomplete="off"></label>
+<label>Brána<input id="gw" inputmode="decimal" placeholder="192.168.1.1" maxlength="15" autocomplete="off"></label>
+<label>Maska<input id="mask" inputmode="decimal" placeholder="255.255.255.0" maxlength="15" autocomplete="off"></label>
+<label>DNS<input id="dns" inputmode="decimal" placeholder="192.168.1.1" maxlength="15" autocomplete="off"></label>
+</div></details>
 <button class="primary" type="button" id="go">Připojit</button>
-<button type="button" id="scan">Vyhledat sítě</button>
-<p id="msg"></p>
-<p><a href="/">Otevřít plochu</a></p>
+</div>
+<div id="msg"></div>
 </main>
 <script>
-const msg = document.getElementById("msg");
-const ssid = document.getElementById("ssid");
-function say(text) { msg.textContent = text; }
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ipOk = (v) => /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(v) && v.split(".").every((n) => +n <= 255);
+function say(cls, html) { $("msg").innerHTML = html ? '<div class="st ' + cls + '">' + html + "</div>" : ""; }
+function bars(rssi) { const n = rssi > -55 ? 4 : rssi > -67 ? 3 : rssi > -78 ? 2 : 1; let h = ""; for (let i = 1; i <= 4; i++) h += '<i class="' + (i <= n ? "f" : "") + '" style="height:' + (i * 3 + 2) + 'px"></i>'; return '<span class="bars">' + h + "</span>"; }
+function links(ip) { return '<a href="http://' + ip + '/">http://' + ip + '</a> nebo <a href="http://esp-os.local/">esp-os.local</a>'; }
+async function state() { try { return await fetch("/api/state", { cache: "no-store" }).then((r) => r.json()); } catch (e) { return null; } }
+async function showNow() {
+  const s = await state();
+  if (!s) return;
+  if (s.sta) $("now").innerHTML = '<div class="st ok">Deska je připojená k síti <b>' + esc(s.wifiSsid || "") + "</b>. Ve stejné síti ji najdeš na " + links(s.staIp) + ".</div>";
+  else if (s.wifiSsid) $("now").innerHTML = '<div class="st">Deska se zkouší připojit k síti <b>' + esc(s.wifiSsid) + "</b>, zatím se to nedaří.</div>";
+  if (s.wifiSsid && !$("ssid").value) $("ssid").value = s.wifiSsid;
+}
 async function loadNets() {
-  say("Hledám sítě…");
+  $("scan").disabled = true;
+  $("nets").innerHTML = '<p class="muted">Hledám sítě… (spojení s deskou může na pár sekund vypadnout)</p>';
   let data = { scanning: true, networks: [] };
-  for (let i = 0; i < 12; i++) {
-    const res = await fetch("/api/scan");
-    data = await res.json();
+  for (let i = 0; i < 15; i++) {
+    try { data = await fetch("/api/scan", { cache: "no-store" }).then((r) => r.json()); } catch (e) {}
     if (!data.scanning) break;
     await new Promise((r) => setTimeout(r, 800));
   }
-  const box = document.getElementById("nets");
-  box.innerHTML = "";
-  (data.networks || []).forEach((n) => {
+  const best = {};
+  for (const n of data.networks || []) if (n.ssid && (!best[n.ssid] || best[n.ssid].rssi < n.rssi)) best[n.ssid] = n;
+  const list = Object.values(best).sort((a, b) => b.rssi - a.rssi);
+  $("nets").innerHTML = list.length ? "" : '<p class="muted">Žádná síť se nenašla. Zkus Hledat znovu, nebo napiš název ručně.</p>';
+  for (const n of list) {
     const b = document.createElement("button");
     b.type = "button";
-    b.textContent = n.ssid + "  " + n.rssi + " dBm";
-    b.onclick = () => { ssid.value = n.ssid; };
-    box.appendChild(b);
-  });
-  say((data.networks || []).length ? "Vyber síť a zadej heslo." : "Žádná síť se nenašla. Zkus to znovu.");
+    b.className = "net" + (n.ssid === $("ssid").value ? " on" : "");
+    b.innerHTML = '<span class="n">' + esc(n.ssid) + "</span>" + (n.open ? "" : "🔒") + bars(n.rssi);
+    b.onclick = () => {
+      $("ssid").value = n.ssid;
+      document.querySelectorAll(".net").forEach((x) => x.classList.toggle("on", x === b));
+      if (n.open) $("pass").value = ""; else $("pass").focus();
+    };
+    $("nets").appendChild(b);
+  }
+  $("scan").disabled = false;
 }
-document.getElementById("scan").onclick = loadNets;
-document.getElementById("go").onclick = async () => {
-  const name = ssid.value.trim();
-  if (!name) { say("Chybí název sítě."); return; }
-  say("Připojuji…");
-  await fetch("/api/wifi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ssid: name, password: document.getElementById("pass").value }) });
-  for (let i = 0; i < 20; i++) {
+$("scan").onclick = loadNets;
+$("eye").onclick = () => { const p = $("pass"); p.type = p.type === "password" ? "text" : "password"; };
+$("go").onclick = async () => {
+  const name = $("ssid").value.trim();
+  if (!name) { say("bad", "Vyber síť nebo napiš její název."); return; }
+  const body = { ssid: name, password: $("pass").value, static: false };
+  if ($("adv").open && $("ip").value.trim()) {
+    for (const id of ["ip", "gw", "mask"]) if (!ipOk($(id).value.trim())) { say("bad", "Adresa v poli „" + $(id).parentNode.firstChild.textContent + "“ není ve tvaru 192.168.1.50."); $(id).focus(); return; }
+    if ($("dns").value.trim() && !ipOk($("dns").value.trim())) { say("bad", "DNS není ve tvaru 192.168.1.1."); return; }
+    Object.assign(body, { static: true, ip: $("ip").value.trim(), gateway: $("gw").value.trim(), mask: $("mask").value.trim(), dns: $("dns").value.trim() });
+  }
+  $("go").disabled = true;
+  say("", "Připojuji k síti <b>" + esc(name) + "</b>…");
+  try { await fetch("/api/wifi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch (e) {}
+  for (let i = 0; i < 25; i++) {
     await new Promise((r) => setTimeout(r, 1000));
-    const state = await fetch("/api/state").then((r) => r.json()).catch(() => null);
-    if (state && state.sta) {
-      const time = state.timeSource === "ntp" ? "Hodiny už jdou ze sítě." : "Hodiny se ze sítě teprve stahují.";
-      say("Připojeno, adresa " + state.staIp + ". " + time);
+    const s = await state();
+    if (s && s.sta) {
+      say("ok", "Připojeno ✔ Deska má v síti <b>" + esc(name) + "</b> adresu <b>" + esc(s.staIp) + "</b>.<br>Přepni telefon zpátky na domácí Wi-Fi a otevři " + links(s.staIp) + ".");
+      $("go").disabled = false;
+      showNow();
       return;
     }
   }
-  say("Síť se nepřipojila. Zkontroluj heslo.");
+  say("bad", "K síti <b>" + esc(name) + "</b> se deska nepřipojila. Zkontroluj heslo (záleží na velkých a malých písmenech) a že je to síť 2,4 GHz — ESP32 5 GHz neumí.");
+  $("go").disabled = false;
 };
-say("Zadej síť ručně, nebo klepni na Vyhledat sítě (během hledání se AP může na chvíli rozpadnout).");
+showNow().then(loadNets);
 </script>
 </body>
 </html>)PORTAL";
@@ -294,6 +353,8 @@ static void handleState() {
   doc["staIp"] = netStaIp();
   doc["ap"] = netApName();
   doc["sta"] = netConnected();
+  doc["wifiSsid"] = gCfg.ssid;
+  if (netConnected()) doc["wifiRssi"] = WiFi.RSSI();
   doc["version"] = ESP_OS_VERSION;
   doc["board"] = boardId();
   doc["chip"] = boardChipName();
@@ -442,6 +503,10 @@ static void handleCmd() {
   sendJson(400, out);
 }
 
+static void handleBle() {
+  sendJson(200, bleSensorsJson());
+}
+
 static void handleScan() {
   if (!scanning) {
     WiFi.scanNetworks(true);
@@ -539,6 +604,7 @@ void webBegin() {
   server.on("/api/wifi", HTTP_POST, handleWifi);
   server.on("/api/pwm-sim", HTTP_POST, handlePwmSim);
   server.on("/api/scan", HTTP_GET, handleScan);
+  server.on("/api/ble", HTTP_GET, handleBle);
   server.on("/api/i2c-scan", HTTP_GET, handleI2cScan);
   server.on("/api/notify-test", HTTP_POST, handleNotifyTest);
   server.on("/api/cmd", HTTP_POST, handleCmd);

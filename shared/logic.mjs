@@ -626,6 +626,16 @@ export const PRESETS = [
     }
   },
   {
+    id: "ble-temp", group: "Čidla", name: "Bluetooth teploměr",
+    text: "Bezdrátový teploměr na baterku (Xiaomi s pvvx, BTHome, Govee). Žádné dráty — v nastavení karty ho najdeš tlačítkem Najít.",
+    block: sensorBlock("Teplota BLE", "ble", -1, { metric: "temp", bleAddr: "", place: "room" })
+  },
+  {
+    id: "ble-hum", group: "Čidla", name: "Bluetooth vlhkoměr",
+    text: "Vlhkost ze stejného Bluetooth teploměru — vyber v kartě stejnou adresu jako u teploty.",
+    block: sensorBlock("Vlhkost BLE", "ble", -1, { metric: "hum", bleAddr: "", place: "room" })
+  },
+  {
     id: "dht22-temp",
     group: "Čidla",
     name: "DHT22 teplota",
@@ -1278,6 +1288,11 @@ export const SENSOR_SPECS = {
   hcsr04: { name: "Ultrazvukový dálkoměr (HC-SR04)", what: "Levně změří vzdálenost — např. hladinu v nádrži.", bus: "dual", wires: W.hcsr04, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 30, def2: 100 } } },
   encoder: { name: "Otočný knoflík (KY-040)", what: "Točením nastavíš číslo — jas lampy, cílovou teplotu, rychlost motoru. Stiskem zapneš / vypneš.", bus: "dual", wires: W.encoder, notes: ["Modul KY-040 má vlastní pull-up odpory, holý enkodér zapoj mezi piny a GND (deska si zapne vnitřní pull-up).", "Točí se obráceně? Prohoď CLK a DT, nebo zaškrtni „Obrátit směr“."], metrics: { value: { unit: "", label: "Hodnota", min: -100000, max: 100000, step: 1, def: 50, def2: 80 } } },
   counter: { name: "Čítač pulzů", what: "Počítá impulzy — elektroměr (S0), vodoměr, anemometr, srážkoměr, otáčky.", bus: "pulse", wires: W.counter, notes: ["Elektroměr S0: S0+ na pin, S0− na GND. Vodoměr s jazýčkem: kontakt mezi pin a GND.", "Počet „celkem“ se počítá od zapnutí desky."], metrics: { min: { unit: "/min", label: "Za minutu", min: 0, max: 100000, step: 0.01, def: 1, def2: 10 }, hour: { unit: "/h", label: "Za hodinu", min: 0, max: 1000000, step: 0.01, def: 1, def2: 3 }, total: { unit: "", label: "Celkem", min: 0, max: 10000000, step: 0.01, def: 10, def2: 100 } } },
+  ble: { name: "Bluetooth teploměr (BLE)", what: "Bezdrátový teploměr a vlhkoměr na baterku — žádné dráty, deska jen poslouchá, co vysílá.", bus: "ble", wires: [],
+    notes: ["Umí: Xiaomi LYWSD03MMC / MHO-C401 / CGG1 s firmwarem pvvx nebo ATC, BTHome (Shelly BLU H&T…), starší Xiaomi LYWSDCGQ a Govee H5072/H5075/H5074.",
+      "Xiaomi LYWSD03MMC s původním firmwarem vysílá šifrovaně — nahraj mu zdarma firmware pvvx (stránka „Telink Flasher“ v prohlížeči na mobilu).",
+      "Dosah je kolem 10 m přes zeď. ESP32-S2 Bluetooth nemá."],
+    metrics: { temp: M_TEMP, hum: M_HUM, batt: { unit: "%", label: "Baterie", min: 0, max: 100, step: 1, def: 20, def2: 50 } } },
   flow: { name: "Průtokoměr vody (YF-S201)", what: "Kolik vody teče (litry za minutu) a kolik už proteklo.", bus: "pulse", wires: W.flow, notes: ["YF-S201 dává asi 450 pulzů na litr (nastav v „Pulzů na litr“)."], metrics: { value: { unit: "l/min", label: "Průtok", min: 0, max: 60, step: 0.1, def: 1, def2: 5 } } }
 };
 
@@ -1310,7 +1325,16 @@ export function specMetric(block) {
 }
 
 /** Zdroje, které jsou nové ve v3 — staré mají vlastní větve ve watchProfile. */
-export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter"]);
+export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble"]);
+
+/** BLE adresa ve tvaru „A4:C1:38:12:34:56“ (velká písmena). Prázdná = zatím nevybraný teploměr. */
+export function normBleAddr(v) {
+  const hex = String(v || "").toUpperCase().replace(/[^0-9A-F]/g, "");
+  if (hex.length !== 12) return null;
+  return hex.match(/../g).join(":");
+}
+/** Deska umí Bluetooth (ESP32-S2 ne). */
+export function boardHasBle(boardId) { return boardId !== "esp32s2"; }
 
 /** Seznam metrik čidla pro výběr v nastavení: [{id,label,unit}]. */
 export function metricChoices(block) {
@@ -1958,7 +1982,7 @@ export function isTempSource(block) {
   if (!block) return false;
   if (block.kind === "temperature") return true;
   if (block.kind !== "sensor" || block.metric === "hum") return false;
-  if (block.source === "bme280" || block.source === "scd40") return block.metric === "temp";
+  if (block.source === "bme280" || block.source === "scd40" || block.source === "ble") return block.metric === "temp";
   return block.source === "dht11" || block.source === "dht22" || block.source === "sht31" || block.source === "aht10" || block.source === "htu21" || block.source === "ntc";
 }
 
@@ -2053,6 +2077,7 @@ export function sourceLabel(block) {
   const names = {
     sim: "Simulace",
     ds18b20: "DS18B20",
+    ble: "Bluetooth",
     dht11: "DHT11",
     dht22: "DHT22",
     sht31: "SHT31",
@@ -2245,6 +2270,15 @@ export function validate(config) {
       return "GPIO " + b.pin + " je jen pro prvek Signalní LED desky (katalog Signál) — ne pro PWM.";
     }
     if (b.kind === "sensor" && !sensorSources.has(b.source)) return "Neznámé čidlo u „" + b.name + "“.";
+    if (b.kind === "sensor" && b.source === "ble") {
+      if (!boardHasBle(boardOf(config))) return "„" + b.name + "“: deska " + currentBoard().name + " nemá Bluetooth. Vyber jinou desku, nebo čidlo smaž.";
+      if (b.bleAddr) {
+        const a = normBleAddr(b.bleAddr);
+        if (!a) return "„" + b.name + "“: adresa Bluetooth musí mít 12 znaků 0–9 a A–F, např. A4:C1:38:12:34:56.";
+        b.bleAddr = a;
+      } else b.bleAddr = "";
+      b.pin = -1;
+    }
     if (b.kind === "display" && b.source && !displaySources.has(b.source)) return "Neznámý displej u „" + b.name + "“.";
     if (b.kind === "i2c_expander") {
       const a = Math.round(Number(b.offset != null ? b.offset : b.i2cAddr) || 32);

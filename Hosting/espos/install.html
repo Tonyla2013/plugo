@@ -5,42 +5,76 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ESP OS — nahrát do desky</title>
 <style>
-  :root { color-scheme: dark; --bg: #0e1218; --panel: #161c25; --line: #263040; --text: #e8eef6; --muted: #93a0b4; --accent: #e6a23c; --ok: #4cc38a; --bad: #ef6b6b; }
+  /* stejný vzhled jako editor (firmware/web/template.html — „Palubní deska“) */
   * { box-sizing: border-box; }
-  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); margin: 0; line-height: 1.45; }
-  main { max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }
-  h1 { font-size: 1.6rem; margin: 0 0 4px; }
-  h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  html, body { margin: 0; min-height: 100%; }
+  body { font-family: "Barlow", "Segoe UI", system-ui, sans-serif; font-size: 15px; color: #E8E6E1; background: #141414; line-height: 1.45; -webkit-text-size-adjust: 100%; }
+  a { color: #FFB547; }
+  #app { max-width: 1240px; margin: 0 auto; padding: 16px 28px 72px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 20;
+    background: #0C0C0C; box-shadow: 0 0 0 100vmax #0C0C0C; clip-path: inset(0 -100vmax); padding: calc(10px + env(safe-area-inset-top)) 0 10px; margin-bottom: 26px; }
+  header > div:first-child { display: flex; align-items: center; gap: 22px; }
+  .brand { color: #E8E6E1; text-decoration: none; font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; font-stretch: condensed; font-weight: 600; font-size: 20px; letter-spacing: .08em; text-transform: uppercase; }
+  #clock { font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; font-stretch: condensed; font-weight: 500; font-size: 28px; line-height: 1; font-variant-numeric: tabular-nums; }
+  #clock-note { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #A3A19B; }
+  .head-actions { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; }
+  .head-actions a { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 0; text-decoration: none; text-transform: uppercase; letter-spacing: .1em; font-size: 13px; font-weight: 600; color: #A3A19B; }
+  .head-actions a:hover { color: #E8E6E1; }
+  .head-actions a.cur { color: #FFB547; box-shadow: inset 0 -2px 0 #FFB547; }
+  main { max-width: 760px; }
+  h1 { font-size: 22px; font-weight: 650; margin: 0 0 6px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: #A3A19B; font-weight: 600; margin: 0 0 12px; }
   p { margin: 0 0 10px; }
-  a { color: var(--accent); }
-  .muted { color: var(--muted); }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 16px 0; }
+  .muted { color: #A3A19B; font-size: 13px; }
+  .panel { background: #1C1C1B; border: 1px solid #262625; border-radius: 4px; padding: 22px 24px; margin: 16px 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; }
-  .kv dt { color: var(--muted); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
+  .kv dt { color: #A3A19B; }
   .kv dd { margin: 0; }
-  label.check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
-  label.check input { margin-top: 4px; }
-  button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: #1f2733; color: var(--text); padding: 10px 16px; cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #1a1205; font-weight: 600; }
+  label.check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
+  label.check input { margin-top: 4px; accent-color: #FFB547; }
+  button { font: inherit; font-weight: 600; color: #E8E6E1; background: #2A2A28; border: 1px solid #2A2A28; border-radius: 3px; padding: 10px 16px; min-height: 44px; cursor: pointer; }
+  button:hover:not(:disabled) { background: #333331; }
+  button.primary { background: #FFB547; border-color: #FFB547; color: #1c1408; }
+  button.primary:hover:not(:disabled) { background: #FFC266; }
   button:disabled { opacity: .5; cursor: default; }
-  .warn { border-left: 3px solid var(--accent); padding: 6px 10px; background: #2a2214; border-radius: 6px; margin: 8px 0; }
-  .err { border-left: 3px solid var(--bad); padding: 6px 10px; background: #2c1717; border-radius: 6px; margin: 8px 0; }
-  .good { border-left: 3px solid var(--ok); padding: 6px 10px; background: #13261d; border-radius: 6px; margin: 8px 0; }
-  ol.steps { padding-left: 0; list-style: none; margin: 0; }
-  ol.steps li { padding: 6px 0 6px 28px; position: relative; color: var(--muted); }
+  button:focus-visible, a:focus-visible { outline: 2px solid #FFB547; outline-offset: 1px; }
+  .warn { border-left: 3px solid #FFB547; padding: 8px 12px; background: rgba(255, 181, 71, .08); border-radius: 3px; margin: 10px 0; }
+  .err { border-left: 3px solid #d9534f; padding: 8px 12px; background: #3a1717; color: #ffc9c7; border-radius: 3px; margin: 10px 0; }
+  .good { border-left: 3px solid #7DD3A0; padding: 8px 12px; background: rgba(125, 211, 160, .1); border-radius: 3px; margin: 10px 0; }
+  ol.steps { padding-left: 0; list-style: none; margin: 0 0 10px; }
+  ol.steps li { padding: 6px 0 6px 28px; position: relative; color: #A3A19B; }
   ol.steps li::before { content: "○"; position: absolute; left: 4px; }
-  ol.steps li.run { color: var(--text); }
-  ol.steps li.run::before { content: "◐"; color: var(--accent); }
-  ol.steps li.done { color: var(--text); }
-  ol.steps li.done::before { content: "●"; color: var(--ok); }
-  ol.steps li.fail::before { content: "✕"; color: var(--bad); }
-  progress { width: 100%; height: 10px; accent-color: var(--accent); }
-  pre#log { background: #0a0d12; border: 1px solid var(--line); border-radius: 8px; padding: 10px; height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; }
-  details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
+  ol.steps li.run { color: #E8E6E1; }
+  ol.steps li.run::before { content: "◐"; color: #FFB547; }
+  ol.steps li.done { color: #E8E6E1; }
+  ol.steps li.done::before { content: "●"; color: #7DD3A0; }
+  ol.steps li.fail::before { content: "✕"; color: #d9534f; }
+  progress { width: 100%; height: 8px; accent-color: #FFB547; }
+  pre#log { background: #0C0C0C; border: 1px solid #262625; border-radius: 3px; padding: 10px; height: 240px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 8px 0 0; }
+  details summary { cursor: pointer; color: #A3A19B; margin-top: 10px; }
+  ul { padding-left: 20px; margin: 0; }
+  li { margin: 4px 0; }
+  @media (max-width: 720px) {
+    #app { padding: 10px 14px 80px; }
+    header { flex-direction: column; align-items: stretch; gap: 4px; margin-bottom: 16px; padding-bottom: 0; }
+    header > div:first-child { align-items: baseline; }
+    .head-actions { flex-wrap: nowrap; overflow-x: auto; gap: 0 18px; scrollbar-width: none; }
+    .head-actions::-webkit-scrollbar { display: none; }
+    .head-actions a { flex: none; }
+    #clock { font-size: 22px; }
+    .panel { padding: 16px; }
+  }
 </style>
 </head>
 <body>
+<div id="app">
+<header>
+  <div><a class="brand" href="./">ESP OS</a><div><div id="clock">--:--:--</div><div id="clock-note">Čas počítače</div></div></div>
+  <nav class="head-actions">
+    <a href="./#v=dash">Přehled</a><a href="./#v=kdyz">Automatizace</a><a href="./#v=add">Přidat</a><a href="./#v=pins">Zapojení</a><a href="./#v=guide">Návod</a><a href="./#v=system">Systém</a><a class="cur" aria-current="page" href="install.html">Nahrát do desky</a>
+  </nav>
+</header>
 <main>
   <h1>Nahrát do desky</h1>
   <p class="muted">Připoj ESP32 kabelem USB a klikni na tlačítko. Stránka do desky nahraje ESP OS a hned potom tvůj návrh: Wi‑Fi, prvky i automatizace. Nic se neinstaluje.</p>
@@ -53,7 +87,7 @@
     <div class="row" style="margin-top:10px">
       <button type="button" id="pick-file">Použít soubor s konfigurací…</button>
       <input type="file" id="file" accept="application/json,.json" hidden>
-      <a href="./">Upravit návrh v editoru</a>
+      <a href="./#v=system">Upravit návrh v editoru</a>
     </div>
   </section>
 
@@ -94,6 +128,7 @@
     </ul>
   </section>
 </main>
+</div>
 
 <script type="module">
 import { ESPLoader, Transport } from "./esptool.js";
@@ -445,6 +480,12 @@ $("reconnect").onclick = async () => {
   // firmware už je nahraný — teď jen návrh
   run(true);
 };
+function tick() {
+  const d = new Date();
+  $("clock").textContent = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+tick();
+setInterval(tick, 1000);
 $("opt-fw").onchange = () => { $("opt-erase").disabled = !$("opt-fw").checked; };
 
 if (!("serial" in navigator)) {

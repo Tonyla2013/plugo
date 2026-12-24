@@ -5,6 +5,7 @@
 #include "app.h"
 #include "board.h"
 #include "config.h"
+#include "ble_sensors.h"
 
 static const size_t CFG_LINE_MAX = 320;
 static const size_t CFG_MAX = 65536;  // stejný strop jako POST /api/config
@@ -107,6 +108,10 @@ static void handleLine(const String &l) {
     reply("ACK " + String((unsigned)body.length()));
   } else if (rest.startsWith("END ")) {
     finish(rest.substring(4));
+  } else if (rest == "BLETEST") {
+    reply("BLETEST " + bleSelfTest());
+  } else if (rest == "BLE") {
+    reply("BLE " + bleSensorsJson());
   } else if (rest == "ABORT") {
     resetTransfer();
     reply("ABORTED");

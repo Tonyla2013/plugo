@@ -12,6 +12,7 @@
 #include "ws.h"
 #include "ble_prov.h"
 #include "serial_cfg.h"
+#include "ble_sensors.h"
 
 void setup() {
   Serial.begin(115200);
@@ -44,4 +45,5 @@ void loop() {
   engineTick();
   storeLoop();
   serialCfgLoop();
+  bleSensorsLoop();
 }

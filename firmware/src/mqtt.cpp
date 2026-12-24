@@ -72,6 +72,7 @@ static void publishDiscovery() {
         if (b.metric == "hum") doc["device_class"] = "humidity";
         else if (u == "°C") doc["device_class"] = "temperature";
         else if (b.metric == "press") doc["device_class"] = "pressure";
+        else if (b.metric == "batt") doc["device_class"] = "battery";
         else if (b.source == "scd40") doc["device_class"] = "carbon_dioxide";
       } else {
         doc["unit_of_measurement"] = b.metric == "hum" ? "%" : "°C";

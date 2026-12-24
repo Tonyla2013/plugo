@@ -246,7 +246,7 @@ enum class PinUse : uint8_t { None, Exclusive, SharedDht, I2c };
 static bool knownSensor(const char *source) {
   if (!source) return false;
   static const char *ok[] = {"dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341",
-                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter"};
+                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble"};
   for (const char *s : ok) if (!strcmp(source, s)) return true;
   return false;
 }
@@ -312,7 +312,7 @@ static int ownExtraPins(const Block &b, int *out) {
 static bool isTempInput(const Block &b) {
   if (b.kind == Kind::Temperature) return true;
   if (b.kind != Kind::Sensor || b.metric == "hum") return false;
-  if (b.source == "bme280" || b.source == "scd40") return b.metric == "temp";
+  if (b.source == "bme280" || b.source == "scd40" || b.source == "ble") return b.metric == "temp";
   return b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "aht10" || b.source == "htu21" || b.source == "ntc";
 }
 
@@ -583,6 +583,10 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.source = "sim";
     }
     b.place = cleanText(item["place"] | "", 10);
+    if (b.kind == Kind::Sensor && b.source == "ble") {
+      b.bleAddr = cleanText(item["bleAddr"] | "", 17);
+      b.bleAddr.toUpperCase();
+    }
     const char *metric = item["metric"] | "";
     if (!strcmp(metric, "hum")) b.metric = "hum";
     else if (!strcmp(metric, "temp")) b.metric = "temp";
@@ -593,7 +597,8 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     else if (!strcmp(metric, "total")) b.metric = "total";
     else if (!strcmp(metric, "min")) b.metric = "min";
     else if (!strcmp(metric, "hour")) b.metric = "hour";
-    else if (b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "ntc") b.metric = "temp";
+    else if (!strcmp(metric, "batt")) b.metric = "batt";
+    else if (b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "ntc" || b.source == "ble") b.metric = "temp";
     else b.metric = "value";
     b.v4 = clampRange(item["v4"] | 3.0f, 0.05f, 3.25f);
     b.v7 = clampRange(item["v7"] | 2.5f, 0.05f, 3.25f);
@@ -1404,6 +1409,7 @@ String configToJson(const AppConfig &cfg) {
       o["pin3"] = b.pin3;
       o["invert"] = b.invert;
     }
+    if (b.kind == Kind::Sensor && b.source == "ble") o["bleAddr"] = b.bleAddr;
     if (b.kind == Kind::Sensor || b.kind == Kind::Display) {
       o["source"] = b.source;
       o["metric"] = b.metric;
