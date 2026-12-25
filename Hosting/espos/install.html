@@ -33,6 +33,9 @@
   .kv dd { margin: 0; }
   label.check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
   label.check input { margin-top: 4px; accent-color: #FFB547; }
+  details.why { margin-top: 4px; }
+  details.why summary { cursor: pointer; color: #FFB547; font-size: 14px; }
+  details.why p { margin: 6px 0 0; }
   button { font: inherit; font-weight: 600; color: #E8E6E1; background: #2A2A28; border: 1px solid #2A2A28; border-radius: 3px; padding: 10px 16px; min-height: 44px; cursor: pointer; }
   button:hover:not(:disabled) { background: #333331; }
   button.primary { background: #FFB547; border-color: #FFB547; color: #1c1408; }
@@ -95,6 +98,8 @@
     <h2>Možnosti</h2>
     <label class="check"><input type="checkbox" id="opt-fw" checked><span><b>Nahrát firmware ESP OS</b><br><span class="muted">Vypni, pokud deska už ESP OS má a chceš jen poslat nový návrh.</span></span></label>
     <label class="check"><input type="checkbox" id="opt-erase" checked><span><b>Smazat celou paměť desky</b><br><span class="muted">Doporučeno při první instalaci. Smaže i uložené záznamy čidel.</span></span></label>
+    <label class="check"><input type="checkbox" id="opt-noota"><span><b>Víc místa — bez zálohy programu</b><br><span class="muted" id="noota-text">Úložiště pro záznamy čidel dostane i místo, které je jinak vyhrazené pro aktualizace přes Wi‑Fi. Nový firmware pak nahraješ jen kabelem, tady na této stránce.</span>
+      <details class="why"><summary>Proč jsou v desce dva programy?</summary><p class="muted">Při aktualizaci přes Wi‑Fi nejde přepsat program, který zrovna běží — deska z něj čte instrukce, a kdyby vypadl proud nebo Wi‑Fi uprostřed, nezbylo by nic, co by se dalo spustit. Proto se nová verze nahraje do druhého místa, zkontroluje se a teprve pak deska přepne; když se něco pokazí, naběhne dál ta stará. Když nahráváš jen kabelem (jako tady), druhé místo zůstává prázdné.</p></details></span></label>
     <label class="check"><input type="checkbox" id="opt-cfg" checked><span><b>Nahrát můj návrh</b><br><span class="muted">Bez něj deska naběhne s výchozím návrhem a vlastní Wi‑Fi sítí.</span></span></label>
     <div class="row" style="margin-top:12px">
       <button type="button" class="primary" id="go">Připojit desku a nahrát</button>
@@ -146,6 +151,7 @@ const CHUNK = 180;            // bajtů JSONu na řádek (deska má 256 B buffer
 const $ = (id) => document.getElementById(id);
 let config = null;
 let configSource = "";
+const BROWSER_SOURCE = "uložený v editoru";
 let port = null;
 let busy = false;
 
@@ -168,6 +174,7 @@ function renderSummary() {
     return;
   }
   $("opt-cfg").disabled = false;
+  $("opt-noota").checked = config.storage === "noota";
   const board = BOARDS[config.board] || BOARDS.esp32s3;
   const ssid = config.wifi && config.wifi.ssid;
   const sims = (config.blocks || []).filter((b) => b.kind === "temperature" && (!b.source || b.source === "sim"));
@@ -177,12 +184,24 @@ function renderSummary() {
     "<dt>Deska</dt><dd>" + esc(board.name) + "</dd>" +
     "<dt>Wi‑Fi</dt><dd>" + (ssid ? esc(ssid) : '<span class="muted">nenastavená</span>') + "</dd>" +
     "<dt>Prvků</dt><dd>" + (config.blocks || []).length + "</dd>" +
-    "<dt>Velikost</dt><dd>" + (bytes / 1024).toFixed(1) + " kB</dd></dl>";
+    "<dt>Velikost</dt><dd>" + (bytes / 1024).toFixed(1) + " kB</dd>" +
+    "<dt>Paměť</dt><dd>" + (config.storage === "noota" ? "víc místa (bez aktualizací přes Wi‑Fi)" : "se zálohou programu") + "</dd></dl>";
   if (!ssid) html += '<div class="warn">Wi‑Fi není nastavená. Deska vytvoří vlastní síť <b>ESP-OS-…</b> a ovládání najdeš na <b>http://192.168.4.1</b>. Wi‑Fi doplníš v editoru v části Systém.</div>';
   if (sims.length) html += '<div class="warn">' + sims.length + (sims.length === 1 ? " teploměr má" : sims.length < 5 ? " teploměry mají" : " teploměrů má") + " zdroj „simulace“ (" + esc(sims.map((b) => b.name || b.id).slice(0, 4).join(", ")) + (sims.length > 4 ? "…" : "") + "). Na desce budou ukazovat vymyšlené hodnoty, dokud jim v editoru nenastavíš skutečné čidlo (DS18B20).</div>";
   if (bytes > 65536) html += '<div class="err">Návrh je větší než 64 kB, deska ho nepřijme.</div>';
   el.innerHTML = html;
 }
+
+$("opt-noota").onchange = () => {
+  const on = $("opt-noota").checked;
+  if (on) $("opt-fw").checked = true;  // rozdělení paměti se mění jen s firmwarem
+  if (config) {
+    if (on) config.storage = "noota"; else delete config.storage;
+    if (configSource === BROWSER_SOURCE) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch (e) {} }
+    renderSummary();
+  }
+};
+$("opt-fw").onchange = () => { if (!$("opt-fw").checked) $("opt-noota").checked = !!(config && config.storage === "noota"); };
 
 $("pick-file").onclick = () => $("file").click();
 $("file").onchange = async () => {
@@ -249,10 +268,24 @@ async function flashFirmware() {
     throw new Error("Pro čip " + chipName + " ESP OS zatím firmware nemá.");
   }
   log("ESP OS " + manifest.version + " pro " + chipName);
+  const noota = $("opt-noota").checked && !!build.noOta;
+  let eraseAll = $("opt-erase").checked;
+  const now = await readLayout(loader);
+  const wantLayout = noota ? "noota" : "ota";
+  log("Rozdělení paměti: " + (now ? (now === "noota" ? "víc místa" : "se zálohou programu") + " → " : "") + (noota ? "víc místa (úložiště " + Math.round(build.noOta.fsKB / 1024 * 10) / 10 + " MB)" : "se zálohou programu"));
+  if (now && now !== wantLayout && !eraseAll) {
+    if (!$("opt-cfg").checked && !confirm("Mění se rozdělení paměti, proto se smaže celá paměť desky — i návrh a záznamy, které v ní jsou.\nNávrh se nenahraje (volba „Nahrát můj návrh“ je vypnutá). Pokračovat?")) {
+      await transport.disconnect();
+      throw new Error("Zrušeno.");
+    }
+    log("Mění se rozdělení — mažu celou paměť (záznamy čidel v desce se smažou).");
+    eraseAll = true;
+  }
   const fileArray = [];
   for (const p of build.parts) {
-    const off = typeof p.offset === "string" ? parseInt(p.offset, 16) : p.offset;
-    fileArray.push({ data: await fetchBin("firmware/" + p.path), address: off });
+    const part = noota && p.offset === build.noOta.offset && /partitions\.bin$/.test(p.path) ? build.noOta : p;
+    const off = typeof part.offset === "string" ? parseInt(part.offset, 16) : part.offset;
+    fileArray.push({ data: await fetchBin("firmware/" + part.path), address: off });
   }
   step("st-flash", "run");
   const total = fileArray.reduce((s, f) => s + f.data.length, 0);
@@ -262,7 +295,7 @@ async function flashFirmware() {
     flashMode: "keep",
     flashFreq: "keep",
     flashSize: "keep",
-    eraseAll: $("opt-erase").checked,
+    eraseAll,
     compress: true,
     reportProgress: (i, written, size) => {
       done[i] = written / size * fileArray[i].data.length;
@@ -276,6 +309,23 @@ async function flashFirmware() {
   await loader.after("hard_reset", info.usbVendorId === ESPRESSIF_VID && info.usbProductId === 0x0002);
   await transport.disconnect();
   log("Firmware nahraný, deska se restartuje.");
+}
+
+/** Přečte tabulku oddílů z desky: „ota“ (dva programy), „noota“ (jeden), null = prázdná / nejde přečíst. */
+async function readLayout(loader) {
+  try {
+    const t = await loader.readFlash(0x8000, 0x400);
+    let apps = 0, any = false;
+    for (let i = 0; i + 32 <= t.length; i += 32) {
+      if (t[i] !== 0xAA || t[i + 1] !== 0x50) break;
+      any = true;
+      if (t[i + 2] === 0x00) apps++;  // typ app
+    }
+    return any ? (apps >= 2 ? "ota" : "noota") : null;
+  } catch (e) {
+    log("Rozdělení paměti nejde přečíst (" + e.message + ").");
+    return null;
+  }
 }
 
 // ---------- sériová linka po startu ----------
@@ -493,7 +543,7 @@ if (!("serial" in navigator)) {
   $("go").disabled = true;
 }
 config = loadStored();
-configSource = config ? "uložený v editoru" : "";
+configSource = config ? BROWSER_SOURCE : "";
 renderSummary();
 </script>
 </body>

@@ -362,6 +362,7 @@ static void handleState() {
   doc["board"] = boardId();
   doc["chip"] = boardChipName();
   doc["heap"] = ESP.getFreeHeap();
+  boardCapacity(doc["cap"].to<JsonObject>());
   JsonObject sim = doc["pwmSim"].to<JsonObject>();
   sim["active"] = enginePwmSimActive();
   sim["minute"] = enginePwmSimMinute();
@@ -560,6 +561,10 @@ static void handleReset() {
 }
 
 static void handleOtaDone() {
+  if (!boardHasOtaSlot()) {
+    sendJson(409, "{\"ok\":false,\"error\":\"Deska je nahraná s rozdělením „víc místa“ (bez zálohy programu), takže aktualizace přes Wi‑Fi nejde. Nahraj nový firmware přes USB na stránce Nahrát do desky.\"}");
+    return;
+  }
   bool ok = !Update.hasError();
   sendJson(ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
   if (ok) {
@@ -573,6 +578,7 @@ static void handleOtaUpload() {
   HTTPUpload &up = server.upload();
   if (up.status == UPLOAD_FILE_START) {
     Serial.println("OTA zacatek");
+    if (!boardHasOtaSlot()) { Serial.println("OTA: neni druhe misto na program"); return; }
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
   } else if (up.status == UPLOAD_FILE_WRITE) {
     if (Update.write(up.buf, up.currentSize) != up.currentSize) Update.printError(Serial);

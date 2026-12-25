@@ -6,6 +6,7 @@
 
 #if __has_include(<NimBLEDevice.h>)
 #include <NimBLEDevice.h>
+#include <WiFi.h>
 #define ESP_OS_BLE_SCAN 1
 #else
 #define ESP_OS_BLE_SCAN 0
@@ -281,6 +282,9 @@ static bool configWantsBle() {
 
 static void startScan() {
   if (!inited) {
+    // Wi‑Fi a Bluetooth sdílejí jedno rádio. Bez úsporného režimu Wi‑Fi (setSleep(false) v net.cpp)
+    // zapnutí Bluetooth v ESP-IDF skončí abort() v coex_core_enable — proto nejdřív úsporný režim.
+    WiFi.setSleep(true);
     if (!NimBLEDevice::getInitialized()) NimBLEDevice::init("");
     inited = true;
   }
@@ -306,6 +310,7 @@ void bleSensorsRelease() {
   if (!inited) return;
   NimBLEDevice::getScan()->stop();
   NimBLEDevice::deinit(true);
+  WiFi.setSleep(false);  // Bluetooth je pryč — zpět na Wi‑Fi bez úspor (rychlejší odezva webu)
   inited = false;
   scanning = false;
   lastCheck = millis();  // znovu nejdřív za sekundu

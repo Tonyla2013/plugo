@@ -576,13 +576,24 @@ input[type="range"] { width: 100%; accent-color: #FFB547; }
 .member-pick .member-row b { display: block; font-size: 14px; }
 .member-pick .member-row small { display: block; margin-top: 2px; font-size: 12px; }
 .member-pick .member-row > button { flex: 0 0 auto; min-height: 40px; }
-.oled-layout { margin: 10px 0; }
-.oled-grid {
-  display: grid; gap: 1px; background: #2E2E2C; padding: 2px; border-radius: 8px;
-  max-width: 420px; aspect-ratio: 21 / 8; margin-bottom: 8px;
-}
-.oled-cell { background: #0a0e14; min-height: 0; }
-.oled-cell.on { background: #FFB547; }
+.oled-designer { margin: 10px 0 14px; }
+.oled-designer h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
+.oled-stage { touch-action: none; max-width: 420px; margin: 6px 0; }
+.oled-svg { width: 100%; height: auto; display: block; border-radius: 6px; cursor: grab; }
+.oled-adds { flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.oled-item { border: 1px solid #2a2f38; border-radius: 8px; padding: 8px; margin: 6px 0; }
+.oled-item.sel { border-color: #FFB547; }
+.oled-item .row { flex-wrap: wrap; gap: 6px; align-items: center; }
+.oled-item-tools { margin-top: 6px; }
+.oled-item input[type=number] { width: 58px; }
+.oled-sizes { display: inline-flex; gap: 2px; }
+.oled-sizes button { min-width: 36px; padding: 4px 6px; }
+.oled-sizes button.on { background: #FFB547; color: #111; }
+.oled-designer .row { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; align-items: center; }
+.oled-designer button { width: auto; flex: 0 0 auto; margin: 0; }
+.oled-designer select, .oled-designer input[type=text] { width: auto; flex: 1 1 140px; min-width: 0; margin: 0; }
+.oled-designer label.inline { display: inline-flex; align-items: center; gap: 4px; margin: 0; width: auto; flex: 0 0 auto; }
+.oled-designer label.inline input[type=number] { margin: 0; }
 .composer-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; flex: 0 0 auto; }
 .board .card .composer-legend { margin: 4px 0 0; max-height: 40%; overflow: auto; }
 .composer-legend-item {
@@ -730,6 +741,10 @@ svg.wiring { width: 100%; max-width: 560px; height: auto; display: block; margin
 .verdict { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .verdict::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #A3A19B; }
 .verdict.ok::before { background: #30c48d; } .verdict.warn::before { background: #FFB547; } .verdict.bad::before { background: #ff5d6c; } .verdict.info::before { background: #8AB4FF; }
+.also-val { margin-top: 14px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); }
+.also-set { margin: 18px 0 12px; padding: 12px; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; }
+.also-set h3 { margin-top: 0; }
+.also-name { font-size: 13px; color: #A3A19B; margin-bottom: 2px; }
 .verdict.bad { color: #FF8A7A; }
 .discover { display: flex; flex-direction: column; gap: 8px; }
 .found-list { display: flex; flex-direction: column; gap: 6px; }
@@ -896,6 +911,15 @@ header > div:first-child { display: flex; align-items: center; gap: 22px; }
 .log-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .log-bar { height: 8px; border-radius: 4px; background: #1E1E1D; border: 1px solid #2E2E2C; overflow: hidden; margin: 10px 0 4px; }
 .log-bar span { display: block; height: 100%; background: #7DD3A0; }
+.log-bar.warn span { background: #FFB547; }
+.cap-row { margin: 8px 0 2px; }
+.cap-row .log-bar { margin: 4px 0 0; }
+.cap-head { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.cap-head span:last-child { color: #A9A59B; text-align: right; }
+.cap-head .cap-warn { color: #FFB547 !important; }
+.storage-choices .choice { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
+.storage-choices .choice span { font-size: 13px; color: #A9A59B; }
+.storage-choices .choice.on { border-color: #FFB547; }
 .log-box a.btn { display: inline-block; padding: 8px 12px; border: 1px solid #2E2E2C; border-radius: 8px; background: #1E1E1D; color: #E8E6E1; text-decoration: none; font-size: 13px; }
 .log-box a.btn:hover { border-color: #FFB547; }
 .log-list { margin: 6px 0; padding-left: 18px; color: #A3A19B; }
@@ -1649,6 +1673,15 @@ function cardHtml(block, free) {
     body = '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' +
       (block.kind === "digital_schedule" ? '<div class="muted">' + esc(windowsText(block.windows)) + "</div>" + autoButton(block) : "");
   }
+  const alsoB = (block.kind === "temperature" || block.kind === "sensor") && block.also ? blockById(block.also) : null;
+  if (alsoB) {
+    const aid = esc(alsoB.id);
+    body += '<div class="also-val"><div class="also-name">' + esc(alsoB.name) + '</div><div class="num" data-live="temp:' + aid + '">—</div>' +
+      '<div class="verdict" data-live="verdict:' + aid + '" style="display:none"></div></div>';
+  }
+  if (block.kind === "digital_out" && !isPulseOut(block) && clampAutoOffSec(block.autoOffSec)) {
+    body += '<div class="muted">⏱ Vypne se samo po ' + fmtDur(block.autoOffSec) + ' <span data-live="aoff:' + id + '"></span></div>';
+  }
   return '<article class="card" data-id="' + id + '"><div class="card-head"><h3>' + esc(block.name) + "</h3>" +
     (canExplainWhy(block) ? '<button type="button" class="why-btn" data-act="why" data-id="' + id + '" title="Proč je to zapnuté / vypnuté?">Proč?</button>' : "") +
     '<button type="button" data-act="pin" data-id="' + id + '" title="Skrýt z plochy — v návrhu zůstane">Skrýt</button></div>' +
@@ -1721,6 +1754,28 @@ function dashHtml() {
       "</div></div>";
   }
   return html;
+}
+/** Jedna karta, dvě hodnoty: např. teplota + vlhkost z SHT31. Druhá karta se schová z plochy. */
+function alsoHtml(block) {
+  const list = config.blocks.filter((b) => b.id !== block.id && (b.kind === "sensor" || b.kind === "temperature") && !b.also);
+  const usedBy = config.blocks.find((b) => b.also === block.id);
+  if (usedBy) return '<p class="muted">Hodnota se ukazuje v kartě „' + esc(usedBy.name) + '“.</p>';
+  if (!list.length && !block.also) return "";
+  return '<label>' + lab("Ukázat v této kartě i", "also") + '<select data-field="also" data-id="' + esc(block.id) + '"><option value="">— jen tuto hodnotu —</option>' +
+    list.map((b) => '<option value="' + esc(b.id) + '"' + (block.also === b.id ? " selected" : "") + ">" + esc(b.name) + "</option>").join("") + "</select></label>";
+}
+/** Sloučená karta: nastavení druhého čidla přímo tady (posun, kalibrace…), ať se nemusí hledat schovaná karta. */
+function alsoSettingsHtml(block) {
+  const o = (block.kind === "sensor" || block.kind === "temperature") && block.also ? blockById(block.also) : null;
+  if (!o) return "";
+  const oid = esc(o.id);
+  const fields = o.kind === "temperature"
+    ? pinSelect(o) + numField(o, "offset", "Posun čidla (°C)", "0.1", "-30", "30") + helpDot("offset")
+    : (o.source !== block.source || o.pin !== block.pin ? sclSelect(o) : "") + sensorFields(o);
+  return '<div class="also-set"><h3>Druhá hodnota: ' + esc(o.name) + "</h3>" +
+    '<label>Název<input data-field="name" data-id="' + oid + '" value="' + esc(o.name) + '" maxlength="40"></label>' +
+    fields +
+    '<button type="button" data-act="open" data-id="' + oid + '">Všechna nastavení „' + esc(o.name) + '“ (záznam, graf…)</button></div>';
 }
 function looksHtml(block) {
   const looks = LOOKS[block.kind] || [];
@@ -1941,45 +1996,151 @@ function expanderSelectHtml(block) {
   html += numField(block, "channel", "Kanál (0–15)", "1", "0", "15");
   return html;
 }
-function displayLayoutOf(block) {
-  if (Array.isArray(block.layout) && block.layout.length) return block.layout;
-  if (block.layout && Array.isArray(block.layout.widgets)) return block.layout.widgets;
-  return [];
+/* ---------- v3.3 Návrhář OLED 128×64: prvky s pozicí (px) a velikostí 1–4 ---------- */
+const OLED_MAP = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.:-/%";
+const OLED_GLYPHS = [0x00,0x00,0x00,0x00,0x00,0x3E,0x51,0x49,0x45,0x3E,0x00,0x42,0x7F,0x40,0x00,0x42,0x61,0x51,0x49,0x46,0x21,0x41,0x45,0x4B,0x31,0x18,0x14,0x12,0x7F,0x10,0x27,0x45,0x45,0x45,0x39,0x3C,0x4A,0x49,0x49,0x30,0x01,0x71,0x09,0x05,0x03,0x36,0x49,0x49,0x49,0x36,0x06,0x49,0x49,0x29,0x1E,0x7E,0x11,0x11,0x11,0x7E,0x7F,0x49,0x49,0x49,0x36,0x3E,0x41,0x41,0x41,0x22,0x7F,0x41,0x41,0x22,0x1C,0x7F,0x49,0x49,0x49,0x41,0x7F,0x09,0x09,0x09,0x01,0x3E,0x41,0x49,0x49,0x7A,0x7F,0x08,0x08,0x08,0x7F,0x00,0x41,0x7F,0x41,0x00,0x20,0x40,0x41,0x3F,0x01,0x7F,0x08,0x14,0x22,0x41,0x7F,0x40,0x40,0x40,0x40,0x7F,0x02,0x0C,0x02,0x7F,0x7F,0x04,0x08,0x10,0x7F,0x3E,0x41,0x41,0x41,0x3E,0x7F,0x09,0x09,0x09,0x06,0x3E,0x41,0x51,0x21,0x5E,0x7F,0x09,0x19,0x29,0x46,0x46,0x49,0x49,0x49,0x31,0x01,0x01,0x7F,0x01,0x01,0x3F,0x40,0x40,0x40,0x3F,0x1F,0x20,0x40,0x20,0x1F,0x3F,0x40,0x38,0x40,0x3F,0x63,0x14,0x08,0x14,0x63,0x07,0x08,0x70,0x08,0x07,0x61,0x51,0x49,0x45,0x43,0x00,0x60,0x60,0x00,0x00,0x00,0x36,0x36,0x00,0x00,0x08,0x08,0x08,0x08,0x08,0x20,0x10,0x08,0x04,0x02,0x23,0x13,0x08,0x64,0x62];
+const OLED_TYPES = { time: "Čas", date: "Datum", value: "Hodnota karty", name: "Název karty", text: "Vlastní text" };
+const OLED_SIZES = ["", "Malé", "Střední", "Velké", "Obří"];
+const OLED_VALUE_KINDS = new Set(["temperature", "sensor", "analog_channel", "pwm_curve", "pwm_map", "pwm_group", "digital_out", "digital_schedule", "thermostat", "binary_sensor", "schedule"]);
+let oledDrag = null;
+function oledItems(block) {
+  return block && block.layout && !Array.isArray(block.layout) && Array.isArray(block.layout.items) ? block.layout.items : null;
 }
-function displayLayoutEditor(block) {
-  const id = esc(block.id);
-  const widgets = displayLayoutOf(block);
-  const cols = 21;
-  const rows = 8;
-  let cells = "";
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      const hit = widgets.find((w) => x >= (w.x || 0) && x < (w.x || 0) + (w.w || 1) && y >= (w.y || 0) && y < (w.y || 0) + (w.h || 1));
-      const label = hit ? (blockById(hit.id) || {}).name || hit.id : "";
-      cells += '<div class="oled-cell' + (hit ? " on" : "") + '" title="' + esc(label || (x + "," + y)) + '" data-ox="' + x + '" data-oy="' + y + '"></div>';
-    }
+function oledFold(s) {
+  const t = String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/°/g, "").replace(/,/g, ".").toUpperCase();
+  return Array.from(t).map((c) => (OLED_MAP.includes(c) ? c : " ")).join("").slice(0, 47);
+}
+function oledItemText(it) {
+  if (it.type === "time") {
+    const sod = state.timeSource === "none" ? -1 : Number(state.secondOfDay) || 0;
+    if (sod < 0) return it.sec ? "--:--:--" : "--:--";
+    const p = (n) => String(n).padStart(2, "0");
+    return p(Math.floor(sod / 3600)) + ":" + p(Math.floor(sod / 60) % 60) + (it.sec ? ":" + p(sod % 60) : "");
   }
-  const rowsHtml = widgets.map((w, i) => {
-    const m = blockById(w.id);
-    return '<div class="row">' +
-      '<select data-field="dw-id" data-index="' + i + '">' +
-      (block.members || []).map((mid) => {
-        const b = blockById(mid);
-        return '<option value="' + esc(mid) + '"' + (w.id === mid ? " selected" : "") + ">" + esc(b ? b.name : mid) + "</option>";
-      }).join("") +
-      '</select>' +
-      '<input type="number" data-field="dw-x" data-index="' + i + '" min="0" max="20" value="' + (w.x || 0) + '" title="x">' +
-      '<input type="number" data-field="dw-y" data-index="' + i + '" min="0" max="7" value="' + (w.y || 0) + '" title="y">' +
-      '<input type="number" data-field="dw-w" data-index="' + i + '" min="1" max="21" value="' + (w.w || 10) + '" title="w">' +
-      '<input type="number" data-field="dw-h" data-index="' + i + '" min="1" max="8" value="' + (w.h || 1) + '" title="h">' +
-      '<button type="button" data-act="dw-del" data-index="' + i + '">Smazat</button></div>';
-  }).join("");
-  return '<div class="oled-layout">' +
-    '<p class="muted">Layout widgetů (x/y/w/h v buňkách). Prázdný layout = klasické řádky shora.</p>' +
-    '<div class="oled-grid" style="grid-template-columns:repeat(21,1fr)">' + cells + "</div>" +
-    rowsHtml +
-    '<button type="button" data-act="dw-add" data-id="' + id + '">Přidat widget</button>' +
-    '<button type="button" data-act="dw-from-members" data-id="' + id + '">Vygenerovat z řádků</button></div>';
+  if (it.type === "date") {
+    const d = new Date();
+    return d.getDate() + "." + (d.getMonth() + 1) + "." + (it.year ? d.getFullYear() : "");
+  }
+  if (it.type === "text") return it.text || "";
+  const b = blockById(it.id);
+  if (!b) return "?";
+  if (it.type === "name") return b.name || "";
+  const live = (state.blocks && state.blocks[b.id]) || {};
+  if (b.kind === "temperature" || b.kind === "sensor" || b.kind === "analog_channel") {
+    const dec = it.dec == null ? 1 : Number(it.dec);
+    const v = live.valid && live.temp != null ? Number(live.temp) : b.kind === "temperature" ? 21.5 : null;
+    if (v == null) return "--";
+    return v.toFixed(dec) + (it.unit === false ? "" : unitOf(b));
+  }
+  if (b.kind === "pwm_curve" || b.kind === "pwm_map" || b.kind === "pwm_group") return Math.round(Number(live.out) || 0) + "%";
+  if (b.kind === "thermostat") return live.valid ? Number(live.temp).toFixed(1) + "C" : "--";
+  return live.output ? "ON" : "OFF";
+}
+function oledItemBox(it) {
+  const n = oledFold(oledItemText(it)).length;
+  const s = clamp(Number(it.size) || 1, 1, 4);
+  return { x: Number(it.x) || 0, y: Number(it.y) || 0, w: Math.max(6 * s, n * 6 * s - s), h: 7 * s + s };
+}
+function oledSvg(block) {
+  const items = oledItems(block) || [];
+  let d = "";
+  let hits = "";
+  items.forEach((it, i) => {
+    const s = clamp(Number(it.size) || 1, 1, 4);
+    const txt = oledFold(oledItemText(it));
+    const x0 = Number(it.x) || 0;
+    const y0 = Number(it.y) || 0;
+    for (let c = 0; c < txt.length; c++) {
+      const gi = OLED_MAP.indexOf(txt[c]);
+      if (gi < 0) continue;
+      const cx = x0 + c * 6 * s;
+      if (cx >= 128) break;
+      for (let col = 0; col < 5; col++) {
+        const bits = OLED_GLYPHS[gi * 5 + col];
+        for (let row = 0; row < 8; row++) if (bits & (1 << row)) d += "M" + (cx + col * s) + " " + (y0 + row * s) + "h" + s + "v" + s + "h-" + s + "z";
+      }
+    }
+    const bx = oledItemBox(it);
+    const sel = ui.oledSel === i;
+    hits += '<rect data-oled-item="' + i + '" x="' + (bx.x - 1) + '" y="' + (bx.y - 1) + '" width="' + (bx.w + 2) + '" height="' + (bx.h + 1) + '" fill="transparent" stroke="' + (sel ? "#FFB547" : "rgba(255,181,71,.25)") + '" stroke-width="' + (sel ? 0.8 : 0.4) + '" stroke-dasharray="' + (sel ? "0" : "1.5 1") + '"/>';
+  });
+  return '<svg class="oled-svg" viewBox="-2 -2 132 68" preserveAspectRatio="xMidYMid meet">' +
+    '<rect x="-2" y="-2" width="132" height="68" rx="3" fill="#06080c"/>' +
+    '<rect x="0" y="0" width="128" height="64" fill="#000"/>' +
+    '<path d="' + d + '" fill="#8fd3ff" shape-rendering="crispEdges"/>' + hits + "</svg>";
+}
+function oledItemRow(block, it, i) {
+  const field = (f, extra) => 'data-field="oi-' + f + '" data-index="' + i + '"' + (extra || "");
+  const typeSel = '<select ' + field("type") + '>' + Object.keys(OLED_TYPES).map((k) => '<option value="' + k + '"' + (it.type === k ? " selected" : "") + ">" + OLED_TYPES[k] + "</option>").join("") + "</select>";
+  let what = "";
+  if (it.type === "value" || it.type === "name") {
+    const list = config.blocks.filter((b) => b.id !== block.id && (it.type === "name" || OLED_VALUE_KINDS.has(b.kind)));
+    what = '<select ' + field("id") + '>' + (list.length ? "" : '<option value="">— nejdřív přidej kartu —</option>') +
+      list.map((b) => '<option value="' + esc(b.id) + '"' + (it.id === b.id ? " selected" : "") + ">" + esc(b.name) + "</option>").join("") + "</select>";
+  } else if (it.type === "text") {
+    what = '<input type="text" maxlength="40" placeholder="např. TEPLOTA" ' + field("text") + ' value="' + esc(it.text || "") + '">';
+  }
+  let opt = "";
+  if (it.type === "time") opt = '<label class="inline"><input type="checkbox" ' + field("sec") + (it.sec ? " checked" : "") + "> sekundy</label>";
+  if (it.type === "date") opt = '<label class="inline"><input type="checkbox" ' + field("year") + (it.year ? " checked" : "") + "> rok</label>";
+  const vb = it.type === "value" ? blockById(it.id) : null;
+  if (vb && (vb.kind === "temperature" || vb.kind === "sensor" || vb.kind === "analog_channel")) {
+    opt = '<label class="inline"><input type="checkbox" ' + field("unit") + (it.unit === false ? "" : " checked") + "> jednotka</label>" +
+      '<select ' + field("dec") + ' title="Desetinná místa">' + [0, 1, 2].map((n) => '<option value="' + n + '"' + ((it.dec == null ? 1 : Number(it.dec)) === n ? " selected" : "") + ">" + (n === 0 ? "bez desetin" : n + " des. místo" + (n > 1 ? "a" : "")) + "</option>").join("") + "</select>";
+  }
+  const sizes = [1, 2, 3, 4].map((s) => '<button type="button" class="' + ((Number(it.size) || 1) === s ? "on" : "") + '" data-act="oi-size" data-index="' + i + '" data-size="' + s + '" title="' + OLED_SIZES[s] + '">' + s + "×</button>").join("");
+  return '<div class="oled-item' + (ui.oledSel === i ? " sel" : "") + '" data-act="oi-select" data-index="' + i + '">' +
+    '<div class="row">' + typeSel + what + "</div>" +
+    '<div class="row oled-item-tools"><span class="oled-sizes">' + sizes + "</span>" +
+    '<label class="inline">x <input type="number" min="0" max="127" ' + field("x") + ' value="' + (Number(it.x) || 0) + '"></label>' +
+    '<label class="inline">y <input type="number" min="0" max="63" ' + field("y") + ' value="' + (Number(it.y) || 0) + '"></label>' +
+    '<button type="button" data-act="oi-center" data-index="' + i + '" title="Doprostřed na šířku">↔ střed</button>' +
+    opt +
+    '<button type="button" class="danger" data-act="oi-del" data-index="' + i + '" title="Smazat prvek">✕</button></div></div>';
+}
+function oledDesigner(block) {
+  const items = oledItems(block);
+  const id = esc(block.id);
+  const adds = '<div class="row oled-adds">' +
+    '<button type="button" data-act="oi-add" data-type="time" data-id="' + id + '">+ Čas</button>' +
+    '<button type="button" data-act="oi-add" data-type="date" data-id="' + id + '">+ Datum</button>' +
+    '<button type="button" data-act="oi-add" data-type="value" data-id="' + id + '">+ Hodnota</button>' +
+    '<button type="button" data-act="oi-add" data-type="text" data-id="' + id + '">+ Text</button>' +
+    '<button type="button" data-act="oi-clock" data-id="' + id + '">Jen hodiny</button></div>';
+  if (!items) {
+    return '<div class="oled-designer"><h4>Návrh displeje</h4>' +
+      '<p class="muted">Rozmísti si na displej čas, datum, hodnoty karet a vlastní text — kde chceš a jak velké chceš. Bez návrhu ukazuje displej jen řádky vybrané níž.</p>' + adds + "</div>";
+  }
+  if (ui.oledSel == null || ui.oledSel >= items.length) ui.oledSel = items.length ? 0 : null;
+  return '<div class="oled-designer"><h4>Návrh displeje ' + helpDot("oled") + '</h4>' +
+    '<div class="oled-stage" data-oled-stage="' + id + '">' + oledSvg(block) + "</div>" +
+    '<p class="muted small">Prvek přesuneš tažením v náhledu. Písmo je stejné jako na displeji (velká písmena, bez háčků).</p>' +
+    adds + items.map((it, i) => oledItemRow(block, it, i)).join("") +
+    '<button type="button" data-act="oi-clear" data-id="' + id + '">Zrušit návrh (zpět na řádky)</button></div>';
+}
+function oledAddItem(block, type) {
+  if (!oledItems(block)) block.layout = { items: [] };
+  const items = block.layout.items;
+  if (items.length >= 16) { toast("Nejvýše 16 prvků."); return; }
+  const firstVal = config.blocks.find((b) => b.id !== block.id && OLED_VALUE_KINDS.has(b.kind));
+  const it = { type, x: 0, y: 0, size: type === "time" ? 3 : 1 };
+  if (type === "value") {
+    if (!firstVal) { toast("Nejdřív přidej kartu, jejíž hodnotu chceš ukazovat."); return; }
+    it.id = firstVal.id;
+    it.size = 2;
+  }
+  if (type === "text") it.text = "TEXT";
+  // pod poslední prvek
+  const h = 8 * it.size;
+  const free = (y) => items.every((o) => { const b = oledItemBox(o); return y + h <= b.y || y >= b.y + b.h; });
+  let y = 0;
+  while (y + h <= 64 && !free(y)) y++;
+  it.y = y + h <= 64 ? y : 0;
+  items.push(it);
+  ui.oledSel = items.length - 1;
+}
+function oledRedraw(block) {
+  document.querySelectorAll('[data-oled-stage="' + block.id + '"]').forEach((el) => { el.innerHTML = oledSvg(block); });
 }
 function displaySourceSelect(block) {
   const id = esc(block.id);
@@ -3005,7 +3166,7 @@ function editHtml() {
       '<button type="button" data-act="pulse-mode" data-id="' + id + '" data-on="1" class="' + (pulse ? "on" : "") + '">Impulz (cvaknout)</button></div>' +
       (pulse ? '<label>Délka impulzu (s)<input type="number" data-field="pulse-sec" data-id="' + id + '" step="0.1" min="0.1" max="60" value="' + (clampPulseMs(block.pulseMs) / 1000) + '"></label>' +
         '<button type="button" class="switch pulse-btn" data-act="pulse" data-id="' + id + '" data-switch="' + id + '">Cvaknout teď</button>'
-        : '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>') +
+        : '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' + autoOffHtml(block)) +
       check(block, "activeLow", "Sepnuto je nízká úroveň");
   } else if (block.kind === "digital_schedule") {
     extra = expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
@@ -3048,10 +3209,10 @@ function editHtml() {
       (src === "tm1637" || src === "st7735" || src === "lcd1602_pin" || src === "lcd2004_pin"
         ? pinSelect(block) + sclSelect(block)
         : sclSelect(block)) +
-      "<p class=\"muted\">Pořadí řádků = pořadí na displeji. Nebo použij layout designer (buňky OLED 21×8).</p>" +
-      displayLayoutEditor(block) +
-      '<div class="disp-preview muted">' + (picked.length ? picked.slice(0, 4).map((m) => esc(m.name)).join(" · ") : "— žádný řádek —") + "</div>" +
-      (candidates.length
+      (src === "ssd1306" ? oledDesigner(block) : "") +
+      (src === "ssd1306" && oledItems(block) ? "" : "<p class=\"muted\">Řádky na displeji — pořadí řádků = pořadí na displeji.</p>") +
+      (src === "ssd1306" && oledItems(block) ? "" : '<div class="disp-preview muted">' + (picked.length ? picked.slice(0, 4).map((m) => esc(m.name)).join(" · ") : "— žádný řádek —") + "</div>") +
+      ((src === "ssd1306" && oledItems(block)) ? "" : candidates.length
         ? '<div class="member-pick">' + candidates.map((m) => {
             const ix = block.members.indexOf(m.id);
             const on = ix >= 0;
@@ -3142,9 +3303,10 @@ function editHtml() {
     (canExplainWhy(block) ? '<div data-why="' + esc(block.id) + '">' + whyBox(block) + "</div>" : "") +
     (block.kind === "temperature" || block.kind === "display" || block.kind === "i2c_expander" || block.kind === "doser" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" ? "" : pinSelect(block)) +
     "<div class=\"muted\">Podoba na ploše</div>" + looksHtml(block) +
+    ((block.kind === "sensor" || block.kind === "temperature") ? alsoHtml(block) : "") +
     check(block, "pinned", "Zobrazit na ploše") +
     '<p class="muted">Bez zaškrtnutí karta na ploše není, ale pořád je v návrhu a jde použít v automatizaci (OLED / pravidla).</p>' +
-    extra +
+    extra + alsoSettingsHtml(block) +
     '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat prvek</button></section>';
 }
 function inputSelect(block, tempsOnly) {
@@ -3290,6 +3452,34 @@ function journalLogHtml() {
 /* ===================================================================
  * v3.1 Pohyb — servo
  * =================================================================== */
+/** 90 → „1 min 30 s“, 5400 → „1 h 30 min“. */
+function fmtDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return [h ? h + " h" : "", m ? m + " min" : "", r || !s ? r + " s" : ""].filter(Boolean).join(" ");
+}
+/** Odpočet „4:32“ nebo „1:04:32“. */
+function fmtLeft(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  const p2 = (n) => String(n).padStart(2, "0");
+  return h ? h + ":" + p2(m) + ":" + p2(r) : m + ":" + p2(r);
+}
+/** Jednotka, ve které je doba hezky celá: hodiny, minuty, nebo sekundy. */
+function autoOffUnit(sec) { return sec % 3600 === 0 ? 3600 : sec % 60 === 0 ? 60 : 1; }
+/** Nastavení spínače: „Vypnout samo po…“ (závlaha, ventilátor na záchodě, světlo na schodech). */
+function autoOffHtml(block) {
+  const sec = clampAutoOffSec(block.autoOffSec);
+  const id = esc(block.id);
+  const unit = sec ? autoOffUnit(sec) : 60;
+  const opt = (v, t) => '<option value="' + v + '"' + (unit === v ? " selected" : "") + ">" + t + "</option>";
+  return "<h3>Vypnout samo " + helpDot("autooff") + "</h3>" +
+    '<div class="choices"><button type="button" data-act="aoff-mode" data-id="' + id + '" data-on="0" class="' + (sec ? "" : "on") + '">Ne — drží, dokud ho nevypneš</button>' +
+    '<button type="button" data-act="aoff-mode" data-id="' + id + '" data-on="1" class="' + (sec ? "on" : "") + '">Ano, po čase</button></div>' +
+    (sec ? '<div class="inline aoff-row"><label>Po<input type="number" data-field="aoff-val" data-id="' + id + '" min="1" step="1" value="' + (sec / unit) + '"></label>' +
+      '<select data-field="aoff-unit" data-id="' + id + '">' + opt(1, "sekundách") + opt(60, "minutách") + opt(3600, "hodinách") + "</select></div>" +
+      '<p class="muted">Odpočet začne při každém zapnutí — tlačítkem, automatizací i podle hodin. Vypnout ho můžeš i dřív. Nejvýš 24 hodin.</p>' : "");
+}
 function fmtSec(ms) { return String(Math.round((Number(ms) || 0) / 100) / 10).replace(".", ",") + " s"; }
 /** Cvakni impulzním spínačem — na desce přes /api/cmd, v náhledu do paměti simulace. */
 async function firePulse(block) {
@@ -3749,6 +3939,8 @@ function systemHtml() {
     (DEMO ? '<h2>Nahrát do desky přes USB</h2><p class="muted">Připoj ESP32 kabelem a nahraj do ní ESP OS i tenhle návrh (Wi‑Fi, prvky, automatizace) přímo z prohlížeče — nic se neinstaluje. Funguje v Chrome a Edge.</p>' +
       '<div class="actions"><button type="button" class="primary" data-act="usb-install">Nahrát do desky</button></div>' : "") +
     (HOST ? boardPickHtml() : "") +
+    '<div id="cap-box">' + capacityHtml() + "</div>" +
+    '<div id="storage-box">' + storageHtml() + "</div>" +
     logsOverviewHtml() +
     "<h2>Připojená čidla</h2>" + discoverHtml() +
     "<h2>Čas</h2>" +
@@ -3948,6 +4140,7 @@ function displayMinute() {
   }
   return (Number(state.secondOfDay) || 0) / 60;
 }
+const aoffSeen = {};
 function paintLive() {
   document.querySelectorAll("[data-why]").forEach((el) => {
     const b = blockById(el.dataset.why);
@@ -3965,6 +4158,16 @@ function paintLive() {
   const net = document.getElementById("net");
   if (net) {
     net.textContent = DEMO ? "Ukázka · prohlížeč" : HOST ? "Návrh na tomto počítači" : (state.sta && state.staIp) ? state.staIp : ((state.ap || "ESP-OS") + " · 192.168.4.1");
+  }
+  const capBox = document.getElementById("cap-box");
+  if (capBox && !HOST && state.cap) {
+    const key = JSON.stringify([state.cap.heap >> 10, state.cap.heapMin >> 10, state.cap.fsUsed >> 10, state.cap.ota]);
+    if (capBox.dataset.k !== key) {
+      capBox.dataset.k = key;
+      capBox.innerHTML = capacityHtml();
+      const sb = document.getElementById("storage-box");
+      if (sb) sb.innerHTML = storageHtml();
+    }
   }
   const meta = document.getElementById("sys-meta");
   if (meta) meta.textContent = "Verze " + (state.version || "0.1.0") + " · " + currentBoard().name + (state.heap ? " · volná paměť " + state.heap + " B" : "") + (state.ap ? " · " + state.ap : "");
@@ -4009,6 +4212,16 @@ function paintLive() {
     if (block.kind === "motor") paintMotor(block, live);
     if (block.kind === "stepper") paintStepper(block, live);
     if (block.kind === "buzzer") document.querySelectorAll('[data-live="buzz:' + id + '"]').forEach((el) => { el.textContent = live.output ? "♪ Pípá" : "Ticho"; });
+    if (block.kind === "digital_out" && !isPulseOut(block) && clampAutoOffSec(block.autoOffSec)) {
+      const offs = Number(live.offs) || 0;
+      if (aoffSeen[id] !== undefined && offs > aoffSeen[id] && block.on) {
+        block.on = false;  // deska ho po čase vypnula sama (a uložila) — srovnej i editor
+        if (HOST || DEMO) scheduleSave();
+      }
+      aoffSeen[id] = offs;
+      const left = live.output && live.offIn != null ? "· zbývá " + fmtLeft(live.offIn) : "";
+      document.querySelectorAll('[data-live="aoff:' + id + '"]').forEach((el) => { el.textContent = left; });
+    }
     if (isPulseOut(block)) document.querySelectorAll('[data-live="pulse:' + id + '"]').forEach((el) => { el.textContent = live.output ? "sepnuto!" : "čeká"; });
     if (block.kind === "thermostat") {
       document.querySelectorAll('[data-live="mode:' + id + '"]').forEach((el) => {
@@ -4243,7 +4456,7 @@ function onField(ev) {
   if (field === "name") {
     block.name = el.value.slice(0, 40);
     const title = document.getElementById("edit-title");
-    if (title) title.textContent = block.name || "Prvek";
+    if (title && block === current()) title.textContent = block.name || "Prvek";
     scheduleSave();
     return;
   }
@@ -4281,6 +4494,27 @@ function onField(ev) {
   if (field === "invert" || field === "activeLow" || field === "relax") {
     block[field] = el.checked;
     scheduleSave();
+    return;
+  }
+  if (field === "also") {
+    const prev = block.also ? blockById(block.also) : null;
+    if (prev) prev.pinned = true;
+    if (el.value) {
+      block.also = el.value;
+      const o = blockById(el.value);
+      if (o) { o.pinned = false; toast("„" + o.name + "“ je teď v této kartě — samostatná karta je z plochy schovaná."); }
+    } else delete block.also;
+    scheduleSave();
+    render();
+    return;
+  }
+  if (field === "aoff-val" || field === "aoff-unit") {
+    const row = el.closest(".aoff-row");
+    const val = Math.max(1, Math.round(Number(row.querySelector('[data-field="aoff-val"]').value) || 1));
+    const unit = Number(row.querySelector('[data-field="aoff-unit"]').value) || 60;
+    block.autoOffSec = clampAutoOffSec(val * unit) || 60;
+    scheduleSave();
+    if (ev.type === "change") render();
     return;
   }
   if (field === "pulse-sec") {
@@ -4442,7 +4676,7 @@ function onField(ev) {
     if (field === "logEvery") block.logEvery = Number(el.value) || 0;
     else block.logKeep = Number(el.value) || 7;
     if (logOn(block) && !block.logKeep) block.logKeep = 7;
-    const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config));
+    const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config), config.storage);
     if (need > have) {
       block.logEvery = before.e; block.logKeep = before.k;
       toast("Tolik se do paměti nevejde: záznamy by zabraly " + fmtBytes(need) + ", pro záznamy je " + fmtBytes(have) + ". Zvol kratší dobu nebo delší interval.");
@@ -4533,19 +4767,30 @@ function onField(ev) {
     render();
     return;
   }
-  if (field === "dw-id" || field === "dw-x" || field === "dw-y" || field === "dw-w" || field === "dw-h") {
-    if (block.kind !== "display") return;
-    if (!Array.isArray(block.layout)) block.layout = displayLayoutOf(block).slice();
+  if (field.startsWith("oi-")) {
+    const items = oledItems(block);
     const ix = Number(el.dataset.index);
-    if (!block.layout[ix]) return;
-    if (field === "dw-id") block.layout[ix].id = el.value;
-    else if (field === "dw-x") block.layout[ix].x = Math.round(clamp(el.value, 0, 20));
-    else if (field === "dw-y") block.layout[ix].y = Math.round(clamp(el.value, 0, 7));
-    else if (field === "dw-w") block.layout[ix].w = Math.round(clamp(el.value, 1, 21));
-    else if (field === "dw-h") block.layout[ix].h = Math.round(clamp(el.value, 1, 8));
-    block.layout[ix].type = block.layout[ix].type || "value";
+    if (!items || !items[ix]) return;
+    const it = items[ix];
+    const key = field.slice(3);
+    if (key === "type") {
+      it.type = el.value;
+      if ((it.type === "value" || it.type === "name") && !blockById(it.id)) {
+        const f = config.blocks.find((b) => b.id !== block.id && (it.type === "name" || OLED_VALUE_KINDS.has(b.kind)));
+        it.id = f ? f.id : "";
+      }
+      if (it.type === "text" && !it.text) it.text = "TEXT";
+    } else if (key === "id") it.id = el.value;
+    else if (key === "text") it.text = el.value.slice(0, 40);
+    else if (key === "x") it.x = Math.round(clamp(el.value, 0, 127));
+    else if (key === "y") it.y = Math.round(clamp(el.value, 0, 63));
+    else if (key === "dec") it.dec = Math.round(clamp(el.value, 0, 2));
+    else if (key === "sec" || key === "year") it[key] = !!el.checked;
+    else if (key === "unit") it.unit = !!el.checked;
+    ui.oledSel = ix;
     scheduleSave();
-    if (ev.type === "change") render();
+    oledRedraw(block);
+    if (ev.type === "change" && key !== "text" && key !== "x" && key !== "y") render();
     return;
   }
   if (field === "input") { block.input = el.value; scheduleSave(); return; }
@@ -4924,6 +5169,21 @@ async function onClick(ev) {
   if (act === "n-test") { notifyTest(blockById(el.dataset.id)); return; }
   if (act === "ble-find") { runBleFind(el.dataset.id); return; }
   if (act === "espnow-find") { runEspnowFind(el.dataset.id); return; }
+  if (act === "storage") {
+    const want = el.dataset.val === "noota" ? "noota" : "";
+    if (want === (config.storage || "")) return;
+    if (!want) {
+      const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config), "");
+      if (need > have) { toast("Záznamy zabírají " + fmtBytes(need) + ", se zálohou programu je pro ně jen " + fmtBytes(have) + ". Nejdřív zkrať nebo vypni některé záznamy."); return; }
+      delete config.storage;
+    } else {
+      if (!confirm("Víc místa = bez aktualizací přes Wi‑Fi.\n\nNový firmware pak nahraješ jen kabelem přes USB. Rozdělení se změní při příštím nahrání přes USB a záznamy čidel v desce se při tom smažou.\n\nPokračovat?")) return;
+      config.storage = "noota";
+    }
+    scheduleSave();
+    render();
+    return;
+  }
   if (act === "espnow-use") {
     const b = blockById(el.dataset.id);
     if (!b) return;
@@ -5149,6 +5409,7 @@ async function onClick(ev) {
     if (!confirm("Odebrat „" + block.name + "“?")) return;
     config.blocks = config.blocks.filter((x) => x.id !== block.id);
     config.blocks.forEach((g) => {
+      if (g.also === block.id) delete g.also;
       if (g.kind === "pwm_group" && Array.isArray(g.members)) {
         g.members = g.members.filter((mid) => mid !== block.id);
       }
@@ -5414,32 +5675,44 @@ async function onClick(ev) {
     render();
     return;
   }
-  if (act === "dw-add") {
+  if (act && act.startsWith("oi-")) {
     const block = current();
-    if (block.kind !== "display") return;
-    if (!Array.isArray(block.layout)) block.layout = displayLayoutOf(block).slice();
-    const mid = (block.members || [])[0] || "";
-    if (!mid) { toast("Nejdřív zaškrtni řádky (členy)."); return; }
-    if (block.layout.length >= 12) { toast("Nejvýše 12 widgetů."); return; }
-    block.layout.push({ id: mid, type: "value", x: 0, y: block.layout.length % 8, w: 21, h: 1 });
-    scheduleSave();
-    render();
-    return;
-  }
-  if (act === "dw-del") {
-    const block = current();
-    if (block.kind !== "display" || !Array.isArray(block.layout)) return;
-    block.layout.splice(Number(el.dataset.index), 1);
-    scheduleSave();
-    render();
-    return;
-  }
-  if (act === "dw-from-members") {
-    const block = current();
-    if (block.kind !== "display") return;
-    block.layout = (block.members || []).slice(0, 8).map((mid, i) => ({
-      id: mid, type: "value", x: 0, y: i, w: 21, h: 1
-    }));
+    if (!block || block.kind !== "display") return;
+    const ix = Number(el.dataset.index);
+    const items = oledItems(block);
+    if (act === "oi-add") oledAddItem(block, el.dataset.type);
+    else if (act === "oi-clock") {
+      block.layout = { items: [
+        { type: "time", x: 4, y: 12, size: 4 },
+        { type: "date", x: 0, y: 52, size: 1, year: true }
+      ] };
+      const d = block.layout.items[1];
+      d.x = Math.max(0, Math.round((128 - oledItemBox(d).w) / 2));
+      const t = block.layout.items[0];
+      t.x = Math.max(0, Math.round((128 - oledItemBox(t).w) / 2));
+      ui.oledSel = 0;
+    } else if (act === "oi-clear") {
+      if (!confirm("Zrušit návrh displeje? Displej zase ukáže jen vybrané řádky.")) return;
+      delete block.layout;
+      ui.oledSel = null;
+    } else if (!items || !items[ix]) return;
+    else if (act === "oi-del") { items.splice(ix, 1); ui.oledSel = items.length ? Math.min(ix, items.length - 1) : null; }
+    else if (act === "oi-size") {
+      items[ix].size = clamp(Number(el.dataset.size) || 1, 1, 4);
+      const bx = oledItemBox(items[ix]);
+      if (bx.y + bx.h > 64) items[ix].y = Math.max(0, 64 - bx.h);
+      if (bx.x + bx.w > 128) items[ix].x = Math.max(0, 128 - bx.w);
+      ui.oledSel = ix;
+    } else if (act === "oi-center") {
+      items[ix].x = Math.max(0, Math.round((128 - oledItemBox(items[ix]).w) / 2));
+      ui.oledSel = ix;
+    } else if (act === "oi-select") {
+      if (ui.oledSel === ix) return;
+      ui.oledSel = ix;
+      document.querySelectorAll(".oled-item").forEach((r, i) => r.classList.toggle("sel", i === ix));
+      oledRedraw(block);
+      return;
+    }
     scheduleSave();
     render();
     return;
@@ -5476,11 +5749,21 @@ async function onClick(ev) {
     firePulse(blockById(el.dataset.id));
     return;
   }
+  if (act === "aoff-mode") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    if (el.dataset.on === "1") b.autoOffSec = clampAutoOffSec(b.autoOffSec) || 600;
+    else delete b.autoOffSec;
+    scheduleSave();
+    render();
+    return;
+  }
   if (act === "pulse-mode") {
     const b = blockById(el.dataset.id);
     if (!b) return;
     b.pulseMs = el.dataset.on === "1" ? (clampPulseMs(b.pulseMs) || 500) : 0;
     if (!b.pulseMs) delete b.pulseMs;
+    else delete b.autoOffSec;
     b.on = false;
     scheduleSave();
     render();
@@ -5724,6 +6007,24 @@ function stageLocalPoint(ev) {
   return { x: ev.clientX - r.left, y: ev.clientY - r.top };
 }
 function onPointerDown(ev) {
+  const oHit = ev.target.closest && ev.target.closest("[data-oled-item]");
+  if (oHit) {
+    const stage = oHit.closest("[data-oled-stage]");
+    const block = stage && blockById(stage.dataset.oledStage);
+    const items = oledItems(block);
+    const ix = Number(oHit.dataset.oledItem);
+    if (items && items[ix]) {
+      const svg = stage.querySelector("svg");
+      const r = svg.getBoundingClientRect();
+      oledDrag = { id: block.id, ix, pointer: ev.pointerId, sx: ev.clientX, sy: ev.clientY, ox: Number(items[ix].x) || 0, oy: Number(items[ix].y) || 0, scale: r.width / 132 };
+      ui.oledSel = ix;
+      document.querySelectorAll(".oled-item").forEach((row, i) => row.classList.toggle("sel", i === ix));
+      oledRedraw(block);
+      stage.setPointerCapture(ev.pointerId);
+      ev.preventDefault();
+      return;
+    }
+  }
   const pt = ev.target.closest("[data-pt]");
   if (pt) {
     const raw = pt.dataset.pt;
@@ -5858,6 +6159,18 @@ function redrawGraphWires() {
   svg.innerHTML = wires;
 }
 function onPointerMove(ev) {
+  if (oledDrag && ev.pointerId === oledDrag.pointer) {
+    const block = blockById(oledDrag.id);
+    const it = oledItems(block) && oledItems(block)[oledDrag.ix];
+    if (!it) return;
+    const bx = oledItemBox(it);
+    it.x = Math.round(clamp(oledDrag.ox + (ev.clientX - oledDrag.sx) / (oledDrag.scale || 1), 0, Math.max(0, 128 - bx.w)));
+    it.y = Math.round(clamp(oledDrag.oy + (ev.clientY - oledDrag.sy) / (oledDrag.scale || 1), 0, Math.max(0, 64 - bx.h)));
+    oledRedraw(block);
+    document.querySelectorAll('[data-field="oi-x"][data-index="' + oledDrag.ix + '"]').forEach((el) => { el.value = it.x; });
+    document.querySelectorAll('[data-field="oi-y"][data-index="' + oledDrag.ix + '"]').forEach((el) => { el.value = it.y; });
+    return;
+  }
   if (wireDrag && ev.pointerId === wireDrag.pointer) {
     const p = stageLocalPoint(ev);
     if (Math.abs(p.x - wireDrag.x1) + Math.abs(p.y - wireDrag.y1) > 4) wireDrag.moved = true;
@@ -5906,6 +6219,11 @@ function onPointerMove(ev) {
   if (valueInput && document.activeElement !== valueInput) valueInput.value = String(pts[i].v);
 }
 function onPointerUp(ev) {
+  if (oledDrag && (!ev || ev.pointerId === oledDrag.pointer)) {
+    oledDrag = null;
+    scheduleSave();
+    return;
+  }
   if (wireDrag && (!ev || ev.pointerId === wireDrag.pointer)) {
     const fromId = wireDrag.fromId;
     const fromPort = wireDrag.fromPort;
@@ -6097,6 +6415,9 @@ async function poll() {
  * Texty jsou v HELP — klíč = co se vysvětluje.
  * =================================================================== */
 const HELP = {
+  also: { t: "Dvě hodnoty v jedné kartě", b: "<p>Vyber druhé čidlo a jeho hodnota se ukáže <b>pod hodnotou této karty</b>. Samostatná karta druhého čidla se z plochy schová (v návrhu zůstane, takže jde dál použít v automatizacích i na displeji).</p><p>Zrušíš to volbou „— jen tuto hodnotu —“ a druhá karta se zase objeví.</p>", ex: "SHT31: teplota a pod ní vlhkost. BME280: teplota + tlak." },
+  autooff: { t: "Vypnout samo po čase", b: "<p>Spínač se po zapnutí <b>sám vypne</b>, až uplyne nastavená doba. Odpočet začne pokaždé, když se zapne — tlačítkem, automatizací nebo podle hodin.</p><p>Dřív ho můžeš vypnout ručně. Když ho automatizace drží zapnutý dál, po vypršení zůstane vypnutý, dokud ho automatizace nepustí a znovu nezapne — nespíná dokola.</p><p>Doba může být od 1 sekundy do 24 hodin. Na kratší cvaknutí (do minuty) je tu „Impulz“.</p>", ex: "Závlaha na 15 minut, ventilátor na záchodě na 10 minut, světlo na schodech na 2 minuty." },
+  oled: { t: "Návrh displeje", b: "<p>Displej má <b>128 × 64 bodů</b>. Každý prvek má levý horní roh (x, y v bodech) a <b>velikost</b>: 1× = písmeno 6 × 8 bodů (21 znaků na řádek), 2× dvojnásobné, 4× = obří čísla přes půl displeje.</p><p><b>Čas</b> bere deska z internetu nebo z modulu DS3231. <b>Datum</b> zná jen z internetu — bez Wi-Fi ukáže pomlčky.</p><p>Písmo umí velká písmena, čísla a <b>. : - / %</b>; háčky a čárky se vynechají (Č → C).</p>", ex: "Hodiny přes celý displej: Čas 4× nahoře, pod ním Datum 1×. Nebo vlevo Teplota 3×, vpravo Čas 2×." },
   "enc.what": { t: "Otočný knoflík", b: "<p>Knoflík nemá doraz — točí se dokola a cvaká. Každé cvaknutí přičte nebo odečte <b>krok</b>. Číslo se drží v rozsahu <b>od–do</b>.</p><p>Použij ho jako <b>vstup stmívače</b> (Přidat → Světlo podle čísla, vstup = Knoflík) nebo v automatizaci („Když Knoflík je nad 50…“).</p>" },
   "enc.btn": { t: "Tlačítko knoflíku (SW)", b: "<p>Když knoflík zmáčkneš, <b>přepne se zapnuto / vypnuto</b>. Vypnutý hlásí nejnižší hodnotu (stmívač zhasne), po dalším stisku nebo otočení se vrátí na posledně nastavené číslo.</p><p>Nepoužité tlačítko nech nezapojené.</p>" },
   "cnt.scale": { t: "Pulzů na jednotku", b: "<p>Kolik impulzů dá čidlo za jednu jednotku, kterou chceš vidět.</p>", ex: "Elektroměr „1000 imp/kWh“ → 1000 a „Za hodinu“ = kW. Vodoměr 1 imp = 1 l → 1. Srážkoměr 1 překlopení = 0,2 mm → 5 (pulzů na mm)." },
@@ -6144,6 +6465,8 @@ const HELP = {
   "rule.state": { t: "Platí / Neplatí / Čekám", b: "<ul><li><b>Platí</b> — podmínka je teď splněná, akce běží.</li><li><b>Neplatí</b> — podmínka splněná není.</li><li><b>Čekám</b> — čidlo ještě neposlalo hodnotu (třeba se teprve probouzí).</li></ul>" },
   "wifi": { t: "Wi-Fi", b: "<p>Deska se připojí k tvé domácí Wi-Fi, aby měla přesný čas a dala se ovládat z telefonu. Napiš název sítě a heslo stejně jako na mobilu.</p><p>Deska umí jen <b>2,4 GHz</b> síť (ne 5 GHz).</p>" },
   "mqtt": { t: "MQTT / Home Assistant", b: "<p>Volitelné. Pokud doma používáš Home Assistant, deska se do něj přes MQTT <b>sama ohlásí</b> se všemi čidly. Když nevíš, co to je, nech vypnuté.</p>" },
+  "capacity": { t: "Kapacita", b: "<p><b>Karty</b> a <b>velikost návrhu</b> jsou limity ESP OS (32 karet, 64 kB). <b>RAM</b> je pracovní paměť — tu nejvíc berou Bluetooth, Wi‑Fi a displej; když jí je málo, deska může spadnout. <b>Úložiště</b> drží návrh, žurnál a záznamy čidel.</p><p>Místo pro <b>program</b> (firmware) je jiná část paměti — velký návrh ho nezaplní.</p>" },
+  "storage": { t: "Proč jsou v desce dva programy", b: "<p>Při aktualizaci přes Wi‑Fi nejde přepsat program, který zrovna běží — deska z něj čte instrukce, a kdyby vypadl proud nebo Wi‑Fi uprostřed, nezbylo by nic, co by se dalo spustit.</p><p>Proto má flash <b>dvě místa na program</b>: nová verze se nahraje do druhého, zkontroluje se a teprve pak deska přepne. Když se něco pokazí, naběhne dál ta stará.</p><p>Když nahráváš jen kabelem, druhé místo je prázdné. Volba <b>Víc místa</b> ho dá úložišti pro záznamy čidel.</p>" },
   "ota": { t: "Aktualizace vzduchem (OTA)", b: "<p>Nový firmware nahraješ přes Wi-Fi, <b>bez kabelu</b>. Deska se po nahrání sama restartuje.</p>" },
   "panels": { t: "Panely (záložky plochy)", b: "<p>Když máš karet hodně, rozděl je do panelů — třeba „Akvárium“, „Skleník“, „Obývák“.</p>" },
   "wizard.pin": { t: "Proč vybírám pin?", b: "<p>Deska potřebuje vědět, <b>kam jsi drátek připojil</b>. Šedé piny už jsou obsazené nebo se na tuhle věc nehodí.</p>" },
@@ -6337,13 +6660,62 @@ function sensorFieldsV3(block) {
     numField(block, "offset", "Korekce (g)", "1", "-100000", "100000") +
     (HOST ? "" : '<button type="button" data-act="tare" data-id="' + esc(block.id) + '">⚖️ Vynulovat (tára)</button>') +
     '<div class="explain">⚖️ <b>Kalibrace:</b> 1) Prázdná váha → <b>Vynulovat</b>. 2) Polož něco, co váží známě (třeba 1 l vody = 1000 g). 3) Uprav „dílků na gram“, dokud karta neukáže správnou váhu. Čím větší číslo, tím menší váha.</div>';
-  if (s === "hcsr04") return numField(block, "offset", "Korekce (cm)", "0.1", "-50", "50") + '<p class="muted">Měří 2–400 cm. Pro hladinu: čidlo nahoru nad nádrž, měří vzdálenost k hladině (čím méně cm, tím víc vody).</p>';
+  if (s === "hcsr04") return numField(block, "offset", "Korekce (cm)", "0.1", "-50", "50") + '<p class="muted">Platí pro HC-SR04 i SRF05 (u SRF05 nech pin MODE nezapojený). Měří 2–400 cm. Pro hladinu: čidlo nahoru nad nádrž, měří vzdálenost k hladině (čím méně cm, tím víc vody).</p>';
   if (s === "encoder") return encoderFieldsHtml(block);
   if (s === "counter") return counterFieldsHtml(block);
   if (s === "ble") return bleFieldsHtml(block);
   if (s === "espnow") return espnowFieldsHtml(block);
   if (s === "flow") return numField(block, "scale", "Pulzů na litr", "1", "1", "100000") + '<p class="muted">YF-S201 ≈ 450, YF-B5 ≈ 660. Celkem proteklo: <b data-live="extra:' + esc(block.id) + '">—</b> l.</p>';
   return "";
+}
+/* ---------- Kapacita desky a rozdělení paměti ---------- */
+function capBar(label, used, total, text, warnAt) {
+  const pct = total > 0 ? Math.min(100, Math.round(used / total * 100)) : 0;
+  const warn = pct >= (warnAt || 85);
+  return '<div class="cap-row"><div class="cap-head"><span>' + label + "</span><span" + (warn ? ' class="cap-warn"' : "") + ">" + text + "</span></div>" +
+    '<div class="log-bar' + (warn ? " warn" : "") + '"><span style="width:' + pct + '%"></span></div></div>';
+}
+function capacityHtml() {
+  const n = config.blocks.length;
+  const bytes = new TextEncoder().encode(JSON.stringify(config)).length;
+  const logs = logTotalBytes(config), budget = logBudgetBytes(boardOf(config), config.storage);
+  const cap = !HOST && state && state.cap;
+  let h = "<h2>Kapacita" + helpDot("capacity") + "</h2>" +
+    capBar("Karty", n, MAX_BLOCKS, n + " z " + MAX_BLOCKS) +
+    capBar("Velikost návrhu", bytes, MAX_CONFIG_BYTES, fmtBytes(bytes) + " z " + fmtBytes(MAX_CONFIG_BYTES)) +
+    capBar("Záznamy čidel", logs, budget, fmtBytes(logs) + " z " + fmtBytes(budget), 95);
+  if (cap) {
+    const ramUsed = cap.heapTotal - cap.heap;
+    h += capBar("Paměť RAM", ramUsed, cap.heapTotal, "volno " + fmtBytes(cap.heap) + " (nejméně " + fmtBytes(cap.heapMin) + ")", 80) +
+      capBar("Úložiště desky", cap.fsUsed, cap.fsTotal, fmtBytes(cap.fsUsed) + " z " + fmtBytes(cap.fsTotal), 90);
+    if (cap.heapMin < 30000) {
+      h += '<p class="warn">Deska už byla blízko limitu RAM (nejméně ' + fmtBytes(cap.heapMin) + " volno). Pomůže ubrat Bluetooth čidla, displej nebo pár karet.</p>";
+    }
+    h += '<p class="muted">Program ESP OS zabírá ' + fmtBytes(cap.app) + " z " + fmtBytes(cap.appMax) + " — to je místo pro firmware, tvůj návrh se do něj nepočítá. " +
+      (cap.ota ? "Aktualizace přes Wi‑Fi: zapnuté." : "Aktualizace přes Wi‑Fi: vypnuté (rozdělení „víc místa“).") + "</p>";
+  } else if (!HOST) {
+    h += '<p class="muted">RAM a úložiště desky se načítají…</p>';
+  } else {
+    h += '<p class="muted">Volnou RAM a úložiště uvidíš v aplikaci na desce.</p>';
+  }
+  return h;
+}
+function storageHtml() {
+  const b = currentBoard();
+  const noota = config.storage === "noota";
+  const cap = !HOST && state && state.cap;
+  const actual = cap ? (cap.ota ? "" : "noota") : null;
+  const opt = (val, title, text) => '<button type="button" class="choice' + ((val === "noota") === noota ? " on" : "") + '" data-act="storage" data-val="' + val + '"><b>' + title + "</b><span>" + text + "</span></button>";
+  return "<h2>Rozdělení paměti" + helpDot("storage") + "</h2>" +
+    '<p class="muted">Flash desky (' + esc(b.flash) + ") má místo na <b>dva programy</b>: v jednom ESP OS běží, do druhého se při aktualizaci přes Wi‑Fi nahraje nová verze. " +
+    "Když aktualizace přes Wi‑Fi nepotřebuješ, druhé místo může dostat úložiště pro záznamy čidel.</p>" +
+    '<div class="choices storage-choices">' +
+    opt("ota", "Se zálohou programu", "Aktualizace přes Wi‑Fi. Úložiště " + fmtBytes(b.fsKB * 1024) + ".") +
+    opt("noota", "Víc místa", "Úložiště " + fmtBytes(b.fsKBNoOta * 1024) + ". Aktualizace jen kabelem přes USB.") +
+    "</div>" +
+    (noota ? '<p class="warn">Bez zálohy programu: nový firmware nahraješ jen kabelem na stránce <b>Nahrát do desky</b>. Rozdělení paměti se změní až při nahrání přes USB a záznamy čidel, které už v desce jsou, se při tom smažou (návrh se nahraje znovu).</p>' : "") +
+    (actual != null && actual !== (noota ? "noota" : "") ? '<p class="warn">Deska je teď nahraná ' + (actual ? "s rozdělením „víc místa“" : "se zálohou programu") +
+      ". Změna se projeví až po nahrání přes USB (stránka Nahrát do desky na nomix.cz).</p>" : "");
 }
 /* ---------- ESP-NOW: čidla z jiných desek ---------- */
 function espnowFieldsHtml(block) {
@@ -6789,7 +7161,7 @@ const LESSONS = [
     check: ["Najdu na své desce piny 3V3 a GND?", "Vidím vedle pinů vytištěná čísla?", "Vím, jaký čip mám (nápis na plechovém krytu)?"] },
   { id: "napajeni", icon: "🔋", title: "Napájení: 3V3, 5V a GND", pic: powerPic,
     text: ["Skoro každé čidlo má tři drátky: <b>+</b> (napájení), <b>−</b> (zem) a <b>signál</b> (data).",
-      "<b>3V3</b> = 3,3 voltu. Na něj patří většina čidel (VCC, VIN, +). <b>5V</b> = 5 voltů přímo z USB — potřebují ho jen některé moduly, třeba relé nebo ultrazvuk HC-SR04.",
+      "<b>3V3</b> = 3,3 voltu. Na něj patří většina čidel (VCC, VIN, +). <b>5V</b> = 5 voltů přímo z USB — potřebují ho jen některé moduly, třeba relé nebo ultrazvuk HC-SR04 / SRF05.",
       "<b>GND</b> (zem, mínus) musí být <b>společná</b>: zem čidla vždy spoj se zemí desky. Bez toho deska signál „neslyší“.",
       "Signál (DATA, OUT, SDA…) jde na <b>číslovaný pin</b>, který ti aplikace vybrala."],
     warn: ["Nikdy nespoj 5V s číslovaným pinem — piny desky snesou nejvýš 3,3 V.", "3V3 a GND se nesmí dotknout přímo (zkrat)."],
@@ -7279,7 +7651,7 @@ function paintHistory() {
 /* ---------- v3.3 Záznamy (logy) čidel ---------- */
 function logSpaceHtml(block) {
   const total = logTotalBytes(config);
-  const budget = logBudgetBytes(boardOf(config));
+  const budget = logBudgetBytes(boardOf(config), config.storage);
   const pct = Math.min(100, Math.round(total / budget * 100));
   const mine = logBytes(block);
   return '<div class="log-space"><div class="log-bar"><span style="width:' + pct + '%"></span></div>' +
@@ -7381,7 +7753,7 @@ function paintLog() {
 function logsOverviewHtml() {
   const list = config.blocks.filter(logOn);
   const total = logTotalBytes(config);
-  const budget = logBudgetBytes(boardOf(config));
+  const budget = logBudgetBytes(boardOf(config), config.storage);
   return "<h2>Záznamy (logy)" + helpDot("log") + "</h2>" +
     (list.length
       ? '<div class="log-space"><div class="log-bar"><span style="width:' + Math.min(100, Math.round(total / budget * 100)) + '%"></span></div></div>' +

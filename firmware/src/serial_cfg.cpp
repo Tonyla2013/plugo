@@ -3,10 +3,13 @@
 #include <Arduino.h>
 
 #include "app.h"
+#include <ArduinoJson.h>
+
 #include "board.h"
 #include "config.h"
 #include "ble_sensors.h"
 #include "espnow_link.h"
+#include "sensors.h"
 
 static const size_t CFG_LINE_MAX = 320;
 static const size_t CFG_MAX = 65536;  // stejný strop jako POST /api/config
@@ -90,7 +93,7 @@ static void handleLine(const String &l) {
   if (!l.startsWith("@CFG ")) return;
   String rest = l.substring(5);
   if (rest == "HELLO") {
-    reply(String("HELLO ") + ESP_OS_VERSION + " " + boardId() + " " + (gCfg.bakeId.length() ? gCfg.bakeId : "-") + " " + String((unsigned)gCfg.blocks.size()));
+    reply(String("HELLO ") + ESP_OS_VERSION + " " + boardId() + " " + (gCfg.bakeId.length() ? gCfg.bakeId : "-") + " " + String((unsigned)gCfg.blocks.size()) + (boardHasOtaSlot() ? " ota" : " noota"));
   } else if (rest.startsWith("BEGIN ")) {
     size_t n = (size_t)rest.substring(6).toInt();
     if (n == 0 || n > CFG_MAX) { reply("ERR velikost"); return; }
@@ -112,12 +115,46 @@ static void handleLine(const String &l) {
     finish(rest.substring(4));
   } else if (rest == "BLETEST") {
     reply("BLETEST " + bleSelfTest());
+  } else if (rest == "CAP") {
+    JsonDocument d;
+    boardCapacity(d.to<JsonObject>());
+    String j;
+    serializeJson(d, j);
+    reply("CAP " + j);
   } else if (rest == "ESPNOWTEST") {
     reply("ESPNOWTEST " + espnowSelfTest());
   } else if (rest == "ESPNOW") {
     reply("ESPNOW " + espnowJson());
   } else if (rest == "BLE") {
     reply("BLE " + bleSensorsJson());
+  } else if (rest == "GET") {
+    // Diagnostika: návrh v desce, heslo Wi‑Fi se nikdy neposílá.
+    JsonDocument d;
+    if (deserializeJson(d, configToJson(gCfg))) { reply("ERR json"); return; }
+    if (!d["wifi"]["password"].isNull()) d["wifi"]["password"] = String(gCfg.pass.length() ? "***" : "");
+    String j;
+    serializeJson(d, j);
+    reply("CFG " + j);
+  } else if (rest == "I2C") {
+    uint8_t found[24];
+    int sda = -1, scl = -1;
+    int n = sensorsI2cScan(-1, -1, found, 24, sda, scl);
+    String j = "{\"sda\":" + String(sda) + ",\"scl\":" + String(scl) + ",\"found\":[";
+    for (int i = 0; i < n; i++) { if (i) j += ","; j += String(found[i]); }
+    j += "]}";
+    reply("I2C " + (n < 0 ? String("{\"error\":\"sbernice neni nastavena\"}") : j));
+  } else if (rest.startsWith("I2C ")) {
+    int sp = rest.indexOf(' ', 4);
+    int sdaIn = rest.substring(4, sp).toInt();
+    int sclIn = sp > 0 ? rest.substring(sp + 1).toInt() : -1;
+    uint8_t found[24];
+    int lvS = -1, lvC = -1;
+    int n = sensorsI2cProbe(sdaIn, sclIn, found, 24, lvS, lvC);
+    if (n < 0) { reply("I2C {\"error\":\"spatne piny\"}"); return; }
+    String j = "{\"sda\":" + String(sdaIn) + ",\"scl\":" + String(sclIn) + ",\"idleSda\":" + String(lvS) + ",\"idleScl\":" + String(lvC) + ",\"found\":[";
+    for (int i = 0; i < n; i++) { if (i) j += ","; j += String(found[i]); }
+    j += "]}";
+    reply("I2C " + j);
   } else if (rest == "ABORT") {
     resetTransfer();
     reply("ABORTED");

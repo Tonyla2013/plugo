@@ -1,6 +1,6 @@
 // Testy funkcí ESP OS v3 (čidla, zapojení, verdikty, hledání I2C).
 import assert from "node:assert/strict";
-import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS, normBleAddr, needsPin, REMOTE_RE } from "./logic.mjs";
+import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS, normBleAddr, needsPin, REMOTE_RE, logBudgetBytes } from "./logic.mjs";
 
 const preset = (id) => JSON.parse(JSON.stringify(PRESETS.find((p) => p.id === id).block));
 const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "b" + i }, b)) });
@@ -190,3 +190,61 @@ console.log("ble ok");
   assert.ok(REMOTE_RE.test("7C:DF:A1:3B:90:14/a"));
 }
 console.log("espnow ok");
+
+// rozdělení „víc místa“ (bez zálohy programu): víc místa pro záznamy, neznámá hodnota se zahodí
+{
+  assert.ok(logBudgetBytes("esp32", "noota") > 10 * logBudgetBytes("esp32"));
+  assert.ok(logBudgetBytes("esp32s3", "noota") > 2 * logBudgetBytes("esp32s3"));
+  const c = { board: "esp32", storage: "jinak", blocks: [] };
+  assert.equal(validate(c), "");
+  assert.equal("storage" in c, false);
+  c.storage = "noota";
+  assert.equal(validate(c), "");
+  assert.equal(c.storage, "noota");
+}
+console.log("storage ok");
+
+// návrh displeje OLED: čas, datum, hodnota karty — pozice v bodech, velikost 1–4
+{
+  const c = cfg(preset("oled"), { kind: "temperature", name: "Venku", pin: 4 });
+  c.blocks[0].layout = { items: [{ type: "time", x: 4, y: 12, size: 4 }, { type: "date", x: 30, y: 52, size: 1, year: true }, { type: "value", id: "b1", x: 0, y: 0, size: 2 }] };
+  assert.equal(validate(c), "");
+  c.blocks[0].layout.items[0].size = 5;
+  assert.ok(/1 až 4/.test(validate(c)));
+  c.blocks[0].layout.items[0].size = 4;
+  c.blocks[0].layout.items[2].id = "nic";
+  assert.ok(/neexistuje/.test(validate(c)));
+  c.blocks[0].layout.items[2].id = "b1";
+  c.blocks[0].layout.items[1].x = 128;
+  assert.ok(/128 × 64/.test(validate(c)));
+}
+console.log("oled design ok");
+
+// Spínač „vypnout sám po“: odpočet od zapnutí, pak drží vypnuto, dokud se znovu nezapne
+{
+  const { clampAutoOffSec } = await import("./logic.mjs");
+  assert.equal(clampAutoOffSec(0), 0);
+  assert.equal(clampAutoOffSec(-5), 0);
+  assert.equal(clampAutoOffSec(999999), 86400);
+  const c = cfg({ kind: "digital_out", name: "Závlaha", pin: 5, on: true, autoOffSec: 5 });
+  assert.equal(validate(c), "");
+  const mem = {};
+  let o = evaluate(c, 0, 0, mem).b0;
+  assert.equal(o.output, true);
+  assert.equal(o.offIn, 5);
+  assert.equal(evaluate(c, 0, 3, mem).b0.offIn, 2);
+  o = evaluate(c, 0, 5, mem).b0;
+  assert.equal(o.output, false);
+  assert.equal(o.offs, 1);
+  assert.equal(evaluate(c, 0, 60, mem).b0.output, false, "drží vypnuto, i když je pořád „zapnuto“");
+  c.blocks[0].on = false;
+  assert.equal(evaluate(c, 0, 61, mem).b0.output, false);
+  c.blocks[0].on = true;
+  o = evaluate(c, 0, 62, mem).b0;
+  assert.equal(o.output, true, "nové zapnutí = nový odpočet");
+  assert.equal(o.offIn, 5);
+  // bez volby se nic nemění
+  const plain = cfg({ kind: "digital_out", name: "Světlo", pin: 5, on: true });
+  assert.equal(evaluate(plain, 0, 99999, {}).b0.output, true);
+  console.log("auto off ok");
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 
 /* v3.2 — PROFIL DESKY
  * Jeden firmware zdroj pro ESP32, ESP32-S2, ESP32-S3 a ESP32-C3. Co se liší podle čipu
@@ -16,6 +17,8 @@ bool boardRgbPinOk(int pin);    // barevná LED na desce (WS2812)
 int boardRgbDefault();          // výchozí pin barevné LED, −1 = deska ji nemá
 int boardLedcChannels();        // kolik je PWM kanálů (LEDC)
 String boardPinsText();         // „1–18, 21, 38–42, 47“ pro chybové hlášky
+bool boardHasOtaSlot();         // je druhé místo na program (aktualizace přes Wi‑Fi)? false = rozdělení „víc místa“
+void boardCapacity(JsonObject out);  // RAM, úložiště, program — pro ukazatel kapacity
 
 /* Rychlý zápis/čtení GPIO bez volání knihovny (bezpečné v přerušení). */
 #include "soc/gpio_reg.h"

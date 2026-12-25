@@ -768,6 +768,73 @@ static void paintLine(int page, const String &line) {
   for (int i = 0; text[i] && i < 21; i++) drawChar(i * 6, page, text[i]);
 }
 
+// ---- OLED návrhář: prvky s pozicí v pixelech a velikostí 1–4 ----
+static int foldText(const String &line, char *out, int maxLen) {
+  int n = 0;
+  for (unsigned i = 0; i < line.length() && n < maxLen;) {
+    uint8_t c = (uint8_t)line[i];
+    if (c < 128) {
+      if (c >= 'a' && c <= 'z') c = (uint8_t)(c - 32);
+      if (c == ',') c = '.';
+      out[n++] = glyphIndex((char)c) >= 0 ? (char)c : ' ';
+      i++;
+    } else if (i + 1 < line.length()) {
+      if (c == 0xC2 && (uint8_t)line[i + 1] == 0xB0) { i += 2; continue; }  // znak ° vynechat
+      char folded = foldChar(c, (uint8_t)line[i + 1]);
+      if (folded) out[n++] = folded;
+      i += 2;
+    } else i++;
+  }
+  out[n] = 0;
+  return n;
+}
+
+static inline void oledPx(int x, int y) {
+  if (x < 0 || x >= 128 || y < 0 || y >= 64) return;
+  fb[(y >> 3) * 128 + x] |= (uint8_t)(1 << (y & 7));
+}
+
+void sensorsOledClear() { memset(fb, 0, sizeof(fb)); }
+
+void sensorsOledText(int x, int y, int size, const String &text) {
+  if (size < 1) size = 1;
+  if (size > 4) size = 4;
+  char buf[48];
+  int n = foldText(text, buf, 47);
+  for (int i = 0; i < n; i++) {
+    int ix = glyphIndex(buf[i]);
+    if (ix < 0) continue;
+    int cx = x + i * 6 * size;
+    if (cx >= 128) break;
+    for (int col = 0; col < 5; col++) {
+      uint8_t bits = kGlyphs[ix][col];
+      for (int row = 0; row < 8; row++) {
+        if (!(bits & (1 << row))) continue;
+        for (int dx = 0; dx < size; dx++)
+          for (int dy = 0; dy < size; dy++) oledPx(cx + col * size + dx, y + row * size + dy);
+      }
+    }
+  }
+}
+
+void sensorsOledFlush(const Block &disp) {
+  if (!oledOk || disp.source != "ssd1306") return;
+  for (int page = 0; page < 8; page++) {
+    oledCmd(0xB0 + page);
+    oledCmd(0x00);
+    oledCmd(0x10);
+    for (int col = 0; col < 128; col += 16) {
+      Wire.beginTransmission(oledAddr);
+      Wire.write(0x40);
+      for (int i = 0; i < 16; i++) Wire.write(fb[page * 128 + col + i]);
+      if (Wire.endTransmission() != 0) {
+        oledOk = false;
+        return;
+      }
+    }
+  }
+}
+
 static uint8_t bcd(uint8_t v) { return (uint8_t)(((v >> 4) * 10) + (v & 0x0F)); }
 
 static bool readDs3231(int &sod) {
@@ -1023,6 +1090,34 @@ int sensorsI2cScan(int sda, int scl, uint8_t *out, int maxOut, int &usedSda, int
     Wire.end();
     pinMode(sda, INPUT);
     pinMode(scl, INPUT);
+  }
+  return n;
+}
+
+// Diagnostika přes sériovou linku: sken na libovolných pinech (i když je sběrnice nastavená jinak)
+// a klidové úrovně SDA/SCL bez vnitřních pull-upů — modul s napájením je drží na 1.
+int sensorsI2cProbe(int sda, int scl, uint8_t *out, int maxOut, int &lvSda, int &lvScl) {
+  if (sda < 0 || scl < 0 || sda == scl) return -1;
+  bool had = wireOk;
+  Wire.end();
+  pinMode(sda, INPUT);
+  pinMode(scl, INPUT);
+  delay(2);
+  lvSda = digitalRead(sda);
+  lvScl = digitalRead(scl);
+  Wire.begin(sda, scl);
+  Wire.setClock(100000);
+  int n = 0;
+  for (uint8_t a = 0x03; a <= 0x77 && n < maxOut; a++) {
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() == 0) out[n++] = a;
+  }
+  Wire.end();
+  pinMode(sda, INPUT);
+  pinMode(scl, INPUT);
+  if (had) {
+    i2cRestore();
+    bindOled();
   }
   return n;
 }

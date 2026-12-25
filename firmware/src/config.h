@@ -202,6 +202,8 @@ struct Block {
   int stepCount;     // krokový motor: kroků na celou dráhu (0→100 %)
   float accel;       // krokový motor: zrychlení (kroků/s²); speed = max kroků/s
   int pulseMs;       // spínač: >0 = impulz (cvaknutí) této délky místo trvalého zapnutí
+  int autoOffSec;    // spínač: >0 = po zapnutí se sám vypne za N s (1 s až 24 h)
+  String also;       // čidlo: karta ukazuje i hodnotu tohoto čidla (jen pro editor)
   int logEvery;      // v3.3 čidlo: ukládat záznam každých N s (0 = neukládat)
   int logKeep;       // v3.3 čidlo: držet záznam N dní (starší se přepisují)
   String layoutJson;
@@ -225,6 +227,7 @@ struct AppConfig {
   String mqttUser;
   String mqttPass;
   String mqttPrefix;
+  String storage;      // „noota“ = návrh chce rozdělení bez zálohy programu (víc místa); jen pro instalátor a editor
   bool espnowShare;    // posílat hodnoty čidel jiným deskám přes ESP-NOW
   String espnowName;   // jméno desky pro ostatní (prázdné = ESP-OS-XXXX)
   String espnowGroup;  // skupina: desky s jinou skupinou se navzájem ignorují

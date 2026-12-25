@@ -10,6 +10,7 @@ $firmware = Join-Path $root "firmware"
 $dests = @((Join-Path $root "host\public\firmware"), (Join-Path $root "Hosting\espos\firmware"))
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 $bootApp = "$env:USERPROFILE\.platformio\packages\framework-arduinoespressif32\tools\partitions\boot_app0.bin"
+$genPart = "$env:USERPROFILE\.platformio\packages\framework-arduinoespressif32\tools\gen_esp32part.py"
 
 if (-not (Test-Path $pio)) {
   Write-Error "PlatformIO nenalezeno: $pio"
@@ -17,10 +18,11 @@ if (-not (Test-Path $pio)) {
 
 # prostředí PlatformIO, rodina čipu, kde začíná zavaděč
 $boards = @(
-  @{ env = "esp32s3"; chip = "ESP32-S3"; boot = "0x0" },
-  @{ env = "esp32";   chip = "ESP32";    boot = "0x1000" },
-  @{ env = "esp32s2"; chip = "ESP32-S2"; boot = "0x1000" },
-  @{ env = "esp32c3"; chip = "ESP32-C3"; boot = "0x0" }
+# noota = rozdělení „víc místa“ (jeden program, bez OTA), fsKB = kolik pak má úložiště
+  @{ env = "esp32s3"; chip = "ESP32-S3"; boot = "0x0";    noota = "partitions_noota.csv";     fsKB = 4864 },
+  @{ env = "esp32";   chip = "ESP32";    boot = "0x1000"; noota = "partitions_4mb_noota.csv"; fsKB = 2112 },
+  @{ env = "esp32s2"; chip = "ESP32-S2"; boot = "0x1000"; noota = "partitions_4mb_noota.csv"; fsKB = 2112 },
+  @{ env = "esp32c3"; chip = "ESP32-C3"; boot = "0x0";    noota = "partitions_4mb_noota.csv"; fsKB = 2112 }
 )
 
 $oldBake = $env:ESP_OS_BAKE
@@ -52,6 +54,8 @@ foreach ($b in $boards) {
       Copy-Item -Force $src (Join-Path $out $name)
     }
     Copy-Item -Force $bootApp (Join-Path $out "boot_app0.bin")
+    & py -3 $genPart -q (Join-Path $firmware $b.noota) (Join-Path $out "partitions_noota.bin")
+    if ($LASTEXITCODE -ne 0) { Write-Error "Rozdělení $($b.noota) nejde vytvořit." }
   }
   $builds += [ordered]@{
     chipFamily = $b.chip
@@ -61,6 +65,8 @@ foreach ($b in $boards) {
       [ordered]@{ path = "$($b.env)/boot_app0.bin"; offset = 0xe000 },
       [ordered]@{ path = "$($b.env)/firmware.bin"; offset = 0x10000 }
     )
+    # instalátor na nomix.cz: při volbě „víc místa“ nahraje místo partitions.bin tohle
+    noOta = [ordered]@{ path = "$($b.env)/partitions_noota.bin"; offset = 0x8000; fsKB = $b.fsKB }
   }
 }
 

@@ -684,7 +684,33 @@ static void pwmFadeTick(const Block &b) {
   writePwmImmediate(pin, v, b.invert);
 }
 
+// Spínač „vypnout sám po“: odpočet od zapnutí; po něm drží vypnuto, dokud „zapni“ nepřijde znovu.
+struct AutoOffMem {
+  String id;
+  bool prev = false;
+  bool expired = false;
+  uint32_t at = 0;
+  uint16_t offs = 0;
+};
+static AutoOffMem autoOffs[16];
+
+static AutoOffMem *autoOffOf(const String &id, bool create) {
+  for (auto &m : autoOffs) if (m.id.length() && m.id == id) return &m;
+  if (!create) return nullptr;
+  for (auto &m : autoOffs) {
+    if (m.id.length()) continue;
+    m = AutoOffMem();
+    m.id = id;
+    return &m;
+  }
+  return nullptr;
+}
+
 static void writeDigOut(const Block &b, bool logicalOn) {
+  if (b.autoOffSec > 0 && logicalOn) {
+    AutoOffMem *m = autoOffOf(b.id, false);
+    if (m && m->expired) logicalOn = false;  // čas vypršel — automatizace ho nesmí znovu sepnout
+  }
   if (b.expanderId.length()) {
     const Block *exp = findBlock(b.expanderId);
     if (exp && exp->kind == Kind::I2cExpander) {
@@ -1465,6 +1491,35 @@ void engineBegin() {
   engineNoteConfig();
 }
 
+static void autoOffTick(uint32_t now) {
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::DigitalOut || b.pulseMs > 0 || b.autoOffSec <= 0) continue;
+    Live *lv = liveById(b.id);
+    if (!lv) continue;
+    AutoOffMem *m = autoOffOf(b.id, true);
+    if (!m) continue;
+    bool req = lv->output;
+    if (req && !m->prev) {
+      m->at = now;
+      m->expired = false;
+    }
+    if (!req) m->expired = false;
+    if (req && !m->expired && now - m->at >= (uint32_t)b.autoOffSec * 1000UL) {
+      m->expired = true;
+      m->offs++;
+      if (b.on) {
+        b.on = false;  // ruční zapnutí se vrátí do „vypnuto“ a uloží se
+        requestSave();
+      }
+    }
+    m->prev = req;
+    if (m->expired) {
+      lv->output = false;
+      writeDigOut(b, false);
+    }
+  }
+}
+
 void engineTick() {
   uint32_t now = millis();
   pollBuses(now);
@@ -1662,6 +1717,7 @@ void engineTick() {
     lives[i].valid = count > 0;
   }
   applyRules();
+  autoOffTick(now);
   motionTick(now);
   buzzTick(now);
   // v3: zprávy na mobil — po vyhodnocení automatizací
@@ -1780,7 +1836,65 @@ void engineTick() {
       lines[count++] = "ESP OS";
       lines[count++] = "Bez OLED";
     }
-    if (oled) {
+    bool designed = false;
+    if (oled && oled->source == "ssd1306" && oled->layoutJson.indexOf("\"items\"") >= 0) {
+      // v3.3 návrhář displeje: {items:[{type,id,text,x,y,size,sec,unit,year}]} — x/y v pixelech.
+      JsonDocument doc;
+      if (!deserializeJson(doc, oled->layoutJson)) {
+        JsonArray items = doc["items"].as<JsonArray>();
+        if (!items.isNull()) {
+          designed = true;
+          sensorsOledClear();
+          int sod = engineSecondOfDay();
+          for (JsonObject w : items) {
+            const char *type = w["type"] | "text";
+            String t;
+            if (!strcmp(type, "time")) {
+              if (sod < 0) t = (w["sec"] | false) ? "--:--:--" : "--:--";
+              else {
+                char buf[12];
+                if (w["sec"] | false) snprintf(buf, sizeof buf, "%02d:%02d:%02d", sod / 3600, (sod / 60) % 60, sod % 60);
+                else snprintf(buf, sizeof buf, "%02d:%02d", sod / 3600, (sod / 60) % 60);
+                t = buf;
+              }
+            } else if (!strcmp(type, "date")) {
+              bool year = w["year"] | false;
+              if (ntpReady()) {
+                time_t nowT = time(nullptr);
+                struct tm ti;
+                localtime_r(&nowT, &ti);
+                char buf[16];
+                if (year) snprintf(buf, sizeof buf, "%d.%d.%d", ti.tm_mday, ti.tm_mon + 1, ti.tm_year + 1900);
+                else snprintf(buf, sizeof buf, "%d.%d.", ti.tm_mday, ti.tm_mon + 1);
+                t = buf;
+              } else t = year ? "--.--.----" : "--.--.";
+            } else if (!strcmp(type, "value") || !strcmp(type, "name")) {
+              const char *bid = w["id"] | "";
+              const Block *src = findBlock(bid);
+              Live *lv = liveById(bid);
+              if (!src) t = "?";
+              else if (!strcmp(type, "name")) t = src->name;
+              else if (!lv) t = "--";
+              else if (src->kind == Kind::Temperature || src->kind == Kind::Sensor || src->kind == Kind::AnalogChannel) {
+                t = lv->valid ? String(lv->temp, (int)(w["dec"] | 1)) : String("--");
+                if (lv->valid && (w["unit"] | true)) t += sensorUnit(*src);
+              } else if (src->kind == Kind::PwmCurve || src->kind == Kind::PwmMap || src->kind == Kind::PwmGroup) {
+                t = String(lv->out, 0) + "%";
+              } else if (src->kind == Kind::Thermostat) {
+                t = lv->valid ? String(lv->temp, 1) + "C" : String("--");
+              } else {
+                t = lv->output ? "ON" : "OFF";
+              }
+            } else {
+              t = w["text"] | "";
+            }
+            sensorsOledText(w["x"] | 0, w["y"] | 0, w["size"] | 1, t);
+          }
+          sensorsOledFlush(*oled);
+        }
+      }
+    }
+    if (oled && !designed) {
       if (oled->layoutJson.length() && oled->source == "ssd1306") {
         JsonDocument doc;
         if (!deserializeJson(doc, oled->layoutJson)) {
@@ -2007,6 +2121,17 @@ void engineWriteState(JsonObject blocks) {
     }
     if (lv.flags & HasOutput) o["output"] = lv.output;
     const Block *src = findBlock(lv.id);
+    if (src && src->kind == Kind::DigitalOut && src->autoOffSec > 0 && src->pulseMs <= 0) {
+      AutoOffMem *am = autoOffOf(lv.id, false);
+      if (am) {
+        o["offs"] = am->offs;
+        if (lv.output && !am->expired) {
+          uint32_t gone = millis() - am->at;
+          uint32_t total = (uint32_t)src->autoOffSec * 1000UL;
+          o["offIn"] = gone >= total ? 0 : (total - gone + 999) / 1000;
+        }
+      }
+    }
     if (src && src->kind == Kind::Rule) o["valid"] = lv.valid;
     if (src && src->kind == Kind::Notify) {
       o["sent"] = notifySentCount(lv.id);

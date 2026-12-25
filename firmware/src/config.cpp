@@ -75,6 +75,7 @@ Block::Block()
       stepCount(3200),
       accel(1600),
       pulseMs(0),
+      autoOffSec(0),
       logEvery(0),
       logKeep(7) {}
 
@@ -476,6 +477,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     next.mqttPass = cleanText(doc["mqtt"]["password"] | "", 64);
     next.mqttPrefix = cleanText(doc["mqtt"]["prefix"] | "esp_os", 32);
   }
+  next.storage = String(doc["storage"] | "") == "noota" ? "noota" : "";
   next.espnowShare = false;
   next.espnowName = "";
   next.espnowGroup = "";
@@ -759,7 +761,10 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     if (b.kind == Kind::DigitalOut) {
       int pm = item["pulseMs"] | 0;
       b.pulseMs = pm <= 0 ? 0 : (pm < 100 ? 100 : (pm > 60000 ? 60000 : pm));
+      long ao = item["autoOffSec"] | 0L;
+      b.autoOffSec = (ao <= 0 || b.pulseMs > 0) ? 0 : (ao > 86400 ? 86400 : (int)ao);
     }
+    if (b.kind == Kind::Sensor || b.kind == Kind::Temperature) b.also = String((const char *)(item["also"] | ""));
     if (b.kind == Kind::Sensor || b.kind == Kind::Temperature || b.kind == Kind::AnalogChannel) {
       // v3.3 záznam: jen nabízené hodnoty (stejné jako LOG_EVERY / LOG_KEEP v logic.mjs)
       static const int kEvery[] = {60, 300, 600, 900, 1800, 3600};
@@ -1277,6 +1282,7 @@ String configToJson(const AppConfig &cfg) {
   mqtt["user"] = cfg.mqttUser;
   mqtt["password"] = cfg.mqttPass;
   mqtt["prefix"] = cfg.mqttPrefix.length() ? cfg.mqttPrefix : "esp_os";
+  if (cfg.storage.length()) doc["storage"] = cfg.storage;
   JsonObject en = doc["espnow"].to<JsonObject>();
   en["share"] = cfg.espnowShare;
   en["name"] = cfg.espnowName;
@@ -1398,6 +1404,8 @@ String configToJson(const AppConfig &cfg) {
       o["on"] = b.on;
     }
     if (b.kind == Kind::DigitalOut && b.pulseMs > 0) o["pulseMs"] = b.pulseMs;
+    if (b.kind == Kind::DigitalOut && b.autoOffSec > 0) o["autoOffSec"] = b.autoOffSec;
+    if (b.also.length()) o["also"] = b.also;
     if (b.logEvery > 0) {
       o["logEvery"] = b.logEvery;
       o["logKeep"] = b.logKeep;

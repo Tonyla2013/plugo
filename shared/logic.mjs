@@ -9,7 +9,7 @@ export const CURVE_H = 300;
  * stránka v desce použije čip, na kterém běží. */
 export const BOARDS = {
   esp32s3: {
-    name: "ESP32-S3", env: "esp32s3", fsKB: 1600, chipFamily: "ESP32-S3", flash: "8 MB",
+    name: "ESP32-S3", env: "esp32s3", fsKB: 1600, fsKBNoOta: 4864, chipFamily: "ESP32-S3", flash: "8 MB",
     boards: "DevKitC-1, N16R8 a klony",
     pins: [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47],
     inputOnly: [], analog: [1, 2, 4, 5, 6, 7, 8, 9, 10], rgb: [48, 38], i2c: [8, 9], ledc: 8,
@@ -17,7 +17,7 @@ export const BOARDS = {
     rgbNames: { 48: "GPIO 48 — DevKitC-1 v1.0 / klony", 38: "GPIO 38 — DevKitC-1 v1.1" }
   },
   esp32: {
-    name: "ESP32 (klasická)", env: "esp32", fsKB: 192, chipFamily: "ESP32", flash: "4 MB",
+    name: "ESP32 (klasická)", env: "esp32", fsKB: 192, fsKBNoOta: 2112, chipFamily: "ESP32", flash: "4 MB",
     boards: "ESP32-WROOM-32, DevKit V1 (30/38 pinů), NodeMCU-32S",
     pins: [2, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39],
     inputOnly: [34, 35, 36, 39], analog: [32, 33, 34, 35, 36, 39], rgb: [], i2c: [21, 22], ledc: 16,
@@ -25,7 +25,7 @@ export const BOARDS = {
     rgbNames: {}
   },
   esp32s2: {
-    name: "ESP32-S2", env: "esp32s2", fsKB: 192, chipFamily: "ESP32-S2", flash: "4 MB",
+    name: "ESP32-S2", env: "esp32s2", fsKB: 192, fsKBNoOta: 2112, chipFamily: "ESP32-S2", flash: "4 MB",
     boards: "Lolin/Wemos S2 mini, Saola-1 (bez Bluetooth)",
     pins: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42],
     inputOnly: [], analog: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], rgb: [18], i2c: [33, 35], ledc: 8,
@@ -33,7 +33,7 @@ export const BOARDS = {
     rgbNames: { 18: "GPIO 18 — Saola-1" }
   },
   esp32c3: {
-    name: "ESP32-C3", env: "esp32c3", fsKB: 192, chipFamily: "ESP32-C3", flash: "4 MB",
+    name: "ESP32-C3", env: "esp32c3", fsKB: 192, fsKBNoOta: 2112, chipFamily: "ESP32-C3", flash: "4 MB",
     boards: "SuperMini, XIAO ESP32C3, DevKitM-1",
     pins: [0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21],
     inputOnly: [], analog: [0, 1, 2, 3, 4], rgb: [8], i2c: [4, 5], ledc: 6,
@@ -64,10 +64,15 @@ export function logBytes(b) {
 }
 export function logTotalBytes(config) { return ((config && config.blocks) || []).reduce((a, b) => a + logBytes(b), 0); }
 /** Kolik místa smí logy zabrat: 70 % souborového systému (zbytek nastavení, žurnál, dávkovač). */
-export function logBudgetBytes(boardId) {
+/** Místo pro záznamy. storage „noota“ = rozdělení bez zálohy programu → úložiště dostane i místo druhého programu. */
+export function logBudgetBytes(boardId, storage) {
   const b = BOARDS[boardId] || BOARDS[DEFAULT_BOARD];
-  return Math.floor(b.fsKB * 1024 * 0.7 / FS_BLOCK) * FS_BLOCK;
+  const kb = storage === "noota" ? b.fsKBNoOta : b.fsKB;
+  return Math.floor(kb * 1024 * 0.7 / FS_BLOCK) * FS_BLOCK;
 }
+/** Limity návrhu (stejné jako ve firmwaru: 32 karet v enginu, návrh max 64 kB přes web i USB). */
+export const MAX_BLOCKS = 32;
+export const MAX_CONFIG_BYTES = 65536;
 export function fmtBytes(n) {
   if (n < 1024) return n + " B";
   if (n < 1024 * 1024) return Math.round(n / 1024) + " kB";
@@ -364,6 +369,11 @@ export function isPulseOut(block) { return !!block && block.kind === "digital_ou
 export function clampPulseMs(ms) {
   const v = Math.round(Number(ms) || 0);
   return v <= 0 ? 0 : Math.min(60000, Math.max(100, v));
+}
+/** Spínač „vypnout sám po“: 0 = drží, dokud ho nevypneš; jinak 1 s až 24 h (jako firmware). */
+export function clampAutoOffSec(s) {
+  const v = Math.round(Number(s) || 0);
+  return v <= 0 ? 0 : Math.min(86400, Math.max(1, v));
 }
 /** Roleta: doba jízdy 2–300 s, poloha 0–100 % (0 = zavřeno). */
 export function normalizeCover(b) {
@@ -801,6 +811,11 @@ export const PRESETS = [
   {
     id: "hcsr04", group: "Čidla", name: "Ultrazvuk HC-SR04",
     text: "Vzdálenost 2–400 cm — hladina v nádrži, parkování. Trig + Echo.",
+    block: sensorBlock("Vzdálenost", "hcsr04", 17, { pin2: 18 })
+  },
+  {
+    id: "srf05", group: "Čidla", name: "Ultrazvuk SRF05",
+    text: "Vzdálenost 3–400 cm, přesnější než HC-SR04. Trig + Echo, pin MODE (OUT) nech nezapojený.",
     block: sensorBlock("Vzdálenost", "hcsr04", 17, { pin2: 18 })
   },
   {
@@ -1290,7 +1305,7 @@ export const SENSOR_SPECS = {
   soil: { name: "Vlhkost půdy (kapacitní)", what: "Zapíchneš do květináče a víš, kdy zalít.", bus: "analog", wires: W.analog, notes: ["Kupuj „capacitive soil moisture v1.2“ — nekoroduje.", "Kalibrace: změř napětí na suchu a ve sklenici vody."], metrics: { value: { unit: "%", label: "Vlhkost půdy", min: 0, max: 100, step: 1, def: 30, def2: 60 } } },
   mq: { name: "Plyn / kouř (MQ-2, MQ-135)", what: "Ucítí kouř, plyn nebo zkažený vzduch. Ukazuje relativní míru.", bus: "analog", wires: [{ label: "VCC", to: "5V", color: "#e5484d" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "AO", to: "pin", color: "#b57bff", note: "přes dělič 10k/20k" }], notes: ["Po zapnutí se 1–2 minuty nahřívá, hodnoty jsou zprvu vyšší.", "Není to certifikovaný detektor — chraň život skutečným hlásičem."], metrics: { value: { unit: "%", label: "Znečištění", min: 0, max: 100, step: 1, def: 30, def2: 60 } } },
   hx711: { name: "Váha (HX711 + tenzometr)", what: "Zváží krmivo, pelety, kanystr, včelí úl…", bus: "dual", wires: W.hx711, notes: ["Tenzometr (4 drátky) jde do svorek E+, E−, A+, A− na modulu HX711.", "Po zapojení stiskni „Vynulovat (tára)“ s prázdnou váhou, pak polož známé závaží a nastav násobič."], metrics: { value: { unit: "g", label: "Hmotnost", min: -100000, max: 200000, step: 1, def: 500, def2: 1000 } } },
-  hcsr04: { name: "Ultrazvukový dálkoměr (HC-SR04)", what: "Levně změří vzdálenost — např. hladinu v nádrži.", bus: "dual", wires: W.hcsr04, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 30, def2: 100 } } },
+  hcsr04: { name: "Ultrazvukový dálkoměr (HC-SR04 / SRF05)", what: "Levně změří vzdálenost — např. hladinu v nádrži.", bus: "dual", wires: W.hcsr04, notes: ["SRF05 má 5 pinů: VCC, Trig, Echo, MODE (OUT) a GND. Pin MODE (OUT) nech nezapojený — pak pracuje stejně jako HC-SR04."], metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 30, def2: 100 } } },
   encoder: { name: "Otočný knoflík (KY-040)", what: "Točením nastavíš číslo — jas lampy, cílovou teplotu, rychlost motoru. Stiskem zapneš / vypneš.", bus: "dual", wires: W.encoder, notes: ["Modul KY-040 má vlastní pull-up odpory, holý enkodér zapoj mezi piny a GND (deska si zapne vnitřní pull-up).", "Točí se obráceně? Prohoď CLK a DT, nebo zaškrtni „Obrátit směr“."], metrics: { value: { unit: "", label: "Hodnota", min: -100000, max: 100000, step: 1, def: 50, def2: 80 } } },
   counter: { name: "Čítač pulzů", what: "Počítá impulzy — elektroměr (S0), vodoměr, anemometr, srážkoměr, otáčky.", bus: "pulse", wires: W.counter, notes: ["Elektroměr S0: S0+ na pin, S0− na GND. Vodoměr s jazýčkem: kontakt mezi pin a GND.", "Počet „celkem“ se počítá od zapnutí desky."], metrics: { min: { unit: "/min", label: "Za minutu", min: 0, max: 100000, step: 0.01, def: 1, def2: 10 }, hour: { unit: "/h", label: "Za hodinu", min: 0, max: 1000000, step: 0.01, def: 1, def2: 3 }, total: { unit: "", label: "Celkem", min: 0, max: 10000000, step: 0.01, def: 10, def2: 100 } } },
   ble: { name: "Bluetooth teploměr (BLE)", what: "Bezdrátový teploměr a vlhkoměr na baterku — žádné dráty, deska jen poslouchá, co vysílá.", bus: "ble", wires: [],
@@ -2109,7 +2124,7 @@ export function sourceLabel(block) {
     soil: "Půda",
     mq: "MQ plyn",
     hx711: "HX711",
-    hcsr04: "HC-SR04",
+    hcsr04: "HC-SR04 / SRF05",
     flow: "Průtok",
     ssd1306: "OLED"
   };
@@ -2238,6 +2253,7 @@ export function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
   setBoard(boardOf(config));
+  if (config.storage === "noota") config.storage = "noota"; else delete config.storage;
   if (config.espnow != null) {
     const e = config.espnow;
     if (typeof e !== "object") return "Nastavení ESP-NOW je poškozené.";
@@ -2247,7 +2263,7 @@ export function validate(config) {
   }
   for (const b of config.blocks) normalizeLog(b);
   {
-    const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config));
+    const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config), config.storage);
     if (need > have) return "Záznamy (logy) se nevejdou do paměti desky: potřebují " + fmtBytes(need) + ", pro záznamy je " + fmtBytes(have) + ". Zkrať dobu uchování nebo prodluž interval.";
   }
   const kinds = new Set([
@@ -2331,7 +2347,10 @@ export function validate(config) {
     if (b.kind === "stepper") normalizeStepper(b);
     if (b.kind === "sensor" && b.source === "encoder") normalizeEncoder(b);
     if (b.kind === "sensor" && b.source === "counter") normalizeCounter(b);
-    if (b.kind === "digital_out") { if (clampPulseMs(b.pulseMs)) b.pulseMs = clampPulseMs(b.pulseMs); else delete b.pulseMs; }
+    if (b.kind === "digital_out") {
+      if (clampPulseMs(b.pulseMs)) b.pulseMs = clampPulseMs(b.pulseMs); else delete b.pulseMs;
+      if (clampAutoOffSec(b.autoOffSec) && !b.pulseMs) b.autoOffSec = clampAutoOffSec(b.autoOffSec); else delete b.autoOffSec;
+    }
     if (b.kind === "pwm_curve" || b.kind === "pwm_map") {
       b.fadeMs = Math.round(clamp(Number(b.fadeMs) || 0, 0, 600000));
       b.fadeStep = Math.round(clamp(Number(b.fadeStep) || 0, 0, 100));
@@ -2416,6 +2435,12 @@ export function validate(config) {
         }
       }
     }
+    if (b.also != null && b.also !== "") {
+      const o = config.blocks.find((x) => x.id === b.also);
+      if (!(b.kind === "sensor" || b.kind === "temperature") || !o || o.id === b.id || !(o.kind === "sensor" || o.kind === "temperature")) {
+        return "„" + b.name + "“ má v kartě ukazovat čidlo, které neexistuje.";
+      }
+    }
     if (b.kind === "display") {
       const members = Array.isArray(b.members) ? b.members : [];
       if (members.length > 12) return "Displej má nejvýše 12 řádků.";
@@ -2423,6 +2448,21 @@ export function validate(config) {
       for (const mid of members) {
         const m = config.blocks.find((x) => x.id === mid);
         if (!m || !ok.has(m.kind)) return "OLED má neplatný řádek.";
+      }
+      const lay = b.layout;
+      if (lay && !Array.isArray(lay) && Array.isArray(lay.items)) {
+        if (lay.items.length > 16) return "Návrh displeje má nejvýše 16 prvků.";
+        const types = new Set(["time", "date", "value", "name", "text"]);
+        for (const it of lay.items) {
+          if (!it || !types.has(it.type)) return "Návrh displeje má neznámý prvek.";
+          const x = Number(it.x), y = Number(it.y), size = Number(it.size || 1);
+          if (!Number.isInteger(x) || x < 0 || x > 127 || !Number.isInteger(y) || y < 0 || y > 63) return "Prvek displeje je mimo plochu 128 × 64.";
+          if (!Number.isInteger(size) || size < 1 || size > 4) return "Velikost prvku displeje je 1 až 4.";
+          if ((it.type === "value" || it.type === "name") && !config.blocks.some((x2) => x2.id === it.id && x2.id !== b.id)) {
+            return "Prvek displeje ukazuje kartu, která neexistuje.";
+          }
+          if (it.type === "text" && String(it.text || "").length > 40) return "Text na displeji má nejvýše 40 znaků.";
+        }
       }
     }
   }
@@ -2618,6 +2658,7 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
     }
   }
   applyRules(config, out, memory, secondOfDay, simSeconds);
+  autoOffSim(config, out, memory, simSeconds);
   motionSim(config, out, memory, simSeconds);
   pulseSim(config, out, memory, simSeconds);
   buzzSim(config, out, memory, simSeconds);
@@ -2640,6 +2681,28 @@ function buzzSim(config, out, memory, simSeconds) {
     } else if (req && !m.prev) { m.playing = true; m.start = now; }
     m.prev = req;
     lv.output = buzzSounding(b, m, now);
+  }
+}
+
+/** Spínač s „vypnout sám po“ (jako engine.cpp): odpočet běží od zapnutí, po něm výstup vypne
+ *  a drží vypnuto, dokud „zapni“ (ručně nebo automatizací) nepřijde znovu. offs = kolikrát už vypnul. */
+function autoOffSim(config, out, memory, simSeconds) {
+  if (!memory) return;
+  const now = Number(simSeconds) || 0;
+  for (const b of config.blocks) {
+    if (b.kind !== "digital_out" || isPulseOut(b)) continue;
+    const sec = clampAutoOffSec(b.autoOffSec);
+    const lv = out[b.id];
+    if (!sec || !lv) continue;
+    const m = memory["ao:" + b.id] || (memory["ao:" + b.id] = { prev: false, at: 0, expired: false, offs: 0 });
+    const req = !!lv.output;
+    if (req && !m.prev) { m.at = now; m.expired = false; }
+    if (!req) m.expired = false;
+    if (req && !m.expired && now - m.at >= sec) { m.expired = true; m.offs++; }
+    m.prev = req;
+    if (m.expired) lv.output = false;
+    else if (req) lv.offIn = Math.max(0, Math.ceil(sec - (now - m.at)));
+    lv.offs = m.offs;
   }
 }
 

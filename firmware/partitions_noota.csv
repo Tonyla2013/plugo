@@ -1,0 +1,8 @@
+# ESP OS — ESP32-S3 (8 MB) „víc místa“: jen jeden program, bez aktualizací přes Wi‑Fi (OTA).
+# Místo druhého programu dostane úložiště (návrh + záznamy čidel): 4,75 MB místo 1,6 MB.
+# Program zůstává na stejném místě a má stejnou velikost jako v partitions.csv — firmware je tentýž.
+# Name,   Type, SubType, Offset,   Size,    Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+app0,     app,  ota_0,   0x10000,  0x330000,
+spiffs,   data, spiffs,  0x340000, 0x4C0000,

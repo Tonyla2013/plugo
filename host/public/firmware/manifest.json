@@ -22,7 +22,12 @@
                                          "path":  "esp32s3/firmware.bin",
                                          "offset":  65536
                                      }
-                                 ]
+                                 ],
+                       "noOta":  {
+                                     "path":  "esp32s3/partitions_noota.bin",
+                                     "offset":  32768,
+                                     "fsKB":  4864
+                                 }
                    },
                    {
                        "chipFamily":  "ESP32",
@@ -43,7 +48,12 @@
                                          "path":  "esp32/firmware.bin",
                                          "offset":  65536
                                      }
-                                 ]
+                                 ],
+                       "noOta":  {
+                                     "path":  "esp32/partitions_noota.bin",
+                                     "offset":  32768,
+                                     "fsKB":  2112
+                                 }
                    },
                    {
                        "chipFamily":  "ESP32-S2",
@@ -64,7 +74,12 @@
                                          "path":  "esp32s2/firmware.bin",
                                          "offset":  65536
                                      }
-                                 ]
+                                 ],
+                       "noOta":  {
+                                     "path":  "esp32s2/partitions_noota.bin",
+                                     "offset":  32768,
+                                     "fsKB":  2112
+                                 }
                    },
                    {
                        "chipFamily":  "ESP32-C3",
@@ -85,7 +100,12 @@
                                          "path":  "esp32c3/firmware.bin",
                                          "offset":  65536
                                      }
-                                 ]
+                                 ],
+                       "noOta":  {
+                                     "path":  "esp32c3/partitions_noota.bin",
+                                     "offset":  32768,
+                                     "fsKB":  2112
+                                 }
                    }
                ]
 }

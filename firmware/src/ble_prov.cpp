@@ -8,6 +8,7 @@
 
 #if __has_include(<NimBLEDevice.h>)
 #include <NimBLEDevice.h>
+#include <WiFi.h>
 #define ESP_OS_BLE 1
 #else
 #define ESP_OS_BLE 0
@@ -45,6 +46,7 @@ void bleProvBegin() {
   return;
 #else
   if (!NimBLEDevice::getInitialized()) {
+    WiFi.setSleep(true);  // Bluetooth vedle Wi‑Fi vyžaduje úsporný režim Wi‑Fi (jinak abort v coex)
     NimBLEDevice::init("ESP-OS");
   }
   NimBLEServer *server = NimBLEDevice::createServer();

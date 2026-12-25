@@ -1,5 +1,9 @@
 #include "board.h"
 
+#include <ArduinoJson.h>
+#include <LittleFS.h>
+#include <esp_ota_ops.h>
+
 /* Piny podle čipu. Vynechané: flash/PSRAM, USB, UART0 (konzole), tlačítko BOOT.
  * Shodné s BOARDS v shared/logic.mjs. */
 
@@ -65,4 +69,29 @@ String boardPinsText() {
     i = j + 1;
   }
   return s;
+}
+
+// Spočítá místa na program (oddíly app). esp_ota_get_next_update_partition() při jediném
+// oddílu vrací ten běžící, takže se na ni spolehnout nedá.
+bool boardHasOtaSlot() {
+  static int apps = -1;
+  if (apps < 0) {
+    apps = 0;
+    esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, nullptr);
+    for (; it; it = esp_partition_next(it)) apps++;
+  }
+  return apps >= 2;
+}
+
+void boardCapacity(JsonObject out) {
+  out["heap"] = ESP.getFreeHeap();
+  out["heapMin"] = ESP.getMinFreeHeap();      // nejméně od zapnutí — ukáže, jak blízko to bylo
+  out["heapMaxBlock"] = ESP.getMaxAllocHeap();
+  out["heapTotal"] = ESP.getHeapSize();
+  out["fsTotal"] = LittleFS.totalBytes();
+  out["fsUsed"] = LittleFS.usedBytes();
+  out["app"] = ESP.getSketchSize();
+  const esp_partition_t *run = esp_ota_get_running_partition();
+  out["appMax"] = run ? run->size : 0;
+  out["ota"] = boardHasOtaSlot();
 }
