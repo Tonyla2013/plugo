@@ -91,10 +91,13 @@ struct Reading {
 
 static Reading readings[32];
 
+// BH1750 na ESP32-S3 při 100 kHz čtení nezvládne (zápis ano, čtení skončí chybou) —
+// ověřeno na dvou modulech: při 50 kHz čte spolehlivě. Se BH1750 v návrhu jede celá sběrnice 50 kHz.
+static uint32_t busHz = 100000;
+
 static void i2cRestore() {
   if (sdaPin < 0 || sclPin < 0) return;
-  Wire.begin(sdaPin, sclPin);
-  Wire.setClock(100000);
+  Wire.begin(sdaPin, sclPin, busHz);
   wireOk = true;
 }
 
@@ -135,6 +138,7 @@ static void scanWants() {
     else if (b.source == "htu21") wantHtu = true;
     else if (b.source == "ds3231") wantRtc = true;
   }
+  busHz = wantBh ? 50000 : 100000;
 }
 
 static void bindDht() {
@@ -158,14 +162,43 @@ static void bindDht() {
   }
 }
 
+// BH1750: po zapnutí napájení spí — nejdřív Power On (0x01), pak plynulé měření 1 lx (0x10).
+static bool bhCmd(uint8_t addr, uint8_t cmd) {
+  Wire.beginTransmission(addr);
+  Wire.write(cmd);
+  return Wire.endTransmission() == 0;
+}
+
+static uint32_t bhReadyAt = 0;  // první měření je hotové až po ~180 ms — dřív čtení selže
+static uint8_t bhFails = 0;
+static float bhLast = NAN;
+
+static bool bhStart(uint8_t addr) {
+  // Jednorázové měření (0x20): čidlo změří, uloží výsledek a usne. Při každém čtení
+  // se spustí další — odolné proti tomu, že čidlo za provozu „zapomene“ plynulý režim.
+  bhCmd(addr, 0x01);                       // Power On (některé kusy ho neodkvitují — nevadí)
+  delay(1);
+  if (!bhCmd(addr, 0x20)) return false;    // One Time H-Resolution Mode (≈120 ms)
+  bhReadyAt = millis() + 200;
+  return true;
+}
+
+static uint8_t bhZeros = 0;
+
 static void bindBh() {
   bhOk = false;
+  bhZeros = 0;
+  bhFails = 0;
+  bhLast = NAN;
   if (!wireOk || !wantBh) return;
+  if (busHz != 50000) {
+    busHz = 50000;
+    Wire.end();  // setClock za běhu se na S3 neprojeví — sběrnici znovu spustit
+    i2cRestore();
+  }
   const uint8_t addrs[] = {0x23, 0x5C};
   for (uint8_t addr : addrs) {
-    Wire.beginTransmission(addr);
-    Wire.write(0x10);
-    if (Wire.endTransmission() == 0) {
+    if (bhStart(addr)) {
       bhOk = true;
       bhAddr = addr;
       Serial.printf("BH1750 0x%02X\n", addr);
@@ -416,9 +449,25 @@ static bool readSht(float &tc, float &rh) {
 
 static float readBh() {
   if (!bhOk) return NAN;
-  if (Wire.requestFrom(bhAddr, (uint8_t)2) != 2) return NAN;
-  int raw = (Wire.read() << 8) | Wire.read();
-  return raw / 1.2f;
+  if ((int32_t)(millis() - bhReadyAt) < 0) return bhLast;  // ještě měří
+  if (Wire.requestFrom(bhAddr, (uint8_t)2) != 2) {
+    while (Wire.available()) Wire.read();
+    if (++bhFails >= 3) bhOk = false;  // až po třech chybách za sebou → znovu najít
+    return bhLast;
+  }
+  bhFails = 0;
+  int hi = Wire.read();
+  int raw = (hi << 8) | Wire.read();
+  bhStart(bhAddr);  // další měření, hotové do příštího čtení
+  if (raw == 0) {
+    // stále nula = čidlo nejspíš neměří (výpadek napájení, přepojení) — znovu ho probuď
+    if (++bhZeros >= 5) {
+      bhZeros = 0;
+      bhStart(bhAddr);
+    }
+  } else bhZeros = 0;
+  bhLast = raw / 1.2f;
+  return bhLast;
 }
 
 static float ambient() {
@@ -616,7 +665,7 @@ void sensorsPoll(uint32_t now) {
         r.value = lux * b.scale;
         if (r.value > 65535) r.value = 65535; // BH1750FVI datasheet
         r.valid = true;
-      } else bhOk = false;
+      }
     } else if (b.source == "veml7700" && vemlOk) {
       float lux = veml.readLux();
       if (!isnan(lux) && lux >= 0) {
@@ -1121,3 +1170,5 @@ int sensorsI2cProbe(int sda, int scl, uint8_t *out, int maxOut, int &lvSda, int 
   }
   return n;
 }
+
+
