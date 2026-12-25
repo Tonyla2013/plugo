@@ -105,7 +105,18 @@
                                      "path":  "esp32c3/partitions_noota.bin",
                                      "offset":  32768,
                                      "fsKB":  2112
-                                 }
+                                 },
+                       "ble":  {
+                                   "firmware":  {
+                                                    "path":  "esp32c3/firmware_ble.bin",
+                                                    "offset":  65536
+                                                },
+                                   "partitions":  {
+                                                      "path":  "esp32c3/partitions_ble.bin",
+                                                      "offset":  32768
+                                                  },
+                                   "fsKB":  1472
+                               }
                    }
                ]
 }
