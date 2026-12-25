@@ -20,7 +20,8 @@ struct DoseLog {
 
 static DoseJob jobs[4];
 static int jobCount = 0;
-static DoseLog logs[32];
+// Na haldě, ne ve statické RAM — viz poznámka u ring v journal.cpp (ESP32-S2, jádro 3.x).
+static DoseLog (&logs)[32] = *new DoseLog[1][32]();
 static int logCount = 0;
 static float todayMl[32];
 static String todayIds[32];

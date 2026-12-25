@@ -223,13 +223,13 @@ String bleSelfTest() {
   return String(ok) + "/" + String(n) + out;
 }
 
-class ScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
-  void onResult(NimBLEAdvertisedDevice *adv) override {
+class ScanCallbacks : public NimBLEScanCallbacks {
+  void onResult(const NimBLEAdvertisedDevice *adv) override {
     heard = heard + 1;
     Decoded o;
     char name[21] = {0};
-    if (!decodePayload(adv->getPayload(), (int)adv->getPayloadLength(), o, name, sizeof(name))) return;
-    const uint8_t *raw = adv->getAddress().getNative();  // od nejnižšího bajtu
+    if (!decodePayload(adv->getPayload().data(), (int)adv->getPayload().size(), o, name, sizeof(name))) return;
+    const uint8_t *raw = adv->getAddress().getVal();  // od nejnižšího bajtu
     uint8_t mac[6];
     for (int k = 0; k < 6; k++) mac[k] = raw[5 - k];
     uint32_t now = millis();
@@ -285,17 +285,17 @@ static void startScan() {
     // Wi‑Fi a Bluetooth sdílejí jedno rádio. Bez úsporného režimu Wi‑Fi (setSleep(false) v net.cpp)
     // zapnutí Bluetooth v ESP-IDF skončí abort() v coex_core_enable — proto nejdřív úsporný režim.
     WiFi.setSleep(true);
-    if (!NimBLEDevice::getInitialized()) NimBLEDevice::init("");
+    if (!NimBLEDevice::isInitialized()) NimBLEDevice::init("");
     inited = true;
   }
   NimBLEScan *scan = NimBLEDevice::getScan();
-  scan->setAdvertisedDeviceCallbacks(&scanCb, true);  // chceme každé vysílání, ne jen první
+  scan->setScanCallbacks(&scanCb, true);         // chceme každé vysílání, ne jen první
   scan->setActiveScan(false);                          // jen poslouchat
   scan->setInterval(320);                              // v ms; okno 30 ms nechá dost času Wi‑Fi
   scan->setWindow(30);
   scan->setDuplicateFilter(false);
   scan->setMaxResults(0);                              // neukládat seznam, stačí callback
-  scanning = scan->start(0, nullptr, false);
+  scanning = scan->start(0, false, true);     // 0 = bez konce
   Serial.println(scanning ? "BLE sken bezi" : "BLE sken nejde spustit");
 }
 

@@ -91,8 +91,17 @@ struct Reading {
 
 static Reading readings[32];
 
-// BH1750 na ESP32-S3 při 100 kHz čtení nezvládne (zápis ano, čtení skončí chybou) —
-// ověřeno na dvou modulech: při 50 kHz čte spolehlivě. Se BH1750 v návrhu jede celá sběrnice 50 kHz.
+// BH1750 na ESP32-S3 se starým ovladačem I2C (jádro 2.x) při 100 kHz čtení nezvládne
+// (zápis ano, čtení skončí chybou) — ověřeno na dvou modulech: při 50 kHz čte spolehlivě.
+// Jádro 3.x má nový ovladač, který BH1750 přečte i při 100 kHz. Se BH1750 v návrhu jede
+// celá sběrnice na ESP_OS_BH_HZ. Jde přepsat v platformio.ini: -DESP_OS_BH_HZ=50000.
+#ifndef ESP_OS_BH_HZ
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+#define ESP_OS_BH_HZ 100000
+#else
+#define ESP_OS_BH_HZ 50000
+#endif
+#endif
 static uint32_t busHz = 100000;
 
 static void i2cRestore() {
@@ -138,7 +147,7 @@ static void scanWants() {
     else if (b.source == "htu21") wantHtu = true;
     else if (b.source == "ds3231") wantRtc = true;
   }
-  busHz = wantBh ? 50000 : 100000;
+  busHz = wantBh ? ESP_OS_BH_HZ : 100000;
 }
 
 static void bindDht() {
@@ -191,8 +200,8 @@ static void bindBh() {
   bhFails = 0;
   bhLast = NAN;
   if (!wireOk || !wantBh) return;
-  if (busHz != 50000) {
-    busHz = 50000;
+  if (busHz != ESP_OS_BH_HZ) {
+    busHz = ESP_OS_BH_HZ;
     Wire.end();  // setClock za běhu se na S3 neprojeví — sběrnici znovu spustit
     i2cRestore();
   }

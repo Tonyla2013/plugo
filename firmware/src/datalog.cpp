@@ -27,7 +27,9 @@ struct LogSer {
   uint8_t bn = 0;
   bool ready = false;        // soubor existuje a sedí
 };
-static LogSer ser[kSlots];
+// Pole je na haldě, ne ve statické RAM: na ESP32-S2 s jádrem 3.x se statické proměnné
+// jinak nevejdou do oblasti DRAM (halda po startu dostane i paměť, kterou linker nemá).
+static LogSer (&ser)[kSlots] = *new LogSer[1][kSlots]();
 
 static bool timeOk() { return time(nullptr) > 1700000000; }
 static String pathFor(const String &id) { return String(kDir) + "/" + id + ".bin"; }

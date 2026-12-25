@@ -12,6 +12,7 @@
 #include "daylight.h"
 #include "board.h"
 #include "datalog.h"
+#include "pwm_compat.h"
 
 #include <Arduino.h>
 #include <new>
@@ -135,11 +136,12 @@ struct PwmBind {
   int channel;
 };
 
-static Live lives[32];
+// Na haldě, ne ve statické RAM — viz poznámka u ring v journal.cpp (ESP32-S2, jádro 3.x).
+static Live (&lives)[32] = *new Live[1][32]();
 static void historyTick(uint32_t now);
 static void eventsTick(uint32_t now);
 static int liveCount = 0;
-static ThermoMem thermos[32];
+static ThermoMem (&thermos)[32] = *new ThermoMem[1][32]();
 static int thermoCount = 0;
 static Bus buses[4];
 static int busCount = 0;
@@ -463,7 +465,7 @@ static void clearBuses() {
 static void releaseAll() {
   for (int i = 0; i < boundCount; i++) {
     if (isBoardRgbPin(bound[i].pin)) continue;
-    ledcDetachPin(bound[i].pin);
+    pwmDetach(bound[i].pin);
   }
   boundCount = 0;
   for (int i = 0; i < 64; i++) {
@@ -546,11 +548,10 @@ static void rebind() {
     if (boundCount >= 16 || b.pin < 0 || channel >= nCh) continue;
     if (isBoardRgbPin(b.pin)) continue;
     int freq = b.freq < 100 ? 5000 : b.freq;
-    if (ledcSetup(channel, freq, 12) <= 0) {
+    if (pwmSetup(channel, freq, 12) <= 0 || !pwmAttach(b.pin, channel)) {
       Serial.printf("PWM GPIO %d nejde\n", b.pin);
       continue;
     }
-    ledcAttachPin(b.pin, channel);
     bound[boundCount++] = {b.pin, freq, channel};
     channel++;
   }
@@ -610,7 +611,7 @@ static void writePwmImmediate(int pin, float percent, bool invert) {
   int duty = (int)(p / 100.0f * 4095.0f + 0.5f);
   if (lastDuty[pin] == duty) return;
   lastDuty[pin] = duty;
-  ledcWrite(channel, duty);
+  pwmWrite(channel, duty);
   pwmCurrent[pin] = percent;
 }
 
@@ -989,7 +990,8 @@ struct Latch {
   float acc;
   uint32_t last;
 };
-static Latch latches[48];
+// Na haldě, ne ve statické RAM — viz poznámka u ring v journal.cpp (ESP32-S2, jádro 3.x).
+static Latch (&latches)[48] = *new Latch[1][48]();
 static int latchCount = 0;
 
 static Latch *latchState(const String &id) {
