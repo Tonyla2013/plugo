@@ -20,7 +20,7 @@ static const char *kSvc = "6e400001-5a5a-5a5a-5a5a-5a5a5a5a5a5a";
 static const char *kWifiChr = "6e400002-5a5a-5a5a-5a5a-5a5a5a5a5a5a";
 
 class WifiProvCallbacks : public NimBLECharacteristicCallbacks {
-  void onWrite(NimBLECharacteristic *chr) override {
+  void onWrite(NimBLECharacteristic *chr, NimBLEConnInfo &) override {
     std::string raw = chr->getValue();
     if (raw.empty()) return;
     JsonDocument doc;
@@ -45,7 +45,7 @@ void bleProvBegin() {
   Serial.println("BLE provisioning compiled but inactive (set -DESP_OS_BLE_PROV=1)");
   return;
 #else
-  if (!NimBLEDevice::getInitialized()) {
+  if (!NimBLEDevice::isInitialized()) {
     WiFi.setSleep(true);  // Bluetooth vedle Wi‑Fi vyžaduje úsporný režim Wi‑Fi (jinak abort v coex)
     NimBLEDevice::init("ESP-OS");
   }

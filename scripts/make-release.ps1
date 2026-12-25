@@ -19,10 +19,12 @@ if (-not (Test-Path $pio)) {
 # prostředí PlatformIO, rodina čipu, kde začíná zavaděč
 $boards = @(
 # noota = rozdělení „víc místa“ (jeden program, bez OTA), fsKB = kolik pak má úložiště
+# ble = prostředí varianty „S Bluetooth“ (ESP32-C3: firmware s Bluetooth se vejde jen do jednoho
+#       velkého programu, partitions_4mb_ble.csv), bleFsKB = úložiště v té variantě
   @{ env = "esp32s3"; chip = "ESP32-S3"; boot = "0x0";    noota = "partitions_noota.csv";     fsKB = 4864 },
   @{ env = "esp32";   chip = "ESP32";    boot = "0x1000"; noota = "partitions_4mb_noota.csv"; fsKB = 2112 },
   @{ env = "esp32s2"; chip = "ESP32-S2"; boot = "0x1000"; noota = "partitions_4mb_noota.csv"; fsKB = 2112 },
-  @{ env = "esp32c3"; chip = "ESP32-C3"; boot = "0x0";    noota = "partitions_4mb_noota.csv"; fsKB = 2112 }
+  @{ env = "esp32c3"; chip = "ESP32-C3"; boot = "0x0";    noota = "partitions_4mb_noota.csv"; fsKB = 2112; ble = "esp32c3ble"; bleFsKB = 1472 }
 )
 
 $oldBake = $env:ESP_OS_BAKE
@@ -34,6 +36,10 @@ try {
   foreach ($b in $boards) {
     & $pio run -e $b.env
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($b.ble) {
+      & $pio run -e $b.ble
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
   }
 } finally {
   Pop-Location
@@ -56,6 +62,11 @@ foreach ($b in $boards) {
     Copy-Item -Force $bootApp (Join-Path $out "boot_app0.bin")
     & py -3 $genPart -q (Join-Path $firmware $b.noota) (Join-Path $out "partitions_noota.bin")
     if ($LASTEXITCODE -ne 0) { Write-Error "Rozdělení $($b.noota) nejde vytvořit." }
+    if ($b.ble) {
+      $bleBuild = Join-Path $firmware (".pio\build\" + $b.ble)
+      Copy-Item -Force (Join-Path $bleBuild "firmware.bin") (Join-Path $out "firmware_ble.bin")
+      Copy-Item -Force (Join-Path $bleBuild "partitions.bin") (Join-Path $out "partitions_ble.bin")
+    }
   }
   $builds += [ordered]@{
     chipFamily = $b.chip
@@ -67,6 +78,14 @@ foreach ($b in $boards) {
     )
     # instalátor na nomix.cz: při volbě „víc místa“ nahraje místo partitions.bin tohle
     noOta = [ordered]@{ path = "$($b.env)/partitions_noota.bin"; offset = 0x8000; fsKB = $b.fsKB }
+  }
+  # instalátor na nomix.cz: při volbě „S Bluetooth“ nahraje tenhle firmware a rozdělení
+  if ($b.ble) {
+    $builds[-1].ble = [ordered]@{
+      firmware = [ordered]@{ path = "$($b.env)/firmware_ble.bin"; offset = 0x10000 }
+      partitions = [ordered]@{ path = "$($b.env)/partitions_ble.bin"; offset = 0x8000 }
+      fsKB = $b.bleFsKB
+    }
   }
 }
 

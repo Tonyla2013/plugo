@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "board.h"
+#include "pwm_compat.h"
 
 /* v3.1 — POHYB
  * Servo: poloha 0–100 % = úhel mezi angleMin a angleMax. Cíl je ruční poloha
@@ -102,8 +103,8 @@ void motionRebind(const int *ledcFreq8) {
   // uvolni staré piny a zapomeň smazané prvky
   for (auto &m : mem) {
     if (!m.used) continue;
-    if (m.ch >= 0 && m.pin >= 0) ledcDetachPin(m.pin);
-    if (m.ch2 >= 0 && m.pin2 >= 0) ledcDetachPin(m.pin2);
+    if (m.ch >= 0 && m.pin >= 0) pwmDetach(m.pin);
+    if (m.ch2 >= 0 && m.pin2 >= 0) pwmDetach(m.pin2);
     m.ch = -1;
     m.ch2 = -1;
     m.lastDuty = -1;
@@ -142,26 +143,24 @@ void motionRebind(const int *ledcFreq8) {
       if (b.pin2 < 0) continue;
       int f = b.freq > 0 ? b.freq : 1000;
       int c1 = allocChannel(f);
-      if (c1 < 0 || ledcSetup(c1, f, 10) <= 0) {
+      if (c1 < 0 || pwmSetup(c1, f, 10) <= 0 || !pwmAttach(b.pin, c1)) {
         Serial.printf("Motor %s: neni volny PWM kanal\n", b.name.c_str());
         continue;
       }
-      ledcAttachPin(b.pin, c1);
-      ledcWrite(c1, 0);
+      pwmWrite(c1, 0);
       m->ch = c1;
       if (b.mode == "pwmdir") {
         pinMode(b.pin2, OUTPUT);
         digitalWrite(b.pin2, HIGH);
       } else {
         int c2 = allocChannel(f);
-        if (c2 < 0 || ledcSetup(c2, f, 10) <= 0) {
+        if (c2 < 0 || pwmSetup(c2, f, 10) <= 0 || !pwmAttach(b.pin2, c2)) {
           Serial.printf("Motor %s: neni druhy PWM kanal\n", b.name.c_str());
-          ledcDetachPin(b.pin);
+          pwmDetach(b.pin);
           m->ch = -1;
           continue;
         }
-        ledcAttachPin(b.pin2, c2);
-        ledcWrite(c2, 0);
+        pwmWrite(c2, 0);
         m->ch2 = c2;
       }
       m->lastDuty = 0;
@@ -173,11 +172,10 @@ void motionRebind(const int *ledcFreq8) {
       Serial.printf("Servo %s: neni volny PWM kanal\n", b.name.c_str());
       continue;
     }
-    if (ledcSetup(ch, 50, 14) <= 0) {
+    if (pwmSetup(ch, 50, 14) <= 0 || !pwmAttach(b.pin, ch)) {
       chanFreq[ch] = 0;
       continue;
     }
-    ledcAttachPin(b.pin, ch);
     m->ch = ch;
     m->relaxed = false;
   }
@@ -195,7 +193,7 @@ static void servoWrite(const Block &b, MotionMem &m) {
   if (duty == m.lastDuty && !m.relaxed) return;
   m.lastDuty = duty;
   m.relaxed = false;
-  ledcWrite(m.ch, duty);
+  pwmWrite(m.ch, duty);
 }
 
 static void servoStep(const Block &b, MotionMem &m, uint32_t now) {
@@ -222,7 +220,7 @@ static void servoStep(const Block &b, MotionMem &m, uint32_t now) {
   if (!m.relaxed) servoWrite(b, m);
   // „Uvolnit po dojetí“: po 1,5 s přestaň posílat pulzy — servo nebzučí a nehřeje se.
   if (b.relax && !m.relaxed && m.ch >= 0 && now - m.reachedAt > 1500) {
-    ledcWrite(m.ch, 0);
+    pwmWrite(m.ch, 0);
     m.relaxed = true;
     m.lastDuty = -1;
   }
@@ -240,13 +238,13 @@ static void motorWrite(const Block &b, MotionMem &m) {
   m.lastDuty = code;
   if (b.mode == "pwmdir") {
     if (b.pin2 >= 0) digitalWrite(b.pin2, s < 0 ? LOW : HIGH);
-    ledcWrite(m.ch, duty);
+    pwmWrite(m.ch, duty);
     return;
   }
   if (m.ch2 < 0) return;
   // nejdřív stáhni stranu, která má být nula
-  if (s >= 0) { ledcWrite(m.ch2, 0); ledcWrite(m.ch, duty); }
-  else { ledcWrite(m.ch, 0); ledcWrite(m.ch2, duty); }
+  if (s >= 0) { pwmWrite(m.ch2, 0); pwmWrite(m.ch, duty); }
+  else { pwmWrite(m.ch, 0); pwmWrite(m.ch2, duty); }
 }
 
 static void motorStep(const Block &b, MotionMem &m, uint32_t now) {
@@ -574,8 +572,8 @@ static void buzzOut(const Block &b, BuzzMem &z, int tone) {
   if (b.pin < 0) return;
   if (b.passive) {
     if (z.ch < 0) return;
-    if (tone) ledcWriteTone(z.ch, tone == 2 ? b.freq * 5 / 4 : b.freq);
-    else ledcWrite(z.ch, 0);
+    if (tone) pwmTone(z.ch, tone == 2 ? b.freq * 5 / 4 : b.freq);
+    else pwmWrite(z.ch, 0);
   } else {
     digitalWrite(b.pin, tone ? HIGH : LOW);
   }
@@ -586,7 +584,7 @@ void buzzRebind() {
     if (!z.id.length()) continue;
     const Block *b = blockOf(z.id);
     if (z.pin >= 0 && (!b || b->kind != Kind::Buzzer || b->pin != z.pin || z.ch >= 0)) {
-      if (z.ch >= 0) ledcDetachPin(z.pin);
+      if (z.ch >= 0) pwmDetach(z.pin);
       pinMode(z.pin, INPUT);
     }
     z.ch = -1;
@@ -616,9 +614,12 @@ void buzzRebind() {
       Serial.printf("Bzucak %s: neni volny PWM casovac\n", b.name.c_str());
       continue;
     }
-    ledcSetup(ch, b.freq, 10);
-    ledcAttachPin(b.pin, ch);
-    ledcWrite(ch, 0);
+    if (pwmSetup(ch, b.freq, 10) <= 0 || !pwmAttach(b.pin, ch)) {
+      Serial.printf("Bzucak %s: PWM nejde\n", b.name.c_str());
+      chanFreq[ch] = chanFreq[ch + 1] = 0;
+      continue;
+    }
+    pwmWrite(ch, 0);
     z->ch = ch;
   }
 }
@@ -815,10 +816,18 @@ void stepRebind() {
     q.pin = b.pin;
   }
   if (slot && !stepTimer) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    stepTimer = timerBegin(1000000);  // 1 MHz; jádro 3.x si časovač vybere samo
+    if (stepTimer) {
+      timerAttachInterrupt(stepTimer, &stepIsr);
+      timerAlarm(stepTimer, 1000000 / kStepHz, true, 0);
+    }
+#else
     stepTimer = timerBegin(1, 80, true);  // 1 MHz
     timerAttachInterrupt(stepTimer, &stepIsr, true);
     timerAlarmWrite(stepTimer, 1000000 / kStepHz, true);
     timerAlarmEnable(stepTimer);
+#endif
   }
 }
 

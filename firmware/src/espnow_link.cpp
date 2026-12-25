@@ -40,7 +40,9 @@ struct Entry {
 };
 
 static const int MAX_ENTRIES = 32;
-static Entry table[MAX_ENTRIES];
+// Pole je na haldě, ne ve statické RAM: na ESP32-S2 s jádrem 3.x se statické proměnné
+// jinak nevejdou do oblasti DRAM (halda po startu dostane i paměť, kterou linker nemá).
+static Entry (&table)[MAX_ENTRIES] = *new Entry[1][MAX_ENTRIES]();
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static bool started = false;
 static wifi_interface_t peerIf = WIFI_IF_STA;
@@ -144,6 +146,13 @@ String espnowSelfTest() {
   return String(ok) + "/4 prijem:" + (a ? "ok" : "CHYBA") + " prepis:" + (b ? "ok" : "CHYBA") + " skupina:" + (c ? "ok" : "CHYBA") + " cizi:" + (d ? "ok" : "CHYBA");
 }
 
+// ESP-IDF 5 (jádro 3.x) předává místo MAC odesílatele strukturu esp_now_recv_info_t.
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+static void onRecvCb(const esp_now_recv_info_t *, const uint8_t *data, int len) { onRecv(nullptr, data, len); }
+#else
+static void onRecvCb(const uint8_t *mac, const uint8_t *data, int len) { onRecv(mac, data, len); }
+#endif
+
 static bool needReceive() {
   if ((int32_t)(discoverUntil - millis()) > 0) return true;
   for (auto &b : gCfg.blocks)
@@ -158,7 +167,7 @@ static bool ensureStarted() {
       Serial.println("[espnow] init selhal");
       return false;
     }
-    esp_now_register_recv_cb(onRecv);
+    esp_now_register_recv_cb(onRecvCb);
     started = true;
     Serial.println("[espnow] zapnuto");
   }

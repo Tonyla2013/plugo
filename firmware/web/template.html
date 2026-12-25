@@ -5007,6 +5007,9 @@ function finishWizard() {
   }
   if (ui.wizard.look) block.appearance = ui.wizard.look;
   if (block.kind === "pwm_group" && !block.mode) block.mode = "scheduled";
+  if (block.kind === "sensor" && block.source === "ble" && boardCanBle(boardOf(config)) && !boardHasBle(boardOf(config), config.storage)) {
+    if (!bleVariantOk()) return;
+  }
   let created = null;
   if ((block.kind === "thermostat" || block.kind === "pwm_map") && !block.input) {
     const temp = ensureTemp();
@@ -5170,11 +5173,20 @@ async function onClick(ev) {
   if (act === "ble-find") { runBleFind(el.dataset.id); return; }
   if (act === "espnow-find") { runEspnowFind(el.dataset.id); return; }
   if (act === "storage") {
-    const want = el.dataset.val === "noota" ? "noota" : "";
+    const want = el.dataset.val === "noota" ? "noota" : el.dataset.val === "ble" && bleNeedsVariant(boardOf(config)) ? "ble" : "";
     if (want === (config.storage || "")) return;
-    if (!want) {
-      const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config), "");
-      if (need > have) { toast("Záznamy zabírají " + fmtBytes(need) + ", se zálohou programu je pro ně jen " + fmtBytes(have) + ". Nejdřív zkrať nebo vypni některé záznamy."); return; }
+    const bleUsed = config.blocks.some((b) => b.kind === "sensor" && b.source === "ble");
+    if (want !== "ble" && bleUsed && bleNeedsVariant(boardOf(config))) {
+      toast("V návrhu jsou Bluetooth teploměry — bez varianty S Bluetooth by nefungovaly. Nejdřív je smaž.");
+      return;
+    }
+    if (want !== "noota") {
+      const need = logTotalBytes(config), have = logBudgetBytes(boardOf(config), want);
+      if (need > have) { toast("Záznamy zabírají " + fmtBytes(need) + ", v této variantě je pro ně jen " + fmtBytes(have) + ". Nejdřív zkrať nebo vypni některé záznamy."); return; }
+    }
+    if (want === "ble") {
+      if (!bleVariantOk()) return;
+    } else if (!want) {
       delete config.storage;
     } else {
       if (!confirm("Víc místa = bez aktualizací přes Wi‑Fi.\n\nNový firmware pak nahraješ jen kabelem přes USB. Rozdělení se změní při příštím nahrání přes USB a záznamy čidel v desce se při tom smažou.\n\nPokračovat?")) return;
@@ -6700,21 +6712,33 @@ function capacityHtml() {
   }
   return h;
 }
+/** Zeptá se a přepne na variantu „S Bluetooth“ (ESP32, ESP32-C3). Vrací false, když uživatel nechce. */
+function bleVariantOk() {
+  if (!confirm("Bluetooth na desce " + currentBoard().name + " potřebuje variantu firmwaru „S Bluetooth“.\n\n• bez aktualizací přes Wi‑Fi (nový firmware jen kabelem přes USB)\n• úložiště pro záznamy " + fmtBytes(currentBoard().fsKBBle * 1024) + "\n• při nahrání přes USB se deska jednou celá smaže — návrh se nahraje znovu, záznamy čidel v desce se ztratí\n\nPřepnout na variantu S Bluetooth?")) return false;
+  config.storage = "ble";
+  scheduleSave();
+  return true;
+}
 function storageHtml() {
   const b = currentBoard();
-  const noota = config.storage === "noota";
+  const cur = config.storage === "noota" || (config.storage === "ble" && b.bleEnv) ? config.storage : "";
+  const noota = cur === "noota";
   const cap = !HOST && state && state.cap;
-  const actual = cap ? (cap.ota ? "" : "noota") : null;
-  const opt = (val, title, text) => '<button type="button" class="choice' + ((val === "noota") === noota ? " on" : "") + '" data-act="storage" data-val="' + val + '"><b>' + title + "</b><span>" + text + "</span></button>";
+  const actual = cap ? (cap.ota ? "" : b.bleEnv && cap.ble ? "ble" : "noota") : null;
+  const names = { "": "se zálohou programu", noota: "s rozdělením „víc místa“", ble: "ve variantě „S Bluetooth“" };
+  const opt = (val, title, text) => '<button type="button" class="choice' + ((val === "ota" ? "" : val) === cur ? " on" : "") + '" data-act="storage" data-val="' + val + '"><b>' + title + "</b><span>" + text + "</span></button>";
   return "<h2>Rozdělení paměti" + helpDot("storage") + "</h2>" +
     '<p class="muted">Flash desky (' + esc(b.flash) + ") má místo na <b>dva programy</b>: v jednom ESP OS běží, do druhého se při aktualizaci přes Wi‑Fi nahraje nová verze. " +
     "Když aktualizace přes Wi‑Fi nepotřebuješ, druhé místo může dostat úložiště pro záznamy čidel.</p>" +
     '<div class="choices storage-choices">' +
     opt("ota", "Se zálohou programu", "Aktualizace přes Wi‑Fi. Úložiště " + fmtBytes(b.fsKB * 1024) + ".") +
     opt("noota", "Víc místa", "Úložiště " + fmtBytes(b.fsKBNoOta * 1024) + ". Aktualizace jen kabelem přes USB.") +
+    (b.bleEnv ? opt("ble", "S Bluetooth", "Bluetooth teploměry. Úložiště " + fmtBytes(b.fsKBBle * 1024) + ". Aktualizace jen kabelem přes USB.") : "") +
     "</div>" +
+    (b.bleEnv ? '<p class="muted">Na desce ' + esc(b.name) + " se firmware s Bluetooth vejde jen do varianty <b>S Bluetooth</b> — má jedno velké místo na program místo dvou.</p>" : "") +
+    (cur === "ble" ? '<p class="warn">Varianta S Bluetooth: nový firmware nahraješ jen kabelem na stránce <b>Nahrát do desky</b>. Při přechodu se deska celá smaže (návrh se nahraje znovu, záznamy čidel v desce se ztratí).</p>' : "") +
     (noota ? '<p class="warn">Bez zálohy programu: nový firmware nahraješ jen kabelem na stránce <b>Nahrát do desky</b>. Rozdělení paměti se změní až při nahrání přes USB a záznamy čidel, které už v desce jsou, se při tom smažou (návrh se nahraje znovu).</p>' : "") +
-    (actual != null && actual !== (noota ? "noota" : "") ? '<p class="warn">Deska je teď nahraná ' + (actual ? "s rozdělením „víc místa“" : "se zálohou programu") +
+    (actual != null && actual !== cur ? '<p class="warn">Deska je teď nahraná ' + names[actual] +
       ". Změna se projeví až po nahrání přes USB (stránka Nahrát do desky na nomix.cz).</p>" : "");
 }
 /* ---------- ESP-NOW: čidla z jiných desek ---------- */
@@ -6816,11 +6840,18 @@ function espnowSystemHtml() {
 /* ---------- Bluetooth (BLE) teploměry ---------- */
 function bleFieldsHtml(block) {
   const id = esc(block.id);
-  if (!boardHasBle(boardOf(config))) {
-    return '<p class="bad">Deska ' + esc(currentBoard().name) + " nemá Bluetooth. Bluetooth teploměr potřebuje ESP32, ESP32-S3 nebo ESP32-C3.</p>";
+  if (!boardCanBle(boardOf(config))) {
+    if (currentBoard().bleOff) return '<p class="bad">' + esc(currentBoard().bleOff) + "</p>";
+    return '<p class="bad">Deska ' + esc(currentBoard().name) + " nemá Bluetooth. Bluetooth teploměr potřebuje ESP32-S3 nebo ESP32-C3.</p>";
   }
+  if (!boardHasBle(boardOf(config), config.storage)) {
+    return '<p class="bad">Bluetooth na desce ' + esc(currentBoard().name) + " potřebuje variantu firmwaru <b>S Bluetooth</b> (bez aktualizací přes Wi‑Fi, menší úložiště).</p>" +
+      '<div class="actions"><button type="button" data-act="storage" data-val="ble">Přepnout na S Bluetooth</button></div>';
+  }
+  const capNow = !HOST && state && state.cap;
+  const bleWarn = capNow && capNow.ble === false ? '<p class="warn">Firmware v desce Bluetooth neumí. Nahraj ho znovu kabelem na stránce <b>Nahrát do desky</b> (varianta S Bluetooth).</p>' : "";
   const addr = block.bleAddr || "";
-  return '<label>Adresa teploměru<input data-field="bleAddr" data-id="' + id + '" value="' + esc(addr) + '" placeholder="A4:C1:38:12:34:56" maxlength="17" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>' +
+  return bleWarn + '<label>Adresa teploměru<input data-field="bleAddr" data-id="' + id + '" value="' + esc(addr) + '" placeholder="A4:C1:38:12:34:56" maxlength="17" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>' +
     (addr ? "" : '<p class="warn">Zatím není vybraný žádný teploměr — klepni na <b>Najít teploměry</b> a vyber ho ze seznamu.</p>') +
     (block.metric === "batt" ? "" : numField(block, "offset", "Korekce (+/−)", "0.1", "-20", "20")) +
     '<div class="actions"><button type="button" data-act="ble-find" data-id="' + id + '">📡 Najít teploměry</button></div>' +

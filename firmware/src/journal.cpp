@@ -11,7 +11,9 @@ struct Entry {
   char msg[96];
 };
 
-static Entry ring[48];
+// Pole je na haldě, ne ve statické RAM: na ESP32-S2 s jádrem 3.x se statické proměnné
+// jinak nevejdou do oblasti DRAM (halda po startu dostane i paměť, kterou linker nemá).
+static Entry (&ring)[48] = *new Entry[1][48]();
 static int ringHead = 0;
 static int ringCount = 0;
 static uint32_t lastSave = 0;

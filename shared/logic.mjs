@@ -17,7 +17,8 @@ export const BOARDS = {
     rgbNames: { 48: "GPIO 48 — DevKitC-1 v1.0 / klony", 38: "GPIO 38 — DevKitC-1 v1.1" }
   },
   esp32: {
-    name: "ESP32 (klasická)", env: "esp32", fsKB: 192, fsKBNoOta: 2112, chipFamily: "ESP32", flash: "4 MB",
+    name: "ESP32 (klasická)", env: "esp32", fsKB: 192, fsKBNoOta: 2112,
+    bleOff: "Bluetooth teploměry na klasickém ESP32 zatím nejdou — firmware s Bluetooth se do jeho paměti nevejde. Použij ESP32-S3 nebo ESP32-C3.", chipFamily: "ESP32", flash: "4 MB",
     boards: "ESP32-WROOM-32, DevKit V1 (30/38 pinů), NodeMCU-32S",
     pins: [2, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39],
     inputOnly: [34, 35, 36, 39], analog: [32, 33, 34, 35, 36, 39], rgb: [], i2c: [21, 22], ledc: 16,
@@ -33,7 +34,7 @@ export const BOARDS = {
     rgbNames: { 18: "GPIO 18 — Saola-1" }
   },
   esp32c3: {
-    name: "ESP32-C3", env: "esp32c3", fsKB: 192, fsKBNoOta: 2112, chipFamily: "ESP32-C3", flash: "4 MB",
+    name: "ESP32-C3", env: "esp32c3", fsKB: 192, fsKBNoOta: 2112, bleEnv: "esp32c3ble", fsKBBle: 1472, chipFamily: "ESP32-C3", flash: "4 MB",
     boards: "SuperMini, XIAO ESP32C3, DevKitM-1",
     pins: [0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21],
     inputOnly: [], analog: [0, 1, 2, 3, 4], rgb: [8], i2c: [4, 5], ledc: 6,
@@ -64,10 +65,11 @@ export function logBytes(b) {
 }
 export function logTotalBytes(config) { return ((config && config.blocks) || []).reduce((a, b) => a + logBytes(b), 0); }
 /** Kolik místa smí logy zabrat: 70 % souborového systému (zbytek nastavení, žurnál, dávkovač). */
-/** Místo pro záznamy. storage „noota“ = rozdělení bez zálohy programu → úložiště dostane i místo druhého programu. */
+/** Místo pro záznamy. storage „noota“ = rozdělení bez zálohy programu → úložiště dostane i místo druhého programu.
+ *  storage „ble“ = varianta s Bluetooth na 4 MB deskách (jeden velký program, menší úložiště). */
 export function logBudgetBytes(boardId, storage) {
   const b = BOARDS[boardId] || BOARDS[DEFAULT_BOARD];
-  const kb = storage === "noota" ? b.fsKBNoOta : b.fsKB;
+  const kb = storage === "noota" ? b.fsKBNoOta : storage === "ble" && b.bleEnv ? b.fsKBBle : b.fsKB;
   return Math.floor(kb * 1024 * 0.7 / FS_BLOCK) * FS_BLOCK;
 }
 /** Limity návrhu (stejné jako ve firmwaru: 32 karet v enginu, návrh max 64 kB přes web i USB). */
@@ -1361,8 +1363,16 @@ export function normBleAddr(v) {
   if (hex.length !== 12) return null;
   return hex.match(/../g).join(":");
 }
-/** Deska umí Bluetooth (ESP32-S2 ne). */
-export function boardHasBle(boardId) { return boardId !== "esp32s2"; }
+/** Čip má Bluetooth (ESP32-S2 ne). */
+export function boardCanBle(boardId) { return boardId !== "esp32s2" && !(BOARDS[boardId] && BOARDS[boardId].bleOff); }
+/** ESP32-C3 (4 MB flash): firmware s Bluetooth (jádro 3.x) se vejde jen do varianty „s Bluetooth“
+ *  (jeden velký program, bez aktualizací přes Wi‑Fi, menší úložiště). */
+export function bleNeedsVariant(boardId) { return !!(BOARDS[boardId] && BOARDS[boardId].bleEnv); }
+/** Firmware na desce bude umět Bluetooth: S3 vždy, C3 jen se storage „ble“, S2 a klasické ESP32 ne. */
+export function boardHasBle(boardId, storage) {
+  if (!boardCanBle(boardId)) return false;
+  return !bleNeedsVariant(boardId) || storage === "ble";
+}
 
 /** Seznam metrik čidla pro výběr v nastavení: [{id,label,unit}]. */
 export function metricChoices(block) {
@@ -2253,7 +2263,8 @@ export function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
   setBoard(boardOf(config));
-  if (config.storage === "noota") config.storage = "noota"; else delete config.storage;
+  if (config.storage === "noota" || (config.storage === "ble" && bleNeedsVariant(boardOf(config)))) config.storage = String(config.storage);
+  else delete config.storage;
   if (config.espnow != null) {
     const e = config.espnow;
     if (typeof e !== "object") return "Nastavení ESP-NOW je poškozené.";
@@ -2318,7 +2329,9 @@ export function validate(config) {
       b.pin = -1;
     }
     if (b.kind === "sensor" && b.source === "ble") {
-      if (!boardHasBle(boardOf(config))) return "„" + b.name + "“: deska " + currentBoard().name + " nemá Bluetooth. Vyber jinou desku, nebo čidlo smaž.";
+      if (currentBoard().bleOff) return "„" + b.name + "“: " + currentBoard().bleOff;
+      if (!boardCanBle(boardOf(config))) return "„" + b.name + "“: deska " + currentBoard().name + " nemá Bluetooth. Vyber jinou desku, nebo čidlo smaž.";
+      if (!boardHasBle(boardOf(config), config.storage)) return "„" + b.name + "“: Bluetooth na desce " + currentBoard().name + " potřebuje variantu firmwaru „S Bluetooth“ (Systém → Rozdělení paměti), nebo čidlo smaž.";
       if (b.bleAddr) {
         const a = normBleAddr(b.bleAddr);
         if (!a) return "„" + b.name + "“: adresa Bluetooth musí mít 12 znaků 0–9 a A–F, např. A4:C1:38:12:34:56.";
