@@ -4,6 +4,8 @@
 #include <LittleFS.h>
 #include <esp_ota_ops.h>
 
+#include "ble_sensors.h"
+
 /* Piny podle čipu. Vynechané: flash/PSRAM, USB, UART0 (konzole), tlačítko BOOT.
  * Shodné s BOARDS v shared/logic.mjs. */
 
@@ -94,4 +96,5 @@ void boardCapacity(JsonObject out) {
   const esp_partition_t *run = esp_ota_get_running_partition();
   out["appMax"] = run ? run->size : 0;
   out["ota"] = boardHasOtaSlot();
+  out["ble"] = bleSensorsAvailable();  // firmware umí Bluetooth (na 4 MB deskách jen varianta „s Bluetooth“)
 }

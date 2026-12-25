@@ -1,6 +1,6 @@
 // Testy funkcí ESP OS v3 (čidla, zapojení, verdikty, hledání I2C).
 import assert from "node:assert/strict";
-import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS, normBleAddr, needsPin, REMOTE_RE, logBudgetBytes } from "./logic.mjs";
+import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS, normBleAddr, needsPin, REMOTE_RE, logBudgetBytes, boardHasBle, bleNeedsVariant } from "./logic.mjs";
 
 const preset = (id) => JSON.parse(JSON.stringify(PRESETS.find((p) => p.id === id).block));
 const cfg = (...blocks) => ({ blocks: blocks.map((b, i) => Object.assign({ id: "b" + i }, b)) });
@@ -165,7 +165,7 @@ console.log("v3 ok");
   assert.equal(normBleAddr("a4c1385d210f"), "A4:C1:38:5D:21:0F");
   assert.equal(normBleAddr("A4-C1-38-5D-21-0F"), "A4:C1:38:5D:21:0F");
   assert.equal(normBleAddr("A4:C1:38"), null);
-  const c = { board: "esp32c3", blocks: [{ ...preset("ble-temp"), id: "b", bleAddr: "a4:c1:38:5d:21:0f" }] };
+  const c = { board: "esp32c3", storage: "ble", blocks: [{ ...preset("ble-temp"), id: "b", bleAddr: "a4:c1:38:5d:21:0f" }] };
   assert.equal(validate(c), "");
   assert.equal(c.blocks[0].bleAddr, "A4:C1:38:5D:21:0F");
   assert.equal(isTempSource(c.blocks[0]), true);
@@ -201,6 +201,27 @@ console.log("espnow ok");
   c.storage = "noota";
   assert.equal(validate(c), "");
   assert.equal(c.storage, "noota");
+  // varianta s Bluetooth: jen ESP32 a C3, úložiště mezi „se zálohou“ a „víc místa“
+  assert.ok(logBudgetBytes("esp32c3", "ble") > logBudgetBytes("esp32c3") && logBudgetBytes("esp32c3", "ble") < logBudgetBytes("esp32c3", "noota"));
+  assert.equal(logBudgetBytes("esp32s3", "ble"), logBudgetBytes("esp32s3"));
+  const ble = { kind: "sensor", id: "b1", name: "Teplota BLE", source: "ble", metric: "temp", bleAddr: "", pin: -1 };
+  const e = { board: "esp32c3", blocks: [{ ...ble }] };
+  assert.match(validate(e), /S Bluetooth/);
+  e.storage = "ble";
+  assert.equal(validate(e), "");
+  assert.equal(e.storage, "ble");
+  const s3 = { board: "esp32s3", storage: "ble", blocks: [{ ...ble }] };
+  assert.equal(validate(s3), "");
+  assert.equal("storage" in s3, false);  // S3 variantu nepotřebuje — Bluetooth má vždy
+  assert.match(validate({ board: "esp32s2", blocks: [{ ...ble }] }), /nemá Bluetooth/);
+  assert.equal(boardHasBle("esp32c3", "ble"), true);
+  assert.equal(boardHasBle("esp32c3"), false);
+  assert.equal(boardHasBle("esp32s3"), true);
+  assert.equal(bleNeedsVariant("esp32c3"), true);
+  // klasické ESP32: firmware s Bluetooth se zatím nevejde vůbec
+  assert.equal(boardHasBle("esp32", "ble"), false);
+  assert.match(validate({ board: "esp32", storage: "ble", blocks: [{ ...ble }] }), /klasickém ESP32/);
+  assert.equal(bleNeedsVariant("esp32s3"), false);
 }
 console.log("storage ok");
 
