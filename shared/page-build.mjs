@@ -19,12 +19,17 @@ export const WEB_URL = "https://espos.nomix.cz/";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
 
+const toLF = (s) => s.replace(/\r\n?/g, "\n");
+
 export function stripExports(logic) {
   return logic.split(/\r?\n/).map((l) => (l.startsWith("export ") ? l.slice(7) : l)).join("\n") + "\n";
 }
 
 /** Šablona + logika → stránka. mode: device | host | demo. */
 export function assemble({ template, logic, mode = "device", demo = null, variant = "full" }) {
+  // checkout s core.autocrlf=true (worktree na Windows) má CRLF; ořezání počítá s \n
+  template = toLF(template);
+  logic = toLF(logic);
   if (!template.includes("/*__LOGIC__*/")) throw new Error("template chybí /*__LOGIC__*/");
   let page = template
     .replace("/*__LOGIC__*/", () => stripExports(logic))
@@ -76,7 +81,7 @@ function shortenSection(page, startRe, endMark) {
 }
 
 export function toLite(page) {
-  let p = page;
+  let p = toLF(page);
   // 1) označené bloky
   // projdi značky popořadě: /*@rich*/ … /*@end*/ zmizí, /*@rich*/ … /*@else náhrada @end*/ → náhrada
   for (let i = p.indexOf("/*@rich*/"); i >= 0; i = p.indexOf("/*@rich*/", i)) {

@@ -24,6 +24,20 @@ for (const page of [full, lite]) {
   const js = page.split("<script>").slice(1).map((x) => x.split("</script>")[0]).join("\n;\n");
   assert.doesNotThrow(() => new Function(js), "skript ve stránce je platný JS");
 }
+// CRLF (checkout s core.autocrlf=true): stejný výsledek jako s LF
+{
+  const lf = (s) => s.replace(/\r\n/g, "\n");
+  const crlf = (s) => lf(s).replace(/\n/g, "\r\n");
+  const srcLF = { template: lf(src.template), logic: lf(src.logic) };
+  const srcCRLF = { template: crlf(src.template), logic: crlf(src.logic) };
+  for (const variant of ["full", "lite"]) {
+    const a = assemble({ ...srcLF, mode: "device", variant });
+    const b = assemble({ ...srcCRLF, mode: "device", variant });
+    assert.ok(!b.includes("\r"), "v " + variant + " nezbyl CR");
+    assert.equal(b, a, variant + ": CRLF dá stejnou stránku jako LF");
+  }
+  assert.equal(toLite(crlf(full)), toLite(full), "toLite snese CRLF");
+}
 // neuzavřená značka se pozná
 assert.throws(() => toLite("x /*@rich*/ y"));
 console.log("stranka ok (plna " + gz(full) + " B, orezana " + gz(lite) + " B gzip)");
