@@ -155,6 +155,10 @@ button:disabled { opacity: .4; cursor: default; }
 .tube { width: 22px; height: 92px; background: #1E1E1D; border-radius: 99px; position: relative; overflow: hidden; }
 .tube i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: linear-gradient(#ffb020, #ff6a3d); }
 .panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.edit-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px 24px; align-items: start; }
+.edit-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.edit-live { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--line, #333); border-radius: 10px; }
+.edit-live b { font-size: 1.6em; font-variant-numeric: tabular-nums; }
 label { display: flex; flex-direction: column; gap: 6px; color: #A3A19B; font-size: 13px; }
 label.inline { flex-direction: row; align-items: center; }
 label input, label select { width: 100%; }
@@ -7484,18 +7488,29 @@ function editHtml() {
       '<p class="muted">Bez zaškrtnutí karta na ploše není, ale pořád je v návrhu a jde použít v automatizaci.</p>' +
       '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat automatizaci</button></section>';
   }
+  const measures = block.kind === "sensor" || block.kind === "temperature" || block.kind === "analog_channel";
+  // Živá hodnota přímo v nastavení — kalibrace jde ladit bez odbíhání na plochu.
+  const liveBox = measures
+    ? '<div class="edit-live"><span class="muted">Teď měří</span><b data-live="temp:' + id + '">' + esc(tempText(liveOf(block.id), block)) + "</b></div>"
+    : block.kind === "binary_sensor"
+      ? '<div class="edit-live"><span class="muted">Teď hlásí</span><span class="lamp" data-lamp="' + id + '"></span><b data-live="dig:' + id + '">—</b></div>'
+      : "";
+  // Dva sloupce: vlevo co to je a kde, vpravo vlastní nastavení (kalibrace…); graf a záznam pod nimi přes celou šířku.
   return '<section class="panel"><div class="inline" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><h2 id="edit-title">' + esc(block.name) + '</h2>' + editNavButtons(block) + "</div>" +
+    '<div class="edit-cols"><div class="edit-col">' +
     '<label>Název<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
     (pinUses(block).length || block.expanderId || block.busId ? '<label>' + lab("Kde je umístěné", "where") + '<input data-field="where" data-id="' + id + '" value="' + esc(whereOf(block)) + '" maxlength="40" placeholder="např. akvárium vlevo, sklep u kotle"></label>' : "") +
     whatBox(block) + wiringBox(block, false) +
-    ((block.kind === "sensor" || block.kind === "temperature" || block.kind === "analog_channel") ? historyBox(block) + logBox(block) : "") +
-    (canExplainWhy(block) ? '<div data-why="' + esc(block.id) + '">' + whyBox(block) + "</div>" : "") +
     (block.kind === "temperature" || block.kind === "display" || block.kind === "i2c_expander" || block.kind === "doser" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat" ? "" : pinSelect(block)) +
     "<div class=\"muted\">Podoba na ploše</div>" + looksHtml(block) +
-    ((block.kind === "sensor" || block.kind === "temperature") ? alsoHtml(block) : "") +
     check(block, "pinned", "Zobrazit na ploše") +
     '<p class="muted">Bez zaškrtnutí karta na ploše není, ale pořád je v návrhu a jde použít v automatizaci (OLED / pravidla).</p>' +
+    '</div><div class="edit-col">' + liveBox +
     extra + alsoSettingsHtml(block) +
+    ((block.kind === "sensor" || block.kind === "temperature") ? alsoHtml(block) : "") +
+    (canExplainWhy(block) ? '<div data-why="' + esc(block.id) + '">' + whyBox(block) + "</div>" : "") +
+    "</div></div>" +
+    (measures ? historyBox(block) + logBox(block) : "") +
     '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat prvek</button></section>';
 }
 function inputSelect(block, tempsOnly) {
