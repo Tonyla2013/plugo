@@ -3345,17 +3345,41 @@ function catalogBadgeClass(group) {
   if (group === "Displej") return "g-disp";
   return "";
 }
+// Spínání relé a časová relé v katalogu — každá karta založí hotovou automatizaci (větu),
+// kde se jen vybere čidlo/tlačítko a co se má sepnout.
+const SWITCH_GROUP = "Spínání a časová relé";
+const SWITCH_CARDS = [
+  { id: "sw-range", type: "range", name: "Spínač podle čidla", text: "Zapne pod (nebo nad) hodnotou a vypne s rezervou — vlhkost, světlo, vzdálenost, CO₂, tlak…" },
+  { id: "sw-threshold", type: "threshold", name: "Překročení meze", text: "Když hodnota přeleze mez, sepne relé nebo pošle zprávu." },
+  { id: "sw-window", type: "window", name: "Okno od–do", text: "Sepne, jen když je hodnota mezi dvěma mezemi (nebo mimo ně)." },
+  { id: "sw-dusk", type: "threshold", name: "Soumrakový spínač", text: "Při setmění sepne světlo. Čeká, aby necvakalo při stínu nebo projíždějícím autě.", patch: { op: "lt", value: 50, delaySec: 120 }, srcSources: ["bh1750", "veml7700", "as7341"] },
+  { id: "sw-motion", type: "state", name: "Světlo při pohybu", text: "Pohyb rozsvítí a po odchodu ještě chvíli svítí.", patch: { holdMin: 2 }, srcSources: ["pir", "radar"] },
+  { id: "sw-ton", type: "state", name: "Zpožděné zapnutí", text: "Sepne, až vstup trvá aspoň nastavenou dobu (tlačítko podržet, dveře otevřené déle…).", patch: { holdMin: 0, delaySec: 5 } },
+  { id: "sw-tof", type: "state", name: "Zpožděné vypnutí (doběh)", text: "Vypne až za nastavenou dobu po vstupu — větrák po zhasnutí, čerpadlo po plováku.", patch: { holdMin: 2 } },
+  { id: "sw-stair", type: "state", name: "Schodišťový automat", text: "Stisk tlačítka rozsvítí na N minut, další stisk čas prodlouží.", patch: { holdMin: 3 }, srcSources: ["button"] },
+  { id: "sw-pulse", type: "pulse", name: "Impulzní relé", text: "Vstup sepne výstup na přesně nastavenou dobu (zvonek, vrata, dávka)." },
+  { id: "sw-toggle", type: "toggle", name: "Přepínač tlačítkem", text: "Každý stisk tlačítka přepne zapnuto ↔ vypnuto.", srcSources: ["button"] },
+  { id: "sw-cycle", type: "cycle", name: "Cyklovač", text: "Střídavě N zapnuto, M pauza — mlžení, větrání, míchání. Celý den nebo jen v čase." },
+  { id: "sw-time", type: "time", name: "Spínací hodiny", text: "Každý den od–do sepne výstup." },
+  { id: "sw-lost", type: "lost", name: "Hlídač výpadku čidla", text: "Když čidlo přestane měřit, dá výstup do bezpečného stavu (vypne topení…)." }
+].map((c) => Object.assign({ group: SWITCH_GROUP }, c));
 function catalogCardHtml(p) {
+  if (p.type) {
+    return '<button type="button" class="catalog-card" data-act="add-sentence" data-card="' + p.id + '" data-type="' + p.type + '">' +
+      '<span class="cat-badge g-auto">' + esc(p.group) + "</span>" +
+      "<strong>" + esc(p.name) + "</strong><span>" + esc(p.text) + "</span></button>";
+  }
   return '<button type="button" class="catalog-card" data-act="preset" data-preset="' + p.id + '">' +
     '<span class="cat-badge ' + catalogBadgeClass(p.group) + '">' + esc(p.group) + "</span>" +
     "<strong>" + esc(p.name) + "</strong><span>" + esc(p.text) + "</span></button>";
 }
 function catalogHtml() {
   const groups = [];
-  for (const p of PRESETS) if (!groups.includes(p.group)) groups.push(p.group);
+  const all = PRESETS.concat(SWITCH_CARDS);
+  for (const p of all) if (!groups.includes(p.group)) groups.push(p.group);
   const active = ui.catalogGroup || "all";
   const q = String(ui.catalogQ || "").trim().toLowerCase();
-  const filtered = PRESETS.filter((p) => {
+  const filtered = all.filter((p) => {
     if (active !== "all" && p.group !== active) return false;
     if (!q) return true;
     return (p.name + " " + p.text + " " + p.group).toLowerCase().includes(q);
@@ -3374,7 +3398,7 @@ function catalogHtml() {
       if (!list.length) return "";
       return '<section class="catalog-section">' +
         '<div class="catalog-section-head">' +
-        '<span class="cat-badge ' + catalogBadgeClass(g) + '">' + esc(g) + "</span>" +
+        '<span class="cat-badge ' + (g === SWITCH_GROUP ? "g-auto" : catalogBadgeClass(g)) + '">' + esc(g) + "</span>" +
         '<i class="sec-line" aria-hidden="true"></i>' +
         '<span class="sec-count">' + list.length + "</span></div>" +
         '<div class="catalog-grid">' + list.map(catalogCardHtml).join("") + "</div></section>";
@@ -5146,15 +5170,17 @@ async function onClick(ev) {
   if (act === "recipe-close") { ui.recipe = null; ui.view = "dash"; render(); return; }
   if (act === "recipe-set") { ui.recipe.answers[el.dataset.key] = el.dataset.val === "1"; render(); return; }
   if (act === "recipe-apply") { applyRecipeNow(); return; }
-  if (act === "add-sentence") { addSentenceRule(el.dataset.type); return; }
+  if (act === "add-sentence") { addSentenceRule(el.dataset.type, SWITCH_CARDS.find((c) => c.id === el.dataset.card)); return; }
   if (act === "s-type") {
     const rule = blockById(el.dataset.id);
     const old = sentenceOf(rule) || {};
-    const s = Object.assign(defaultSentence(el.dataset.type), { target: old.target || "", act: old.act || "on" });
-    if (el.dataset.type !== "time" && old.src) {
+    const type = el.dataset.type;
+    const s = Object.assign(defaultSentence(type), { target: old.target || "" });
+    if (type !== "lost" && type !== "toggle") s.act = old.act || "on";
+    if (type !== "time" && type !== "cycle" && old.src) {
       const src = blockById(old.src);
       const bin = src && (src.kind === "binary_sensor" || watchProfile(src).mode === "binary");
-      if ((el.dataset.type === "state") === !!bin) s.src = old.src;
+      if (type === "lost" || SENT_BINARY.has(type) === !!bin) s.src = old.src;
     }
     applySentence(rule, s);
     scheduleSave();
@@ -7448,6 +7474,23 @@ function sentSelect(rule, key, options, value) {
   return '<select class="s-pick" data-field="s-' + key + '" data-id="' + esc(rule.id) + '">' + options.map(([v, t]) =>
     '<option value="' + esc(v) + '"' + (String(value) === String(v) ? " selected" : "") + ">" + esc(t) + "</option>").join("") + "</select>";
 }
+const SENT_BINARY = new Set(["state", "pulse", "toggle"]);
+const SENT_DELAY = new Set(["threshold", "range", "window", "state"]);
+const DUR_F = { s: 1, min: 60, h: 3600 };
+function durUnit(s, key) {
+  const u = s[key + "U"];
+  if (DUR_F[u]) return u;
+  const v = Number(s[key]) || 0;
+  return v >= 3600 && v % 3600 === 0 ? "h" : v >= 60 && v % 60 === 0 ? "min" : "s";
+}
+/** Délka: číslo + jednotka (s / min / h); ve větě se ukládá v sekundách. */
+function sentDur(rule, key) {
+  const s = sentenceOf(rule);
+  const u = durUnit(s, key);
+  const n = Math.round(((Number(s[key]) || 0) / DUR_F[u]) * 100) / 100;
+  return '<input class="s-num" type="number" min="0" step="any" data-field="s-dur-' + key + '" data-id="' + esc(rule.id) + '" value="' + n + '"> ' +
+    sentSelect(rule, "durU-" + key, [["s", "s"], ["min", "min"], ["h", "h"]], u);
+}
 function sentNumber(rule, key, value, step) {
   return '<input class="s-num" type="number" step="' + (step || "any") + '" data-field="s-' + key + '" data-id="' + esc(rule.id) + '" value="' + (Number(value) || 0) + '">';
 }
@@ -7487,6 +7530,31 @@ function sentenceEditor(rule) {
     line = "Když " + pickSrc(numeric) + " " + sentSelect(rule, "dir", [["low", "klesne pod"], ["high", "stoupne nad"]], s.dir) + " " +
       sentNumber(rule, s.dir === "high" ? "value2" : "value", s.dir === "high" ? hi : lo) + " " + esc(unit) + ", " + doPart +
       ". Přestaň, až " + (s.dir === "high" ? "klesne pod " : "stoupne nad ") + sentNumber(rule, s.dir === "high" ? "value" : "value2", s.dir === "high" ? lo : hi) + " " + esc(unit) + ".";
+  } else if (s.type === "window") {
+    const lo = Math.min(Number(s.value), Number(s.value2));
+    const hi = Math.max(Number(s.value), Number(s.value2));
+    line = "Když " + pickSrc(numeric) + " je " + sentSelect(rule, "dir", [["in", "mezi"], ["out", "mimo rozmezí"]], s.dir === "out" ? "out" : "in") + " " +
+      sentNumber(rule, "value", lo) + " a " + sentNumber(rule, "value2", hi) + " " + esc(unit) + ", " + doPart;
+  } else if (s.type === "pulse" || s.type === "toggle") {
+    let onT = "se zapne";
+    let offT = "se vypne";
+    if (src && src.kind === "binary_sensor") {
+      const k = BINARY_KINDS[src.source] || BINARY_KINDS.generic;
+      onT = "ohlásí „" + k.on + "“";
+      offT = "ohlásí „" + k.off + "“";
+    }
+    const when = pickSrc(binaries) + " " + sentSelect(rule, "state", [["on", onT], ["off", offT]], s.state);
+    line = s.type === "toggle"
+      ? "Pokaždé, když " + when + ", přepni " + sentSelect(rule, "target", [["", "— vyber —"]].concat(targets.filter((b) => !isPulseOut(b) && b.kind !== "notify").map((b) => [b.id, b.name])), s.target) + " (zapnuto ↔ vypnuto)"
+      : "Když " + when + ", " + doPart + " na " + sentDur(rule, "pulseSec") + " (impulz)";
+  } else if (s.type === "cycle") {
+    const all = Number(s.start) === Number(s.end);
+    line = sentSelect(rule, "cyc-all", [["all", "Pořád dokola"], ["time", "Každý den v čase"]], all ? "all" : "time") +
+      (all ? "" : " od " + '<input type="time" class="s-num" data-field="s-start" data-id="' + id + '" value="' + hhmm(s.start) + '">' +
+        " do " + '<input type="time" class="s-num" data-field="s-end" data-id="' + id + '" value="' + hhmm(s.end) + '">') +
+      ": " + doPart + " na " + sentDur(rule, "onSec") + ", pak pauza " + sentDur(rule, "offSec");
+  } else if (s.type === "lost") {
+    line = "Když " + pickSrc(numeric.concat(binaries.filter((b) => b.kind === "binary_sensor"))) + " přestane měřit déle než " + sentDur(rule, "delaySec") + ", " + doPart;
   } else if (s.type === "state") {
     let onT = "je zapnuto";
     let offT = "je vypnuto";
@@ -7501,10 +7569,15 @@ function sentenceEditor(rule) {
   } else {
     line = "Když " + pickSrc(numeric) + " je " + sentSelect(rule, "op", [["gt", "nad"], ["lt", "pod"]], s.op) + " " + sentNumber(rule, "value", s.value) + " " + esc(unit) + ", " + doPart;
   }
-  const maxOpt = tgt && tgt.kind !== "notify"
+  const delayOpt = SENT_DELAY.has(s.type)
+    ? '<label class="inline s-opt"><input type="checkbox" data-field="s-delay-on" data-id="' + id + '"' + (Number(s.delaySec) > 0 ? " checked" : "") + "> zapnout, až to trvá aspoň</label>" +
+      (Number(s.delaySec) > 0 ? " " + sentDur(rule, "delaySec") : "") +
+      ' <span class="muted">(zpožděné zapnutí — relé necvaká při krátkém výkyvu)</span>'
+    : "";
+  const maxOpt = (tgt && tgt.kind !== "notify" && s.type !== "toggle" && s.type !== "lost"
     ? '<label class="inline s-opt"><input type="checkbox" data-field="s-max-on" data-id="' + id + '"' + (Number(s.maxMin) > 0 ? " checked" : "") + "> pojistka: nejdéle na</label>" +
       (Number(s.maxMin) > 0 ? " " + sentNumber(rule, "maxMin", s.maxMin, 0.5) + " min" : "") + helpDot("s.max")
-    : "";
+    : "") + (delayOpt ? "<br>" + delayOpt : "");
   const problem = sentenceProblem(s, config);
   const live = (state.blocks && state.blocks[rule.id]) || {};
   return '<div class="sentence-box">' + types +
@@ -7526,13 +7599,19 @@ function sentenceRuleEditor(rule) {
     '<button type="button" data-act="s-to-graph" data-id="' + id + '">Upravit jako bloky</button></details>' +
     '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat automatizaci</button></section>';
 }
-function addSentenceRule(type) {
+function addSentenceRule(type, card) {
   const names = new Set(config.blocks.map((b) => b.name));
-  let name = "Nová automatizace";
+  const base = card ? card.name : "Nová automatizace";
+  let name = base;
   let n = 2;
-  while (names.has(name)) name = "Nová automatizace " + (n++);
+  while (names.has(name)) name = base + " " + (n++);
   const rule = { id: nid(), kind: "rule", name, appearance: "veta", pin: -1, pinned: true, order: nextOrder() };
-  applySentence(rule, defaultSentence(type || "threshold"));
+  const sent = Object.assign(defaultSentence(type || "threshold"), card && card.patch ? card.patch : {});
+  if (card && card.srcSources) {
+    const src = config.blocks.find((b) => card.srcSources.includes(b.source));
+    if (src) sent.src = src.id;
+  }
+  applySentence(rule, sent);
   config.blocks.push(rule);
   const err = validate(config);
   if (err) { config.blocks = config.blocks.filter((b) => b.id !== rule.id); toast(err); return; }
@@ -7546,6 +7625,10 @@ function onSentenceField(field, el, rule) {
   const s = Object.assign({}, sentenceOf(rule));
   const key = field.slice(2);
   if (key === "start" || key === "end") s[key] = minutesFromTime(el.value);
+  else if (key.startsWith("dur-")) { const k = key.slice(4); s[k + "U"] = durUnit(s, k); s[k] = Math.max(0, Math.round((Number(el.value) || 0) * DUR_F[s[k + "U"]])); }
+  else if (key.startsWith("durU-")) { const k = key.slice(5); const n = (Number(s[k]) || 0) / DUR_F[durUnit(s, k)]; s[k + "U"] = DUR_F[el.value] ? el.value : "s"; s[k] = Math.round(n * DUR_F[s[k + "U"]]); }
+  else if (key === "delay-on") s.delaySec = el.checked ? 5 : 0;
+  else if (key === "cyc-all") { if (el.value === "all") { s.start = 0; s.end = 0; } else { s.start = 420; s.end = 1260; } }
   else if (key === "hold-on") s.holdMin = el.checked ? 2 : 0;
   else if (key === "max-on") s.maxMin = el.checked ? 5 : 0;
   else if (["value", "value2", "level", "holdMin", "maxMin"].includes(key)) s[key] = Number(el.value);

@@ -2524,7 +2524,7 @@ export function validate(config) {
   for (const [pin, info] of dhtPins) {
     if (exclusive.has(pin)) return "GPIO " + pin + " je u „" + exclusive.get(pin) + "“ i u „" + info.name + "“.";
   }
-  const ops = new Set(["gt", "lt", "gte", "lte", "eq", "on", "off"]);
+  const ops = new Set(["gt", "lt", "gte", "lte", "eq", "on", "off", "lost"]);
   const acts = new Set(["pwm", "on", "off", "own", "rgb", "dose"]);
   const fns = new Set([
     "and", "or", "xor", "nand", "nor", "not", "rs", "interlock",
@@ -3028,8 +3028,10 @@ function conditionHit(cond, blocks, out) {
   const src = blocks.find((b) => b.id === cond.id);
   if (!src) return null;
   const n = blockReading(src, out[src.id]);
-  if (n == null) return null;
   const op = cond.op || "gt";
+  // „lost“ = čidlo nedává platnou hodnotu (odpojené, vadné) — hlídač výpadku
+  if (op === "lost") return (n == null) !== !!cond.not;
+  if (n == null) return null;
   let hit = false;
   if (op === "on") hit = n > 0;
   else if (op === "off") hit = n <= 0;
@@ -3293,14 +3295,35 @@ function applyRules(config, out, memory, secondOfDay, nowSec) {
  *             Když [čidlo] stoupne nad [B], zapni [výstup]; vypni až pod [A]  (dir "high")
  *  state      Když [vstup] je zapnutý/vypnutý, [udělej] [výstup] (a drž ještě N min)
  *  time       Každý den od [čas] do [čas] [udělej] [výstup]
+ *  window     Když [čidlo] je mezi/mimo [A] a [B], [udělej] [výstup]
+ *  pulse      Když se [vstup] zapne, [udělej] [výstup] na N (impulz pevné délky)
+ *  toggle     Každé stisknutí [tlačítka] přepne [výstup]
+ *  cycle      [výstup] střídavě N zapnuto / M vypnuto (celý den nebo od–do)
+ *  lost       Když [čidlo] přestane měřit (déle než N), [udělej] [výstup]
+ * U threshold, range, window a state jde přidat „trvá to aspoň N“ (zpožděné zapnutí,
+ * soumrakový spínač bez cvakání) — delaySec, časy jsou v sekundách.
  * =================================================================== */
 
 export const SENTENCE_TYPES = [
   { id: "threshold", name: "Když hodnota přeleze mez", icon: "📈", hint: "Teplota nad 30 °C → pošli zprávu" },
   { id: "range", name: "Udržuj v rozmezí", icon: "🎯", hint: "Pod 24 °C zapni topení, nad 25 °C vypni" },
   { id: "state", name: "Když se něco stane", icon: "🔔", hint: "Pohyb → rozsviť na 2 minuty" },
-  { id: "time", name: "Podle hodin", icon: "⏰", hint: "Od 7:00 do 21:00 zapni světlo" }
+  { id: "time", name: "Podle hodin", icon: "⏰", hint: "Od 7:00 do 21:00 zapni světlo" },
+  { id: "window", name: "Mezi dvěma hodnotami", icon: "↔️", hint: "Hladina mezi 20 a 80 % → zelená kontrolka" },
+  { id: "pulse", name: "Impulz", icon: "⚡", hint: "Stisk tlačítka → zvonek na 3 s" },
+  { id: "toggle", name: "Přepínač tlačítkem", icon: "🔘", hint: "Každý stisk zapne / vypne světlo" },
+  { id: "cycle", name: "Cyklovač", icon: "🔁", hint: "Mlžení 10 s zapnuto, 5 min vypnuto" },
+  { id: "lost", name: "Hlídač výpadku čidla", icon: "🛟", hint: "Teploměr přestal měřit → vypni topení" }
 ];
+
+/** Délka v sekundách → „30 s“, „2 min“, „1,5 h“ (pro věty). */
+export function fmtDur(sec) {
+  const v = Number(sec) || 0;
+  const r = (n) => (Math.round(n * 10) / 10).toString().replace(".", ",");
+  if (v >= 3600 && v % 360 === 0) return r(v / 3600) + " h";
+  if (v >= 60 && v % 6 === 0) return r(v / 60) + " min";
+  return r(v) + " s";
+}
 
 let sentSeq = 0;
 function sid(prefix) {
@@ -3310,9 +3333,13 @@ function sid(prefix) {
 
 /** Výchozí věta pro daný druh. */
 export function defaultSentence(type) {
-  const base = { v: 1, type: type || "threshold", src: "", op: "gt", value: 30, value2: 25, dir: "low", state: "on", start: 420, end: 1260, target: "", act: "on", level: 100, holdMin: 0, maxMin: 0 };
+  const base = { v: 1, type: type || "threshold", src: "", op: "gt", value: 30, value2: 25, dir: "low", state: "on", start: 420, end: 1260, target: "", act: "on", level: 100, holdMin: 0, maxMin: 0, delaySec: 0 };
   if (type === "range") Object.assign(base, { value: 24, value2: 25 });
   if (type === "state") Object.assign(base, { holdMin: 2 });
+  if (type === "window") Object.assign(base, { value: 20, value2: 80, dir: "in" });
+  if (type === "pulse") Object.assign(base, { pulseSec: 3 });
+  if (type === "cycle") Object.assign(base, { onSec: 10, offSec: 300, start: 0, end: 0 });
+  if (type === "lost") Object.assign(base, { delaySec: 30, act: "off" });
   return base;
 }
 
@@ -3344,6 +3371,16 @@ export function sentenceToGraph(s) {
     const a = actNode(x + 720, y);
     edge(and.id, "yes", a.id);
   };
+  // „trvá to aspoň N s“: main → zpožděné zapnutí (ton) → dál; bez zpoždění rovnou dál
+  const delaySec = Math.max(0, Math.round(Number(s.delaySec) || 0));
+  const withDelay = (main, port, x, y) => {
+    if (delaySec <= 0) { withMax(main, port, x, y); return; }
+    const d = { id: sid("g"), kind: "gate", join: "ton", value: delaySec, x: x + 240, y: y + 220 };
+    nodes.push(d);
+    edge(main.id, port, d.id);
+    withMax(d, "yes", x + 240, y + 220);
+  };
+  const secOf = (v, def) => Math.max(1, Math.round(Number(v) > 0 ? Number(v) : def));
   if (s.type === "time") {
     const g = { id: sid("g"), kind: "gate", join: "sched", value: Math.round(Number(s.start) || 0), value2: Math.round(Number(s.end) || 0), x: 300, y: 60 };
     nodes.push(g);
@@ -3355,16 +3392,59 @@ export function sentenceToGraph(s) {
     const hi = Math.max(Number(s.value), Number(s.value2));
     const g = { id: sid("g"), kind: "gate", join: "hyst", cardId: s.src || "", value: lo, value2: hi, x: 300, y: 60 };
     nodes.push(g);
-    withMax(g, s.dir === "high" ? "no" : "yes", 300, 60);
+    withDelay(g, s.dir === "high" ? "no" : "yes", 300, 60);
+    return { nodes, edges };
+  }
+  if (s.type === "window") {
+    const lo = Math.min(Number(s.value), Number(s.value2));
+    const hi = Math.max(Number(s.value), Number(s.value2));
+    const g = { id: sid("g"), kind: "gate", join: "window", cardId: s.src || "", value: lo, value2: hi, x: 300, y: 60 };
+    nodes.push(g);
+    withDelay(g, s.dir === "out" ? "no" : "yes", 300, 60);
+    return { nodes, edges };
+  }
+  if (s.type === "cycle") {
+    const g = { id: sid("g"), kind: "gate", join: "sched", value: Math.round(Number(s.start) || 0), value2: Math.round(Number(s.end) || 0), x: 300, y: 60 };
+    const cy = { id: sid("g"), kind: "gate", join: "cycle", value: secOf(s.onSec, 10), value2: secOf(s.offSec, 300), x: 540, y: 60 };
+    nodes.push(g, cy);
+    edge(g.id, "yes", cy.id);
+    withMax(cy, "yes", 540, 60);
+    return { nodes, edges };
+  }
+  if (s.type === "pulse" || s.type === "toggle") {
+    const c = { id: sid("c"), kind: "cond", cardId: s.src || "", op: s.state === "off" ? "off" : "on", value: 0, not: false, x: 24, y: 60 };
+    const g = s.type === "pulse"
+      ? { id: sid("g"), kind: "gate", join: "tp", value: secOf(s.pulseSec, 3), x: 300, y: 60 }
+      : { id: sid("g"), kind: "gate", join: "toggle", x: 300, y: 60 };
+    nodes.push(c, g);
+    edge(c.id, "out", g.id);
+    withMax(g, "yes", 300, 60);
+    return { nodes, edges };
+  }
+  if (s.type === "lost") {
+    const c = { id: sid("c"), kind: "cond", cardId: s.src || "", op: "lost", value: 0, not: false, x: 24, y: 60 };
+    const g = { id: sid("g"), kind: "gate", join: "and", x: 300, y: 60 };
+    nodes.push(c, g);
+    edge(c.id, "out", g.id);
+    withDelay(g, "yes", 300, 60);
     return { nodes, edges };
   }
   if (s.type === "state") {
     const c = { id: sid("c"), kind: "cond", cardId: s.src || "", op: s.state === "off" ? "off" : "on", value: 0, not: false, x: 24, y: 60 };
     nodes.push(c);
+    let head = c;
+    let port = "out";
+    if (delaySec > 0) {
+      const d = { id: sid("g"), kind: "gate", join: "ton", value: delaySec, x: 160, y: 200 };
+      nodes.push(d);
+      edge(c.id, "out", d.id);
+      head = d;
+      port = "yes";
+    }
     const hold = Math.round((Number(s.holdMin) || 0) * 60);
     const g = { id: sid("g"), kind: "gate", join: hold > 0 ? "tof" : "and", value: hold > 0 ? hold : undefined, x: 300, y: 60 };
     nodes.push(g);
-    edge(c.id, "out", g.id);
+    edge(head.id, port, g.id);
     withMax(g, "yes", 300, 60);
     return { nodes, edges };
   }
@@ -3373,7 +3453,7 @@ export function sentenceToGraph(s) {
   const g = { id: sid("g"), kind: "gate", join: "and", x: 300, y: 60 };
   nodes.push(c, g);
   edge(c.id, "out", g.id);
-  withMax(g, "yes", 300, 60);
+  withDelay(g, "yes", 300, 60);
   return { nodes, edges };
 }
 
@@ -3405,12 +3485,35 @@ export function sentenceText(s, config) {
   else if (s.act === "pwm") doIt = "nastav " + tgtName + " na " + fmtNum(s.level) + " %";
   else doIt = "zapni " + tgtName;
   const maxPart = Number(s.maxMin) > 0 ? ", ale nejdéle na " + fmtNum(s.maxMin) + " min" : "";
+  const lastsPart = Number(s.delaySec) > 0 ? " a trvá to aspoň " + fmtDur(s.delaySec) : "";
   if (s.type === "time") return "Každý den od " + hhmm(s.start) + " do " + hhmm(s.end) + " " + doIt + maxPart + ".";
   if (s.type === "range") {
     const lo = Math.min(Number(s.value), Number(s.value2));
     const hi = Math.max(Number(s.value), Number(s.value2));
-    if (s.dir === "high") return "Když " + srcName + " stoupne nad " + fmtNum(hi) + u + ", " + doIt + maxPart + ". Přestaň, až klesne pod " + fmtNum(lo) + u + ".";
-    return "Když " + srcName + " klesne pod " + fmtNum(lo) + u + ", " + doIt + maxPart + ". Přestaň, až stoupne nad " + fmtNum(hi) + u + ".";
+    if (s.dir === "high") return "Když " + srcName + " stoupne nad " + fmtNum(hi) + u + lastsPart + ", " + doIt + maxPart + ". Přestaň, až klesne pod " + fmtNum(lo) + u + ".";
+    return "Když " + srcName + " klesne pod " + fmtNum(lo) + u + lastsPart + ", " + doIt + maxPart + ". Přestaň, až stoupne nad " + fmtNum(hi) + u + ".";
+  }
+  if (s.type === "window") {
+    const lo = Math.min(Number(s.value), Number(s.value2));
+    const hi = Math.max(Number(s.value), Number(s.value2));
+    return "Když " + srcName + " je " + (s.dir === "out" ? "mimo rozmezí " : "mezi ") + fmtNum(lo) + " a " + fmtNum(hi) + u + lastsPart + ", " + doIt + maxPart + ".";
+  }
+  if (s.type === "cycle") {
+    const when = Number(s.start) === Number(s.end) ? "Pořád dokola" : "Každý den od " + hhmm(s.start) + " do " + hhmm(s.end);
+    return when + ": " + doIt + " na " + fmtDur(s.onSec) + ", pak " + fmtDur(s.offSec) + " pauza" + maxPart + ".";
+  }
+  if (s.type === "lost") return "Když " + srcName + " přestane měřit (déle než " + fmtDur(s.delaySec || 1) + "), " + doIt + ".";
+  if (s.type === "pulse" || s.type === "toggle") {
+    let what = s.state === "off" ? "se vypne" : "se zapne";
+    if (src && src.kind === "binary_sensor") {
+      const k = BINARY_KINDS[src.source] || BINARY_KINDS.generic;
+      what = "ohlásí „" + (s.state === "off" ? k.off : k.on) + "“";
+    }
+    if (s.type === "toggle") {
+      const t = tgt ? tgt.name : "(vyber, co ovládat)";
+      return "Pokaždé, když " + srcName + " " + what + ", přepni " + t + " (zapnuto ↔ vypnuto).";
+    }
+    return "Když " + srcName + " " + what + ", " + doIt + " na " + fmtDur(s.pulseSec) + " (impulz)" + maxPart + ".";
   }
   if (s.type === "state") {
     let what = s.state === "off" ? "je vypnuto" : "je zapnuto";
@@ -3419,19 +3522,21 @@ export function sentenceText(s, config) {
       what = "hlásí „" + (s.state === "off" ? k.off : k.on) + "“";
     }
     const hold = Number(s.holdMin) > 0 ? " a nech to ještě " + fmtNum(s.holdMin) + " min" : "";
-    return "Když " + srcName + " " + what + ", " + doIt + hold + maxPart + ".";
+    return "Když " + srcName + " " + what + lastsPart + ", " + doIt + hold + maxPart + ".";
   }
-  return "Když " + srcName + " je " + (s.op === "lt" ? "pod " : "nad ") + fmtNum(s.value) + u + ", " + doIt + maxPart + ".";
+  return "Když " + srcName + " je " + (s.op === "lt" ? "pod " : "nad ") + fmtNum(s.value) + u + lastsPart + ", " + doIt + maxPart + ".";
 }
 
 /** Je věta úplná (má čidlo i cíl)? Vrací "" nebo lidskou chybu. */
 export function sentenceProblem(s, config) {
   if (!s) return "Chybí věta.";
   const ids = new Set((config && config.blocks || []).map((b) => b.id));
-  if (s.type !== "time" && !ids.has(s.src)) return "Vyber, co se má hlídat.";
+  if (s.type !== "time" && s.type !== "cycle" && !ids.has(s.src)) return "Vyber, co se má hlídat.";
   if (!ids.has(s.target)) return "Vyber, co se má stát.";
   if (s.type === "time" && Number(s.start) === Number(s.end)) return "Začátek a konec nesmí být stejný.";
-  if (s.type === "range" && Number(s.value) === Number(s.value2)) return "Spodní a horní hranice musí být různé.";
+  if ((s.type === "range" || s.type === "window") && Number(s.value) === Number(s.value2)) return "Spodní a horní hranice musí být různé.";
+  if (s.type === "cycle" && !(Number(s.onSec) >= 1 && Number(s.offSec) >= 1)) return "Zapnutí i pauza musí trvat aspoň 1 s.";
+  if (s.type === "pulse" && !(Number(s.pulseSec) >= 1)) return "Impulz musí trvat aspoň 1 s.";
   return "";
 }
 

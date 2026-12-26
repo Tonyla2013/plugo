@@ -340,8 +340,8 @@ static bool readConds(JsonVariant list, std::vector<Cond> &out, const String &na
     Cond c;
     c.id = cleanText(row["id"] | "", 16);
     c.op = cleanText(row["op"] | "gt", 8);
-    if (c.op != "gt" && c.op != "lt" && c.op != "gte" && c.op != "lte" && c.op != "eq" && c.op != "on" && c.op != "off") c.op = "gt";
-    c.value = clampRange(row["value"] | 0.0f, -1000, 10000);
+    if (c.op != "gt" && c.op != "lt" && c.op != "gte" && c.op != "lte" && c.op != "eq" && c.op != "on" && c.op != "off" && c.op != "lost") c.op = "gt";
+    c.value = clampRange(row["value"] | 0.0f, -100000, 100000);  // lux až 65535, časy v s až ~27 h
     c.neg = row["not"] | false;
     if (c.id.length() && !validId(c.id)) {
       err = "„" + name + "“ odkazuje na neznámou kartu.";
@@ -903,8 +903,8 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         gn.op = cleanText(n["op"] | "gt", 8);
         gn.act = cleanText(n["act"] | "on", 8);
         if (gn.act != "pwm" && gn.act != "on" && gn.act != "off" && gn.act != "own" && gn.act != "rgb" && gn.act != "dose") gn.act = "on";
-        gn.value = clampRange(n["value"] | 0.0f, -1000, 10000);
-        gn.value2 = clampRange(n["value2"] | 0.0f, -1000, 10000);
+        gn.value = clampRange(n["value"] | 0.0f, -100000, 100000);
+        gn.value2 = clampRange(n["value2"] | 0.0f, -100000, 100000);
         gn.neg = n["not"] | false;
         gn.rgbR = (int)clampRange(n["r"] | 64.0f, 0, 255);
         gn.rgbG = (int)clampRange(n["g"] | 128.0f, 0, 255);

@@ -890,7 +890,10 @@ static int conditionHit(const Cond &c) {
   Live *lv = liveById(c.id);
   if (!src || !lv) return -1;
   float n = 0;
-  if (!readingOf(*src, *lv, n)) return -1;
+  bool have = readingOf(*src, *lv, n);
+  // „lost“ = čidlo nedává platnou hodnotu (odpojené, vadné) — hlídač výpadku
+  if (c.op == "lost") return (have ? 0 : 1) ^ (c.neg ? 1 : 0);
+  if (!have) return -1;
   bool hit = false;
   if (c.op == "on") hit = n > 0;
   else if (c.op == "off") hit = n <= 0;
@@ -1151,6 +1154,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     return st->phase ? 1 : 0;
   }
   if (join == "sched") {
+    if ((int)gn.value == (int)gn.value2) return 1;  // „celý den“ platí i bez známého času (cyklovač)
     if (sod < 0) return -1;
     int start = (int)gn.value;
     int end = (int)gn.value2;

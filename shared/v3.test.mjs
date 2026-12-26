@@ -307,3 +307,40 @@ console.log("oled design ok");
   assert.equal(bad.offset, 50);
   console.log("dalkomer ok");
 }
+
+// ---- Spínání a časová relé (věty: impulz, přepínač, cyklovač, zpoždění, okno, hlídač) ----
+{
+  const L = await import("./logic.mjs");
+  const P = (id) => JSON.parse(JSON.stringify(L.PRESETS.find((p) => p.id === id).block));
+  const run = (type, patch, inputs) => {
+    const btn = Object.assign(P("button"), { id: "btn", pin: 4 });
+    const lux = Object.assign(P("bh1750"), { id: "lux" });
+    const rel = Object.assign(P("switch"), { id: "rel", pin: 5 });
+    const rule = { id: "r1", kind: "rule", name: "R", appearance: "veta", pin: -1 };
+    L.applySentence(rule, Object.assign(L.defaultSentence(type), { target: "rel", src: patch.src || "btn" }, patch));
+    const c = { board: "esp32s3", blocks: [btn, lux, rel, rule] };
+    assert.equal(L.validate(c), "", type);
+    assert.equal(L.sentenceProblem(rule.ux.sentence, c), "", type);
+    const mem = {};
+    return inputs.map((v, t) => {
+      const out = L.evaluate(c, 43200 + t, t, mem, { simValues: v === null ? {} : { [patch.src || "btn"]: v } });
+      return out.rel && out.rel.output ? 1 : 0;
+    }).join("");
+  };
+  assert.equal(run("pulse", { pulseSec: 3 }, [0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0]), "01110000011100", "impulz má pevnou délku");
+  assert.equal(run("toggle", {}, [0, 1, 0, 0, 1, 0, 1, 1, 0]), "011100111", "každý stisk přepne");
+  assert.equal(run("cycle", { onSec: 2, offSec: 3 }, Array(12).fill(null)), "110001100011", "cyklovač 2 s / 3 s");
+  assert.equal(run("state", { holdMin: 0, delaySec: 3 }, [0, 1, 1, 1, 1, 1, 0, 1, 1, 0]), "0000110000", "zpožděné zapnutí");
+  assert.equal(run("threshold", { src: "lux", op: "lt", value: 50, delaySec: 3 }, [100, 10, 10, 10, 10, 100, 10, 10]), "00001000", "soumrak čeká");
+  assert.equal(run("window", { src: "lux", value: 20, value2: 80, dir: "in" }, [10, 30, 79, 81, 50]), "01101");
+  assert.equal(run("window", { src: "lux", value: 20, value2: 80, dir: "out" }, [10, 30, 79, 81, 50]), "10010");
+  // hlídač: podmínka „lost“ projde validací a graf má zpoždění
+  run("lost", { src: "lux", delaySec: 30 }, [null]);
+  const g = L.sentenceToGraph(Object.assign(L.defaultSentence("lost"), { src: "lux", target: "rel" }));
+  assert.ok(g.nodes.some((n) => n.kind === "cond" && n.op === "lost"));
+  assert.ok(g.nodes.some((n) => n.kind === "gate" && n.join === "ton" && n.value === 30));
+  assert.equal(L.fmtDur(90), "1,5 min");
+  assert.equal(L.fmtDur(7200), "2 h");
+  assert.equal(L.fmtDur(45), "45 s");
+  console.log("casova rele ok");
+}
