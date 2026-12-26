@@ -7978,6 +7978,11 @@ function deckLists() {
   const pick = (kinds, max) => {
     let list = pinned.filter((b) => kinds.includes(b.kind));
     if (!list.length) list = config.blocks.filter((b) => kinds.includes(b.kind));
+    // druhá hodnota téhož čidla (SHT31 vlhkost u teploty) je v kartě přes „also“ — v pásu hned za ní
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i].also && blockById(list[i].also);
+      if (a && kinds.includes(a.kind) && !list.includes(a)) list.splice(i + 1, 0, a);
+    }
     return list.slice(0, max);
   };
   let outs = pinned.filter((b) => DECK_OUTS.includes(b.kind));
