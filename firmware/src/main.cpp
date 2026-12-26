@@ -20,7 +20,7 @@ void setup() {
   serialCfgBegin();
   delay(400);
   Serial.println();
-  Serial.println("ESP OS " ESP_OS_VERSION);
+  Serial.println("ESP OS " ESP_OS_VERSION " (c) 2026 Tonda Skolas");
   bootConfig();
   journalInit();
   // AP musí naběhnout dřív než senzory/engine — při hang v I2C by jinak

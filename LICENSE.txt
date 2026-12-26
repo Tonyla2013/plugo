@@ -1,0 +1,19 @@
+ESP OS
+Copyright (c) 2026 Tonda Školas. Všechna práva vyhrazena.
+
+Tento software (firmware, webový editor, návod, obrázky a dokumentace) je
+autorským dílem Tondy Školase.
+
+Smíš:
+  - používat ESP OS zdarma pro vlastní potřebu (doma, v dílně, na zkoušku),
+  - nahrát ho do svých desek z webu espos.nomix.cz.
+
+Bez písemného svolení autora nesmíš:
+  - kód ani jeho části kopírovat, upravovat a šířit dál,
+  - prodávat ho nebo ho používat v placeném produktu či službě,
+  - vydávat ho (celý ani část) za vlastní práci nebo odstranit údaje o autorovi.
+
+Software je poskytován „tak, jak je“, bez záruky. Autor neodpovídá za škody
+vzniklé jeho použitím.
+
+Kontakt na autora: přes web nomix.cz.

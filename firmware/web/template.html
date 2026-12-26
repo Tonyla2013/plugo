@@ -1,7 +1,10 @@
 <!DOCTYPE html>
+<!-- ESP OS © 2026 Tonda Školas. Všechna práva vyhrazena. Šíření, prodej a vydávání za vlastní bez písemného svolení autora zakázáno. -->
 <html lang="cs">
 <head>
 <meta charset="utf-8">
+<meta name="author" content="Tonda Školas">
+<meta name="copyright" content="© 2026 Tonda Školas">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0C0C0C">
@@ -4233,7 +4236,7 @@ function paintLive() {
     }
   }
   const meta = document.getElementById("sys-meta");
-  if (meta) meta.textContent = "Verze " + (state.version || "0.1.0") + " · " + currentBoard().name + (state.heap ? " · volná paměť " + state.heap + " B" : "") + (state.ap ? " · " + state.ap : "");
+  if (meta) meta.textContent = "Verze " + (state.version || "0.1.0") + " · " + currentBoard().name + (state.heap ? " · volná paměť " + state.heap + " B" : "") + (state.ap ? " · " + state.ap : "") + " · ESP OS © 2026 Tonda Školas";
   document.querySelectorAll('[data-live="pwm-sim"]').forEach((el) => {
     if (!simOn) { el.textContent = ""; return; }
     const left = state.pwmSim && state.pwmSim.active
@@ -7399,6 +7402,7 @@ function guideHtml() {
     "<ol><li>Automatizace → <b>Prázdná tabule s bloky</b>.</li><li><b>+ vstup</b> = co hlídáš, <b>+ funkce</b> = jak rozhodnout, <b>+ Tak</b> = co se stane.</li>" +
     "<li>Čáru táhni z pravé tečky na levou. Oranžová tečka = když platí, zelená = když neplatí.</li></ol>" +
     "<h3>Funkce podle toho, co chceš vyřešit</h3>" + groups + "</details>" +
+    '<p class="muted" style="margin-top:24px">ESP OS © 2026 Tonda Školas. Všechna práva vyhrazena.</p>' +
     "</section>";
 }
 /* ---------- Rychlý start na ploše ---------- */

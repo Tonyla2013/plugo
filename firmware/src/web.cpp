@@ -359,6 +359,7 @@ static void handleState() {
   doc["wifiSsid"] = gCfg.ssid;
   if (netConnected()) doc["wifiRssi"] = WiFi.RSSI();
   doc["version"] = ESP_OS_VERSION;
+  doc["author"] = "ESP OS (c) 2026 Tonda Skolas";
   doc["board"] = boardId();
   doc["chip"] = boardChipName();
   doc["heap"] = ESP.getFreeHeap();
