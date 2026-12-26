@@ -566,11 +566,27 @@ static void readDhtAll() {
   }
 }
 
+// Po výpadku napájení (servo, relé) se VL53L0X umí „zaseknout“: na sběrnici je, ale měření
+// nikdy nedoběhne (timeout). Pět timeoutů po sobě → čidlo znovu nastavit. Mimo dosah (8190)
+// není chyba — to jen ukáže „– –“.
+static uint8_t l0Timeouts = 0;
+static uint32_t l0RetryAt = 0;
+
 static float readDistance(bool l1) {
   int mm = -1;
+  if (!l1 && !l0Ok && wantL0 && millis() >= l0RetryAt) {
+    l0RetryAt = millis() + 10000;
+    bindTof();
+  }
   if (!l1 && l0Ok) {
     uint16_t raw = vl53l0x.readRangeContinuousMillimeters();
-    if (!vl53l0x.timeoutOccurred()) mm = (int)raw;
+    if (!vl53l0x.timeoutOccurred()) { mm = (int)raw; l0Timeouts = 0; }
+    else if (++l0Timeouts >= 5) {
+      l0Timeouts = 0;
+      l0RetryAt = millis() + 10000;
+      Serial.println("VL53L0X: timeout, znovu nastavuji");
+      bindTof();
+    }
   } else if (l1 && l1Ok) {
     if (vl53l1x.checkForDataReady()) {
       mm = vl53l1x.getDistance();
