@@ -261,6 +261,20 @@ static uint8_t tofModel() {
   return 0;
 }
 
+// VL53L0X: SOFT_RESET_GO2_SOFT_RESET_N (0xBF) — 0 = reset, 1 = rozběh; pak počkat na boot.
+static void tofSoftReset() {
+  Wire.beginTransmission(0x29);
+  Wire.write(0xBF);
+  Wire.write(0x00);
+  if (Wire.endTransmission() != 0) return;
+  delay(2);
+  Wire.beginTransmission(0x29);
+  Wire.write(0xBF);
+  Wire.write(0x01);
+  Wire.endTransmission();
+  delay(5);  // boot čidla ~1,2 ms
+}
+
 static void bindTof() {
   l0Ok = false;
   l1Ok = false;
@@ -281,9 +295,11 @@ static void bindTof() {
   }
   if (wantL0 && model != 0xEA) {
     vl53l0x.setTimeout(200);
-    // čidlo mohlo zůstat v nepřetržitém měření ze starší verze (restart ESP ho nevypne)
-    vl53l0x.stopContinuous();
-    delay(5);
+    // Čidlo mohlo zůstat v nepřetržitém měření (restart ESP ho nevypne). Pozor: knihovní
+    // stopContinuous() před init() zapíše 0 do registru 0x91 a init() si odtud čte
+    // „stop variable“ — dálkoměr pak měří jen občas. Proto softwarový reset čidla,
+    // který vrátí všechny registry na výchozí hodnoty.
+    tofSoftReset();
     if (vl53l0x.init()) {
       vl53l0x.startContinuous(100);
       l0Ok = true;
@@ -501,7 +517,7 @@ static float readBh() {
     return bhLast;
   }
   bhFails = 0;
-  bhStartPending = true;  // další měření spustí až konec sensorsPoll — po laseru dálkoměru
+  bhStartPending = true;  // další měření spustí až konec sensorsPoll — po ostatních čidlech
   // stále nula = čidlo nejspíš neměří (výpadek napájení, přepojení) — probudí ho Power On
   // v bhStart na konci odečtu, takže tu stačí jen počítat
   if (raw == 0) {
