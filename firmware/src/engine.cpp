@@ -1783,7 +1783,7 @@ void engineTick() {
           row += sensorUnit(block);
         } else row += "--";
         lines[count++] = row;
-        if (lv && lv->hasExtra && count < 8) {
+        if (lv && lv->hasExtra && block.source == "ph" && count < 8) {  // druhý řádek jen odhad CO₂ z pH
           String co2 = "CO2 ";
           co2 += String(lv->extra, 1);
           lines[count++] = co2;

@@ -258,6 +258,7 @@ bool sensorIsI2c(const String &s) {
          s == "vl53l0x" || s == "vl53l1x" || s == "as7341" || s == "bme280" || s == "scd40" || s == "ina219";
 }
 // v3: čidla se dvěma vlastními piny (HX711 DT+SCK, HC-SR04 Trig+Echo).
+bool sensorIsDistance(const String &s) { return s == "vl53l0x" || s == "vl53l1x" || s == "hcsr04"; }
 bool sensorIsDual(const String &s) { return s == "hx711" || s == "hcsr04" || s == "encoder"; }
 // v3: čidla na jednom vlastním pinu (analog / pulzy).
 static bool sensorIsSolo(const String &s) {
@@ -645,6 +646,13 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.offset = clampRange(item["offset"] | 0.0f, -100000, 100000);  // hodnota po zapnutí
       b.v4 = clampRange(item["v4"] | 4.0f, 1, 4);                     // impulzů na cvaknutí
       b.pin3 = item["pin3"] | -1;
+    } else if (b.kind == Kind::Sensor && sensorIsDistance(b.source)) {
+      // kalibrace dálkoměru (shodně s normalizeDistance v shared/logic.mjs):
+      // cm = vzdálenost, level = výška nad dnem (inMin − cm), pct = naplnění mezi inMin (0 %) a inMax (100 %)
+      const char *dm = item["mode"] | "cm";
+      b.mode = !strcmp(dm, "level") ? "level" : !strcmp(dm, "pct") ? "pct" : "cm";
+      b.inMin = clampRange(item["inMin"] | 100.0f, 0, 1000);
+      b.inMax = clampRange(item["inMax"] | 10.0f, 0, 1000);
     }
     b.expanderId = cleanText(item["expanderId"] | "", 16);
     b.busId = cleanText(item["busId"] | "", 16);
@@ -1437,6 +1445,11 @@ String configToJson(const AppConfig &cfg) {
       o["inMax"] = b.inMax;
       o["pin3"] = b.pin3;
       o["invert"] = b.invert;
+    }
+    if (b.kind == Kind::Sensor && sensorIsDistance(b.source)) {
+      o["mode"] = b.mode.length() ? b.mode : "cm";
+      o["inMin"] = b.inMin;
+      o["inMax"] = b.inMax;
     }
     if (b.kind == Kind::Sensor && b.source == "ble") o["bleAddr"] = b.bleAddr;
     if (b.kind == Kind::Sensor && b.source == "espnow") o["remote"] = b.remote;

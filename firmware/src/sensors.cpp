@@ -520,6 +520,26 @@ static float readDistance(bool l1) {
   return mm / 10.0f;
 }
 
+// Dálkoměr: naměřené cm (s korekcí) → hodnota karty podle kalibrace (shodně s distanceValue
+// v shared/logic.mjs). Surová vzdálenost jde vždy do extra — editor z ní nastaví body kalibrace.
+static void distanceFill(const Block &b, float cm, Reading &r) {
+  if (isnan(cm)) return;
+  r.extra = cm;
+  r.hasExtra = true;
+  if (b.mode == "level") {
+    float h = b.inMin - cm;
+    r.value = h < 0 ? 0 : h;
+  } else if (b.mode == "pct") {
+    float span = b.inMin - b.inMax;
+    if (fabsf(span) < 0.5f) return;  // body splývají — hodnota neplatná
+    float p = (b.inMin - cm) / span * 100.0f;
+    r.value = p < 0 ? 0 : p > 100 ? 100 : p;
+  } else {
+    r.value = cm;
+  }
+  r.valid = true;
+}
+
 static float readPar(float scale) {
   if (!parOk || !i2cPresent(0x39) || !as7341.readAllChannels()) {
     parOk = false;
@@ -687,8 +707,7 @@ void sensorsPoll(uint32_t now) {
       if (!isnan(cm)) {
         if (b.source == "vl53l0x" && cm > 200) cm = 200;
         if (b.source == "vl53l1x" && cm > 400) cm = 400;
-        r.value = cm;
-        r.valid = true;
+        distanceFill(b, cm + b.offset, r);
       }
     } else if (b.source == "as7341") {
       float par = readPar(b.scale);
@@ -744,7 +763,7 @@ const char *sensorUnit(const Block &block) {
   if (block.source == "ph") return "pH";
   if (block.source == "tds") return "ppm";
   if (block.source == "bh1750" || block.source == "veml7700") return "lx";
-  if (block.source == "vl53l0x" || block.source == "vl53l1x") return "cm";
+  if (block.source == "vl53l0x" || block.source == "vl53l1x") return block.mode == "pct" ? "%" : "cm";
   if (block.source == "as7341") return "umol";
   if (block.kind == Kind::Display) return "";
   return "C";

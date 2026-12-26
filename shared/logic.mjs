@@ -288,6 +288,37 @@ export function normalizeEncoder(b) {
   b.metric = "value";
   return b;
 }
+/** Dálkoměry (laser VL53L0X/L1X, ultrazvuk HC-SR04) — mají kalibraci „odkud kam“. */
+export const DISTANCE_SOURCES = new Set(["vl53l0x", "vl53l1x", "hcsr04"]);
+export function isDistanceSensor(b) {
+  return !!(b && b.kind === "sensor" && DISTANCE_SOURCES.has(b.source));
+}
+/**
+ * Kalibrace dálkoměru. mode: "cm" vzdálenost od čidla (+ korekce offset),
+ * "level" výška nad dnem = inMin − vzdálenost (inMin = vzdálenost čidla ke dnu),
+ * "pct" naplnění: inMin = vzdálenost při 0 % (prázdné), inMax = vzdálenost při 100 % (plné).
+ */
+export function normalizeDistance(b) {
+  const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);
+  b.mode = b.mode === "level" || b.mode === "pct" ? b.mode : "cm";
+  b.offset = clamp(num(b.offset, 0), -50, 50);
+  b.inMin = clamp(num(b.inMin, 100), 0, 1000);
+  b.inMax = clamp(num(b.inMax, 10), 0, 1000);
+  b.metric = "value";
+  return b;
+}
+/** Naměřená vzdálenost (cm, už s korekcí) → hodnota karty podle kalibrace. Shodné s firmwarem. */
+export function distanceValue(cm, b) {
+  if (!Number.isFinite(cm)) return NaN;
+  const mode = b && b.mode;
+  const far = Number(b && b.inMin), near = Number(b && b.inMax);
+  if (mode === "level") return Math.max(0, far - cm);
+  if (mode === "pct") {
+    if (!(Math.abs(far - near) >= 0.5)) return NaN;  // body splývají — nejde spočítat
+    return clamp(((far - cm) / (far - near)) * 100, 0, 100);
+  }
+  return cm;
+}
 /** Čítač pulzů: scale = pulzů na jednotku, metric total / min / hour. */
 export function normalizeCounter(b) {
   b.scale = clamp(Number(b.scale) || 1, 0.001, 100000);
@@ -2052,6 +2083,13 @@ export function watchProfile(block) {
     return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 50, def2: 80, ops: "number", label: "Poloha" };
   }
   if (block.kind === "display") return none;
+  if (isDistanceSensor(block) && block.mode === "pct") {
+    return { mode: "number", unit: "%", min: 0, max: 100, step: 1, def: 20, def2: 80, ops: "number", label: "Naplnění" };
+  }
+  if (isDistanceSensor(block) && block.mode === "level") {
+    const far = Math.max(1, Number(block.inMin) || 100);
+    return { mode: "number", unit: "cm", min: 0, max: far, step: 0.1, def: Math.round(far * 0.2), def2: Math.round(far * 0.8), ops: "number", label: "Výška" };
+  }
   if (block.kind === "sensor" && block.source === "encoder") {
     const lo = Math.min(Number(block.inMin) || 0, Number(block.inMax ?? 100));
     const hi = Math.max(Number(block.inMin) || 0, Number(block.inMax ?? 100));
@@ -2360,6 +2398,7 @@ export function validate(config) {
     if (b.kind === "stepper") normalizeStepper(b);
     if (b.kind === "sensor" && b.source === "encoder") normalizeEncoder(b);
     if (b.kind === "sensor" && b.source === "counter") normalizeCounter(b);
+    if (isDistanceSensor(b)) normalizeDistance(b);
     if (b.kind === "digital_out") {
       if (clampPulseMs(b.pulseMs)) b.pulseMs = clampPulseMs(b.pulseMs); else delete b.pulseMs;
       if (clampAutoOffSec(b.autoOffSec) && !b.pulseMs) b.autoOffSec = clampAutoOffSec(b.autoOffSec); else delete b.autoOffSec;

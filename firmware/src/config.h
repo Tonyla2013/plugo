@@ -250,3 +250,4 @@ const char *kindName(Kind kind);
 // v3: pomocníci pro druhy čidel (config.cpp).
 bool sensorIsI2c(const String &s);
 bool sensorIsDual(const String &s);
+bool sensorIsDistance(const String &s);  // VL53L0X/L1X, HC-SR04 — kalibrace mode/inMin/inMax

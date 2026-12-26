@@ -269,3 +269,41 @@ console.log("oled design ok");
   assert.equal(evaluate(plain, 0, 99999, {}).b0.output, true);
   console.log("auto off ok");
 }
+
+// dálkoměr: kalibrace „odkud kam“ (shodně s distanceFill ve firmwaru)
+{
+  const { distanceValue, normalizeDistance, isDistanceSensor } = await import("./logic.mjs");
+  const l0 = preset("vl53l0x");
+  assert.equal(isDistanceSensor(l0), true);
+  assert.equal(isDistanceSensor(preset("bh1750")), false);
+  normalizeDistance(l0);
+  assert.equal(l0.mode, "cm");
+  assert.equal(distanceValue(35.5, l0), 35.5);
+  assert.equal(watchProfile(l0).unit, "cm");
+  // výška nad dnem: čidlo 80 cm nade dnem, hladina 30 cm pod čidlem → 50 cm
+  const lvl = Object.assign(preset("hcsr04"), { mode: "level", inMin: 80 });
+  normalizeDistance(lvl);
+  assert.equal(distanceValue(30, lvl), 50);
+  assert.equal(distanceValue(95, lvl), 0, "pod dnem nejde do minusu");
+  assert.equal(watchProfile(lvl).label, "Výška");
+  // naplnění: prázdné 100 cm, plné 10 cm
+  const pct = Object.assign(preset("vl53l0x"), { mode: "pct", inMin: 100, inMax: 10 });
+  normalizeDistance(pct);
+  assert.equal(distanceValue(100, pct), 0);
+  assert.equal(distanceValue(10, pct), 100);
+  assert.equal(distanceValue(55, pct), 50);
+  assert.equal(distanceValue(5, pct), 100, "nad plnou se ořízne");
+  assert.equal(watchProfile(pct).unit, "%");
+  // obráceně (0 % blízko, 100 % daleko) taky funguje; splývající body = neplatné
+  assert.equal(distanceValue(55, Object.assign({}, pct, { inMin: 10, inMax: 100 })), 50);
+  assert.ok(Number.isNaN(distanceValue(50, Object.assign({}, pct, { inMax: 100.2 }))));
+  // nesmysly se opraví a návrh projde validací
+  const bad = Object.assign(preset("vl53l0x"), { mode: "xyz", inMin: -5, inMax: 5000, offset: 99 });
+  assert.equal(validate(cfg(bad)), "");
+  normalizeDistance(bad);
+  assert.equal(bad.mode, "cm");
+  assert.equal(bad.inMin, 0);
+  assert.equal(bad.inMax, 1000);
+  assert.equal(bad.offset, 50);
+  console.log("dalkomer ok");
+}

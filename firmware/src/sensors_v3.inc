@@ -476,8 +476,7 @@ static bool v3Read(Block &b, int ix, Reading &r) {
     if (b.pin < 0 || b.pin2 < 0) return true;
     float cm = readSonar(b.pin, b.pin2);
     if (isnan(cm)) return true;
-    r.value = cm + b.offset;
-    r.valid = true;
+    distanceFill(b, cm + b.offset, r);
     return true;
   }
   if (s == "encoder") {
@@ -518,7 +517,7 @@ static const char *v3Unit(const Block &b) {
   if (s == "ina219") return b.metric == "volt" ? "V" : (b.metric == "power" ? "mW" : "mA");
   if (s == "soil" || s == "mq") return "%";
   if (s == "hx711") return "g";
-  if (s == "hcsr04") return "cm";
+  if (s == "hcsr04") return b.mode == "pct" ? "%" : "cm";
   if (s == "flow") return "l/min";
   return nullptr;
 }

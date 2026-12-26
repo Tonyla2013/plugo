@@ -1924,7 +1924,7 @@ function sensorFields(block) {
       '<p class="muted">Odhad PAR (µmol/m²/s) z AS7341. Srovnej s metrem a doladíš.</p>';
   }
   if (source === "vl53l0x" || source === "vl53l1x") {
-    return '<p class="muted">' + (source === "vl53l0x" ? "VL53L0X: cca 2–200 cm." : "VL53L1X: cca 2–400 cm.") + " Bez kalibrace v UI — ToF měří přímo.</p>";
+    return distanceFieldsHtml(block, source === "vl53l0x" ? "VL53L0X měří cca 2–200 cm." : "VL53L1X měří cca 2–400 cm.");
   }
   if (source === "dht11" || source === "dht22" || source === "sht31") {
     const hum = block.metric === "hum";
@@ -1940,6 +1940,28 @@ function sensorFields(block) {
 }
 function check(block, field, label) {
   return '<label class="inline"><input type="checkbox" data-field="' + field + '" data-id="' + esc(block.id) + '"' + (block[field] ? " checked" : "") + "> " + label + "</label>";
+}
+/** Dálkoměr (VL53L0X/L1X, HC-SR04): co karta ukazuje a kalibrace „odkud kam“. */
+function distanceFieldsHtml(block, note) {
+  normalizeDistance(block);
+  const id = esc(block.id);
+  const mode = block.mode;
+  const opt = (v, t) => '<option value="' + v + '"' + (mode === v ? " selected" : "") + ">" + t + "</option>";
+  const btn = (which, text) => HOST ? "" : ' <button type="button" data-act="distcal" data-which="' + which + '" data-id="' + id + '">' + text + "</button>";
+  let html = '<label>Co karta ukazuje<select data-field="dist-mode" data-id="' + id + '">' +
+    opt("cm", "Vzdálenost od čidla (cm)") + opt("level", "Výšku nad dnem — hladina, hromada (cm)") + opt("pct", "Naplnění od–do (0–100 %)") + "</select></label>" +
+    numField(block, "offset", "Korekce vzdálenosti (cm, +/−)", "0.1", "-50", "50");
+  if (mode === "level") {
+    html += numField(block, "inMin", "Vzdálenost od čidla ke dnu (cm)", "0.1", "0", "1000") + btn("far", "📏 Teď je pod čidlem dno");
+  } else if (mode === "pct") {
+    html += numField(block, "inMin", "Vzdálenost při 0 % — prázdné (cm)", "0.1", "0", "1000") + btn("far", "📏 Teď je prázdno") +
+      numField(block, "inMax", "Vzdálenost při 100 % — plné (cm)", "0.1", "0", "1000") + btn("near", "📏 Teď je plno");
+  }
+  html += '<p class="muted">Čidlo teď měří: <b data-live="extra:' + id + '">—</b> cm. ' + esc(note) + "</p>";
+  if (mode === "level") html += '<div class="explain">📏 <b>Kalibrace:</b> čidlo dej nad nádrž (nebo nad místo, kde se hromadí), dívá se dolů. Když je prázdno, stiskni <b>Teď je pod čidlem dno</b>. Karta pak ukazuje, kolik cm je od dna nahoru.</div>';
+  else if (mode === "pct") html += '<div class="explain">📏 <b>Kalibrace:</b> 1) Když je prázdno (nebo nic před čidlem), stiskni <b>Teď je prázdno</b>. 2) Když je plno, stiskni <b>Teď je plno</b>. Karta pak ukazuje 0–100 %. Čísla můžeš zapsat i ručně.</div>';
+  else html += '<div class="explain">📏 Když čidlo ukazuje o kousek víc nebo míň než metr, doladíš to korekcí. Měřit hladinu nebo naplnění v % umí volba „Co karta ukazuje“.</div>';
+  return html;
 }
 function numField(block, field, label, step, min, max) {
   return '<label>' + label + '<input type="number" data-field="' + field + '" data-id="' + esc(block.id) + '" step="' + step + '" min="' + min + '" max="' + max + '" value="' + block[field] + '"></label>';
@@ -4271,6 +4293,7 @@ function paintLive() {
       if (s === "soil" || s === "mq") el.textContent = x == null ? "Napětí —" : "Napětí teď " + Number(x).toFixed(2) + " V";
       else if (s === "flow") el.textContent = x == null ? "—" : (Math.round(x * 10) / 10).toFixed(1);
       else if (s === "hx711") el.textContent = x == null ? "" : "surová hodnota " + Math.round(x);
+      else if (isDistanceSensor(block)) el.textContent = x == null ? "—" : (Math.round(x * 10) / 10).toFixed(1).replace(".", ",");
       else el.textContent = x == null ? "CO2 —" : "CO2 " + (Math.round(x * 10) / 10).toFixed(1) + " ppm";
     });
     if (block.kind === "board_rgb") {
@@ -4732,6 +4755,7 @@ function onField(ev) {
     return;
   }
   if (field === "place") { block.place = el.value; scheduleSave(); render(); return; }
+  if (field === "dist-mode") { block.mode = el.value; normalizeDistance(block); scheduleSave(); render(); return; }
   if (field.startsWith("s-") && block.kind === "rule" && sentenceOf(block)) { if (ev.type === "change" || el.type === "checkbox" || el.tagName === "SELECT" || ev.type === "input") onSentenceField(field, el, block); return; }
   if (field === "sim-val") { simValues[block.id] = Number(el.value); if (HOST) recomputeHost(); else simEvaluate(); paintLive(); return; }
   if (field === "n-service") { block.service = el.value; scheduleSave(); render(); return; }
@@ -5220,6 +5244,18 @@ async function onClick(ev) {
     scheduleSave();
     render();
     toast("Teploměr vybraný. Hodnota se ukáže s jeho dalším vysíláním.");
+    return;
+  }
+  if (act === "distcal") {
+    const b = blockById(el.dataset.id);
+    const live = state.blocks && state.blocks[el.dataset.id];
+    if (!b || !live || live.extra == null) { toast("Čidlo ještě neposlalo vzdálenost — chvíli počkej."); return; }
+    const cm = Math.round(Number(live.extra) * 10) / 10;
+    if (el.dataset.which === "near") b.inMax = cm; else b.inMin = cm;
+    normalizeDistance(b);
+    scheduleSave();
+    render();
+    toast((el.dataset.which === "near" ? "Plno" : b.mode === "level" ? "Dno" : "Prázdno") + " = " + String(cm).replace(".", ",") + " cm.");
     return;
   }
   if (act === "tare") {
@@ -6672,7 +6708,7 @@ function sensorFieldsV3(block) {
     numField(block, "offset", "Korekce (g)", "1", "-100000", "100000") +
     (HOST ? "" : '<button type="button" data-act="tare" data-id="' + esc(block.id) + '">⚖️ Vynulovat (tára)</button>') +
     '<div class="explain">⚖️ <b>Kalibrace:</b> 1) Prázdná váha → <b>Vynulovat</b>. 2) Polož něco, co váží známě (třeba 1 l vody = 1000 g). 3) Uprav „dílků na gram“, dokud karta neukáže správnou váhu. Čím větší číslo, tím menší váha.</div>';
-  if (s === "hcsr04") return numField(block, "offset", "Korekce (cm)", "0.1", "-50", "50") + '<p class="muted">Platí pro HC-SR04 i SRF05 (u SRF05 nech pin MODE nezapojený). Měří 2–400 cm. Pro hladinu: čidlo nahoru nad nádrž, měří vzdálenost k hladině (čím méně cm, tím víc vody).</p>';
+  if (s === "hcsr04") return distanceFieldsHtml(block, "Platí pro HC-SR04 i SRF05 (u SRF05 nech pin MODE nezapojený). Měří 2–400 cm.");
   if (s === "encoder") return encoderFieldsHtml(block);
   if (s === "counter") return counterFieldsHtml(block);
   if (s === "ble") return bleFieldsHtml(block);
