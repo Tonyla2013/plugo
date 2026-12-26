@@ -3,6 +3,8 @@
 #include "config.h"
 
 void sensorsRebind();
+// true, dokud BH1750 měří — na sběrnici I2C se nemá nic posílat (displej počká)
+bool sensorsI2cQuiet();
 void sensorsSetWater(float celsius, bool valid);
 void sensorsPoll(uint32_t now);
 bool sensorsRead(const Block &block, float &value, bool &valid, float &extra, bool &hasExtra);

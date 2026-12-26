@@ -1760,7 +1760,8 @@ void engineTick() {
   }
 
   static uint32_t lastOled = 0;
-  if (now - lastOled >= 1000) {
+  // displej na sběrnici I2C počká, než BH1750 doměří (sběrnice má být při měření tichá)
+  if (now - lastOled >= 1000 && !sensorsI2cQuiet()) {
     lastOled = now;
     String lines[8];
     int count = 0;

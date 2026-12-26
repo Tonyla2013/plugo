@@ -95,6 +95,7 @@ static Reading readings[32];
 // (zápis ano, čtení skončí chybou) — ověřeno na dvou modulech: při 50 kHz čte spolehlivě.
 // Jádro 3.x má nový ovladač, který BH1750 přečte i při 100 kHz. Se BH1750 v návrhu jede
 // celá sběrnice na ESP_OS_BH_HZ. Jde přepsat v platformio.ini: -DESP_OS_BH_HZ=50000.
+// (Na 50 kHz s jádrem 3.x přestal odpovídat VL53L0X — proto ne nižší.)
 #ifndef ESP_OS_BH_HZ
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
 #define ESP_OS_BH_HZ 100000
@@ -181,6 +182,8 @@ static bool bhCmd(uint8_t addr, uint8_t cmd) {
 static uint32_t bhReadyAt = 0;  // první měření je hotové až po ~180 ms — dřív čtení selže
 static uint8_t bhFails = 0;
 static float bhLast = NAN;
+static int bhHist[3] = {0, 0, 0};  // poslední tři měření pro medián
+static uint32_t bhHistN = 0;
 
 static bool bhStart(uint8_t addr) {
   // Jednorázové měření (0x20): čidlo změří, uloží výsledek a usne. Při každém čtení
@@ -194,11 +197,14 @@ static bool bhStart(uint8_t addr) {
 
 static uint8_t bhZeros = 0;
 
+bool sensorsI2cQuiet() { return bhOk && (int32_t)(millis() - bhReadyAt) < 0; }
+
 static void bindBh() {
   bhOk = false;
   bhZeros = 0;
   bhFails = 0;
   bhLast = NAN;
+  bhHistN = 0;
   if (!wireOk || !wantBh) return;
   if (busHz != ESP_OS_BH_HZ) {
     busHz = ESP_OS_BH_HZ;
@@ -275,6 +281,9 @@ static void bindTof() {
   }
   if (wantL0 && model != 0xEA) {
     vl53l0x.setTimeout(200);
+    // čidlo mohlo zůstat v nepřetržitém měření ze starší verze (restart ESP ho nevypne)
+    vl53l0x.stopContinuous();
+    delay(5);
     if (vl53l0x.init()) {
       vl53l0x.startContinuous(100);
       l0Ok = true;
@@ -456,26 +465,58 @@ static bool readSht(float &tc, float &rh) {
   return tc > -40.0f && tc < 125.0f;
 }
 
+// Jedno čtení výsledku (2 bajty). −1 = čidlo neodpovědělo.
+static int bhReadRaw() {
+  if (Wire.requestFrom(bhAddr, (uint8_t)2) != 2) {
+    while (Wire.available()) Wire.read();
+    return -1;
+  }
+  int hi = Wire.read();
+  return (hi << 8) | Wire.read();
+}
+
+static uint32_t bhGlitches = 0;
+// BH1750 začne nové měření až na konci odečtu, kdy už se ostatní čidla přečetla, a displej
+// mezitím počká (sensorsI2cQuiet). Provoz na sběrnici během měření — hlavně překreslení OLED
+// (~1 kB) — snižoval výsledek BH1750 až na třetinu, ověřeno na ESP32-S3 s VL53L0X a SSD1306.
+static bool bhStartPending = false;
+
 static float readBh() {
   if (!bhOk) return NAN;
   if ((int32_t)(millis() - bhReadyAt) < 0) return bhLast;  // ještě měří
-  if (Wire.requestFrom(bhAddr, (uint8_t)2) != 2) {
-    while (Wire.available()) Wire.read();
+  // BH1750 nemá kontrolní součet: rušení na sběrnici (dlouhé dráty, ruka u modulu jiného
+  // čidla) změní bity a nesmysl by prošel. Po změření drží výsledek, dokud nezačne nové
+  // měření — přečti ho proto dvakrát a ber jen shodu (případně třetí čtení jako rozhodčí).
+  int raw = bhReadRaw();
+  int again = raw >= 0 ? bhReadRaw() : -1;
+  if (raw >= 0 && again >= 0 && again != raw) {
+    int third = bhReadRaw();
+    bhGlitches++;
+    if (bhGlitches <= 5 || bhGlitches % 50 == 0) Serial.printf("BH1750: cteni nesouhlasi (%d/%d/%d), celkem %lu\n", raw, again, third, (unsigned long)bhGlitches);
+    if (third == raw || third == again) again = raw = third;
+    else return bhLast;  // nic se neshoduje — příště se čte znovu tentýž výsledek
+  }
+  if (raw < 0 || again < 0) {
     if (++bhFails >= 3) bhOk = false;  // až po třech chybách za sebou → znovu najít
     return bhLast;
   }
   bhFails = 0;
-  int hi = Wire.read();
-  int raw = (hi << 8) | Wire.read();
-  bhStart(bhAddr);  // další měření, hotové do příštího čtení
+  bhStartPending = true;  // další měření spustí až konec sensorsPoll — po laseru dálkoměru
+  // stále nula = čidlo nejspíš neměří (výpadek napájení, přepojení) — probudí ho Power On
+  // v bhStart na konci odečtu, takže tu stačí jen počítat
   if (raw == 0) {
-    // stále nula = čidlo nejspíš neměří (výpadek napájení, přepojení) — znovu ho probuď
-    if (++bhZeros >= 5) {
-      bhZeros = 0;
-      bhStart(bhAddr);
-    }
+    if (++bhZeros >= 5) bhZeros = 0;
   } else bhZeros = 0;
-  bhLast = raw / 1.2f;
+  // Medián ze tří posledních měření: osamělý propad (krátké rušení, viděno až na třetinu
+  // hodnoty) neprojde, skutečná změna světla se projeví o jedno měření (2,5 s) později.
+  bhHist[bhHistN % 3] = raw;
+  bhHistN++;
+  int med = raw;
+  if (bhHistN >= 3) {
+    int a = bhHist[0], b = bhHist[1], c = bhHist[2];
+    med = max(min(a, b), min(max(a, b), c));
+  }
+  bhLast = med / 1.2f;
   return bhLast;
 }
 
@@ -737,6 +778,8 @@ void sensorsPoll(uint32_t now) {
       } else htuValid = false;
     }
   }
+  if (bhStartPending && bhOk) bhStart(bhAddr);
+  bhStartPending = false;
 }
 
 bool sensorsRead(const Block &block, float &value, bool &valid, float &extra, bool &hasExtra) {
