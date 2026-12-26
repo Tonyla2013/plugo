@@ -932,6 +932,15 @@ header > div:first-child { display: flex; align-items: center; gap: 22px; }
 .log-box a.btn:hover { border-color: #FFB547; }
 .log-list { margin: 6px 0; padding-left: 18px; color: #A3A19B; }
 .log-list button { background: none; border: none; color: #FFB547; padding: 0; cursor: pointer; font: inherit; }
+.wifi-cta { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; border: 2px solid #FFB547; background: #FFB547; color: #141413; font-weight: 700; font-size: 14px; text-decoration: none; cursor: pointer; white-space: nowrap; animation: wifiPulse 2s ease-in-out infinite; }
+.wifi-cta:hover { background: #FFC56E; }
+@keyframes wifiPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 181, 71, .55); } 50% { box-shadow: 0 0 0 8px rgba(255, 181, 71, 0); } }
+@media (prefers-reduced-motion: reduce) { .wifi-cta { animation: none; } }
+.g-wifi-box { border: 1px solid #FFB547; border-radius: 10px; padding: 10px 14px; margin: 8px 0 12px; background: rgba(255, 181, 71, .07); }
+.g-wifi-box ul { margin: 6px 0 0; padding-left: 20px; }
+.g-wifi-steps li { margin: 4px 0; }
+#g-wifi { scroll-margin-top: 130px; }
+.g-nav .g-wifi-link { border-color: #FFB547; color: #FFB547; font-weight: 700; }
 .board-badge { font-size: 12px; padding: 4px 10px; border: 1px solid #2E2E2C; border-radius: 999px; background: #1E1E1D; color: #A3A19B; cursor: pointer; }
 .board-badge:hover { color: #E8E6E1; border-color: #FFB547; }
 .board-badge.warn { color: #FFB547; border-color: #FFB547; }
@@ -4139,6 +4148,12 @@ function shell() {
     : HOST
     ? '<div class="banner">Náhled návrhu. Po nahrání bude stejná plocha v prohlížeči na ESP32. <a href="/">Sestavit a nahrát</a></div>'
     : (state.sta === false ? '<div class="banner">Deska není v domácí síti, hodiny ze sítě ještě nejdou. <a href="/portal">Přihlásit Wi-Fi</a></div>' : "");
+  // Na webu a v náhledu vždy, v desce jen když ještě není v domácí síti — první, co má laik vidět.
+  const wifiCta = DEMO || HOST
+    ? '<button type="button" class="wifi-cta" data-act="wifi-help" title="Jak desku poprvé připojit k domácí Wi‑Fi">📶 Jak připojit desku k Wi‑Fi</button>'
+    : state.sta === false
+    ? '<a class="wifi-cta" href="/portal" title="Deska ještě není v domácí síti">📶 Připojit desku k Wi‑Fi</a>'
+    : "";
   let main = dashHtml();
   if (ui.view === "add") main = addHtml();
   else if (ui.view === "edit") main = editHtml();
@@ -4146,7 +4161,7 @@ function shell() {
   else if (ui.view === "guide") main = guideHtml();
   else if (ui.view === "pins") main = pinsHtml();
   else if (ui.view === "rules") main = rulesHtml();
-  return banner + '<header><div><button type="button" class="brand" data-act="dash" data-tour="brand" title="Plugo: plug &amp; go — zapoj a jede">Plugo<small class="brand-tag">plug &amp; go</small></button><div data-tour="clock"><div id="clock">--:--:--</div><div id="clock-note"></div></div></div><div class="net" id="net"></div>' +
+  return banner + '<header><div><button type="button" class="brand" data-act="dash" data-tour="brand" title="Plugo: plug &amp; go — zapoj a jede">Plugo<small class="brand-tag">plug &amp; go</small></button><div data-tour="clock"><div id="clock">--:--:--</div><div id="clock-note"></div></div>' + wifiCta + '</div><div class="net" id="net"></div>' +
     (HOST && !DEMO ? '<button type="button" class="board-badge' + (config.board ? "" : " warn") + '" data-act="board-open" title="Deska, pro kterou návrh děláš — klikni pro změnu">Deska: ' + esc(config.board ? currentBoard().name : "nevybraná") + "</button>" : "") +
     panelTabsHeader() +
     '<nav class="head-actions">' + navBtn("dash", "Přehled", "") + navBtn("kdyz", "Automatizace", ' data-tour="rules"') + navBtn("add", "Přidat", ' data-tour="add"') + navBtn("pins", "Zapojení", "") + navBtn("guide", "Návod", "") + navBtn("system", "Systém", "") +
@@ -5392,6 +5407,7 @@ async function onClick(ev) {
     return;
   }
   if (act === "guide") { ui.view = "guide"; ui.lesson = null; render(); return; }
+  if (act === "wifi-help") { ui.view = "guide"; ui.lesson = null; render(); const w = document.getElementById("g-wifi"); if (w) w.scrollIntoView({ block: "start" }); return; }
   if (act === "lesson") { openLesson(el.dataset.lesson); return; }
   if (act === "buzz-test" || (act === "toggle" && (blockById(el.dataset.id) || {}).kind === "buzzer")) {
     buzzTest(blockById(el.dataset.id));
@@ -7365,6 +7381,38 @@ const LESSONS = [];
 function helpPicture() { return ""; }
 function lessonsHtml() { return '<h2 id="g-basics">🎓 Úplné základy</h2><p>Lekce s obrázky (deska, napájení, drátky, nepájivé pole, relé…) jsou v plné verzi na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">plugo.nomix.cz</a>.</p>'; }
 @end*/
+/* První připojení desky k domácí Wi‑Fi — nejčastější místo, kde laik zabloudí.
+ * Dvě cesty: A) Wi‑Fi zadat předem a nahrát spolu s firmwarem, B) mobilem přes síť desky. */
+function wifiGuideHtml() {
+  return '<h2 id="g-wifi">📶 První připojení desky k Wi‑Fi</h2>' +
+    "<p>Deska potřebuje vědět, do které domácí Wi‑Fi se má přihlásit. Stačí to udělat <b>jednou</b> — pak si to pamatuje i po vypnutí.</p>" +
+    '<div class="g-wifi-box"><b>Než začneš:</b><ul>' +
+    "<li>Deska umí jen Wi‑Fi <b>2,4 GHz</b>. Síť 5 GHz neuvidí (u routeru s oběma bývá 5 GHz síť označená „5G“).</li>" +
+    "<li>Měj po ruce <b>přesný název sítě a heslo</b> — záleží na velkých a malých písmenech.</li>" +
+    "<li>Deska má být napoprvé blízko routeru.</li></ul></div>" +
+    '<h3>Cesta A — nejjednodušší: Wi‑Fi zadáš už při nahrání (počítač)</h3><ol class="g-wifi-steps">' +
+    "<li>Na webu Plugo otevři <b>Systém</b> a v části <b>Wi‑Fi</b> vyplň název sítě a heslo.</li>" +
+    "<li>V Systému klikni na <b>Nahrát do desky</b> a připoj desku kabelem USB (prohlížeč Chrome nebo Edge).</li>" +
+    "<li>Nech zaškrtnuté <b>Nahrát můj návrh</b> — s ním se do desky nahraje i Wi‑Fi.</li>" +
+    "<li>Po nahrání se deska sama přihlásí do sítě. Stránka ti ukáže, jak ji najít.</li></ol>" +
+    '<h3>Cesta B — mobilem, když deska už Plugo má</h3><ol class="g-wifi-steps">' +
+    "<li>Zapni desku a počkej asi <b>10 sekund</b>.</li>" +
+    "<li>V mobilu otevři <b>Nastavení → Wi‑Fi</b> a připoj se k síti <b>Plugo-xxxx</b> (xxxx jsou 4 znaky desky). Heslo nemá.</li>" +
+    "<li>Mobil může hlásit <b>„bez internetu“</b> — to je v pořádku, <b>zůstaň připojený</b> (když se ptá, zvol „Ponechat připojení“).</li>" +
+    "<li>Stránka desky se většinou otevře sama. Když ne, otevři v prohlížeči <b>http://192.168.4.1</b>.</li>" +
+    "<li>Vyber svou domácí síť, napiš heslo a klikni na <b>Připojit</b>.</li>" +
+    "<li>Stránka ukáže <b>novou adresu desky</b> (např. 192.168.1.57). <b>Zapiš si ji.</b></li>" +
+    "<li>Přepni mobil zpátky na domácí Wi‑Fi a otevři tu adresu. Hotovo.</li></ol>" +
+    '<h3>Jak desku najdu příště</h3><ul>' +
+    "<li>Na adrese, kterou ti ukázala stránka (zapiš si ji, nebo si ji ulož jako záložku).</li>" +
+    "<li>Na počítači a iPhonu často funguje i <b>http://plugo.local</b>.</li>" +
+    "<li>V routeru v seznamu připojených zařízení — deska se jmenuje <b>plugo</b>.</li></ul>" +
+    '<h3>Když to nejde</h3><dl class="g-dl">' +
+    "<dt>Síť Plugo-xxxx v mobilu nevidím</dt><dd>Deska ještě nenaběhla nebo nemá Plugo. Počkej 20 s, odpoj a připoj napájení. Když pořád nic, nahraj Plugo znovu přes USB.</dd>" +
+    "<dt>Svoji domácí síť v seznamu nevidím</dt><dd>Je to síť 5 GHz, nebo je deska moc daleko. Zapni v routeru 2,4 GHz, nebo napiš název sítě ručně.</dd>" +
+    "<dt>Připojení selže</dt><dd>Skoro vždy špatné heslo. Zkontroluj velká a malá písmena (u hesla je oko 👁 pro zobrazení). Síť Plugo-xxxx zůstává zapnutá, takže to můžeš zkusit znovu.</dd>" +
+    "<dt>Po přepnutí mobilu se stránka neotevře</dt><dd>Mobil musí být ve <b>stejné</b> síti jako deska. Zkontroluj adresu — opisuj ji přesně i s tečkami.</dd></dl>";
+}
 function guideHtml() {
   const groups = FN_GROUPS.map((g) =>
     '<div class="step"><b>' + esc(g.title) + "</b>" +
@@ -7376,7 +7424,8 @@ function guideHtml() {
     : "Nic nenahráváš — jsi přímo v desce. Každá změna se uloží a deska ji hned použije.";
   return '<section class="panel guide g-new"><div class="inline g-top" style="justify-content:space-between"><h2>📘 Návod</h2><div class="actions">' +
     '<button type="button" data-act="tour">🧭 Prohlídka obrazovky</button><button type="button" data-act="print">🖨 Vytisknout</button><button type="button" data-act="dash">Plocha</button></div></div>' +
-    '<nav class="g-nav"><a href="#g-start">Jak začít</a><a href="#g-basics">Úplné základy</a><a href="#g-ex">Příklady zapojení</a><a href="#g-words">Slovníček</a><a href="#g-power">Napájení a relé</a><a href="#g-help">Když něco nejde</a></nav>' +
+    '<nav class="g-nav"><a href="#g-wifi" class="g-wifi-link">📶 Připojení k Wi‑Fi</a><a href="#g-start">Jak začít</a><a href="#g-basics">Úplné základy</a><a href="#g-ex">Příklady zapojení</a><a href="#g-words">Slovníček</a><a href="#g-power">Napájení a relé</a><a href="#g-help">Když něco nejde</a></nav>' +
+    wifiGuideHtml() +
     '<h2 id="g-start">🚀 Jak začít — 4 kroky</h2><div class="g-steps">' +
     '<div class="g-step"><span>1</span><b>Vyber, co chceš</b><p>Klikni na <b>Přidat</b> a vyber recept, třeba „Zalévat květinu“. Odpovíš na 2–3 otázky.</p><button type="button" class="primary" data-act="add">✨ Ukázat recepty</button></div>' +
     '<div class="g-step"><span>2</span><b>Zapoj podle obrázku</b><p>Aplikace ukáže, který drátek kam. Barvy odpovídají drátkům. Zapojuj <b>bez napájení</b>.</p></div>' +
