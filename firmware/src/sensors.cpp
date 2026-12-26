@@ -1043,10 +1043,37 @@ static bool resolveI2cFromBus(const Block &b, int &sda, int &scl) {
   return false;
 }
 
+// Filtr zákmitů vstupů (tlačítko, dotyk TTP223, PIR, plovák…): 1) pět vzorků po 1 ms a
+// většina — krátké špičky rušení (sepnutí relé, Wi‑Fi) neprojdou; 2) změna platí, až trvá
+// aspoň BIN_STABLE_MS (zjistí se při dvou čteních po sobě). Prodleva ~0,1–0,2 s.
+#define BIN_STABLE_MS 60
+struct BinDeb { int8_t pin = -1; bool stable = false; bool cand = false; bool have = false; uint32_t since = 0; };
+static BinDeb binDeb[16];
+
+static BinDeb *binSlot(int pin) {
+  for (auto &d : binDeb) if (d.pin == pin) return &d;
+  for (auto &d : binDeb) if (d.pin < 0) { d = BinDeb(); d.pin = pin; return &d; }
+  return nullptr;
+}
+
 bool sensorsBinaryRead(const Block &b, bool &on) {
   if (b.kind != Kind::BinarySensor || b.pin < 0) return false;
   pinMode(b.pin, INPUT_PULLUP);
-  bool raw = digitalRead(b.pin) == HIGH;
+  int high = 0;
+  for (int i = 0; i < 5; i++) {
+    if (i) delayMicroseconds(1000);
+    if (digitalRead(b.pin) == HIGH) high++;
+  }
+  bool raw = high >= 3;
+  BinDeb *d = binSlot(b.pin);
+  if (d) {
+    uint32_t now = millis();
+    if (!d->have) { d->have = true; d->stable = raw; d->cand = raw; d->since = now; }
+    else if (raw == d->stable) d->cand = raw;
+    else if (raw != d->cand) { d->cand = raw; d->since = now; }
+    else if (now - d->since >= BIN_STABLE_MS) d->stable = raw;
+    raw = d->stable;
+  }
   on = b.activeLow ? !raw : raw;
   return true;
 }
