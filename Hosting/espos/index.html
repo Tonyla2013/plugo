@@ -2540,7 +2540,8 @@ const I2C_KNOWN = {
   0x76: [{ preset: "bme280-temp", name: "BME280 — teplota, vlhkost, tlak" }],
   0x77: [{ preset: "bme280-temp", name: "BME280 — teplota, vlhkost, tlak" }]
 };
-for (let a = 0x20; a <= 0x27; a++) I2C_KNOWN[a] = [{ preset: "pcf8574", name: "PCF8574 — expandér / LCD převodník" }];
+// PCF8574 se přidá k tomu, co už na adrese je (0x23 je i BH1750 — dřív ho přepsal)
+for (let a = 0x20; a <= 0x27; a++) I2C_KNOWN[a] = (I2C_KNOWN[a] || []).concat([{ preset: "pcf8574", name: "PCF8574 — expandér / LCD převodník" }]);
 
 /** Ze seznamu nalezených adres udělá návrhy, vynechá co už v návrhu je. */
 function i2cSuggestions(addrs, config) {
@@ -2554,10 +2555,18 @@ function i2cSuggestions(addrs, config) {
       out.push({ addr: a, hex, preset: null, name: "Neznámé zařízení", known: false });
       continue;
     }
-    for (const h of hits) {
-      const src = h.preset.split("-")[0];
-      out.push({ addr: a, hex, preset: h.preset, name: h.name, known: true, already: have.has(src) || have.has(h.preset) });
-    }
+    const rows = hits.map((h) => {
+      // „už máš“ podle zdroje v předvolbě (OLED má source „ssd1306“, ne „oled“)
+      const p = PRESETS.find((x) => x.id === h.preset);
+      const src = p && p.block && p.block.source ? p.block.source : h.preset.split("-")[0];
+      return { addr: a, hex, preset: h.preset, name: h.name, known: true, already: have.has(src) || have.has(h.preset) };
+    });
+    // Jedna adresa = jedno zařízení: když už jednu z možností máš, je to ona — ostatní nenabízet.
+    const mine = rows.filter((r) => r.already);
+    if (mine.length) { out.push(mine[0]); continue; }
+    // Víc možností na jedné adrese → deska nepozná, které to je; řekni to.
+    if (rows.length > 1) rows.forEach((r) => { r.maybe = true; });
+    out.push(...rows);
   }
   return out;
 }
@@ -11105,8 +11114,9 @@ function discoverHtml() {
         ? '<div class="explain">Na drátcích SDA = GPIO ' + d.result.sda + " a SCL = GPIO " + d.result.scl + " jsem nic nenašel. " +
           "Zkontroluj: <b>napájení</b> (VCC na 3V3, GND na GND), jestli nejsou <b>SDA a SCL prohozené</b> a jestli drží dobře v nepájivém poli.</div>"
         : '<p class="muted">Na SDA = GPIO ' + d.result.sda + " a SCL = GPIO " + d.result.scl + " se ozvalo:</p>" +
+          (list.some((s) => s.maybe) ? '<p class="muted">„možná“ = na stejné adrese bývá víc různých čidel a deska nepozná, které to je. Přidej to, které máš opravdu zapojené.</p>' : "") +
           '<div class="found-list">' + list.map((s) =>
-            '<div class="found"><span class="addr">' + s.hex + "</span><span>" + esc(s.name) + "</span>" +
+            '<div class="found"><span class="addr">' + s.hex + "</span><span>" + (s.maybe ? '<span class="muted">možná </span>' : "") + esc(s.name) + "</span>" +
             (!s.known ? '<span class="muted">nevím, co to je</span>'
               : s.already ? '<span class="chip">už máš</span>'
               : '<button type="button" class="primary" data-act="preset" data-preset="' + esc(s.preset) + '">Přidat</button>') +
