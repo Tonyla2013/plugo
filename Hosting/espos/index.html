@@ -11289,6 +11289,7 @@ const TROUBLES = [
   ["Relé dělá pravý opak (zapne, když má vypnout)", "V nastavení spínače zaškrtni „Spíná nulou“ (active low). Většina levných relé modulů to tak má."],
   ["Nepřišla zpráva na mobil", "Deska musí být na domácí Wi-Fi. V nastavení zprávy zmáčkni „Poslat zkušební zprávu“ a v aplikaci ntfy zkontroluj stejné téma."],
   ["Nemůžu desku najít", "Připoj mobil k Wi-Fi síti ESP-OS-xxxx a otevři 192.168.4.1. Tam desku přihlásíš do domácí Wi-Fi."],
+  ["Tlačítko nebo relé se samo zapíná", "Skoro vždy slabé napájení — hlavně relé nebo dotykové tlačítko napájené z desky. Dej jim externí zdroj se společnou GND. Víc v kapitole Napájení a relé."],
   ["Udělal jsem chybu", "Zmáčkni ↶ nahoře. Vrátí poslední změnu — i smazanou kartu nebo celý recept."]
 ];
 /*@rich*/
@@ -11536,7 +11537,7 @@ function guideHtml() {
     : "Nic nenahráváš — jsi přímo v desce. Každá změna se uloží a deska ji hned použije.";
   return '<section class="panel guide g-new"><div class="inline g-top" style="justify-content:space-between"><h2>📘 Návod</h2><div class="actions">' +
     '<button type="button" data-act="tour">🧭 Prohlídka obrazovky</button><button type="button" data-act="print">🖨 Vytisknout</button><button type="button" data-act="dash">Plocha</button></div></div>' +
-    '<nav class="g-nav"><a href="#g-start">Jak začít</a><a href="#g-basics">Úplné základy</a><a href="#g-ex">Příklady zapojení</a><a href="#g-words">Slovníček</a><a href="#g-help">Když něco nejde</a></nav>' +
+    '<nav class="g-nav"><a href="#g-start">Jak začít</a><a href="#g-basics">Úplné základy</a><a href="#g-ex">Příklady zapojení</a><a href="#g-words">Slovníček</a><a href="#g-power">Napájení a relé</a><a href="#g-help">Když něco nejde</a></nav>' +
     '<h2 id="g-start">🚀 Jak začít — 4 kroky</h2><div class="g-steps">' +
     '<div class="g-step"><span>1</span><b>Vyber, co chceš</b><p>Klikni na <b>Přidat</b> a vyber recept, třeba „Zalévat květinu“. Odpovíš na 2–3 otázky.</p><button type="button" class="primary" data-act="add">✨ Ukázat recepty</button></div>' +
     '<div class="g-step"><span>2</span><b>Zapoj podle obrázku</b><p>Aplikace ukáže, který drátek kam. Barvy odpovídají drátkům. Zapojuj <b>bez napájení</b>.</p></div>' +
@@ -11546,6 +11547,18 @@ function guideHtml() {
     '<h2 id="g-ex">🔌 Příklady zapojení</h2>' + (LITE ? "" : '<p class="muted">Rozklikni příklad. Uvidíš nákupní seznam, obrázek zapojení a jedním tlačítkem si ho přidáš.</p>') +
     (LITE ? '<p>Příklady s nákupním seznamem a obrázkem zapojení jsou v plné verzi návodu na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">espos.nomix.cz</a> (a v aplikaci na PC). Tahle deska má málo paměti, proto tu jsou jen stručně.</p>' : GUIDE_EXAMPLES.map(guideExampleHtml).join("")) +
     (GLOSSARY.length ? '<h2 id="g-words">📖 Slovníček</h2><dl class="g-dl">' + GLOSSARY.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" : "") +
+    '<h2 id="g-power">⚡ Napájení a relé</h2>' +
+    "<p><b>Kolik toho deska utáhne:</b> USB z počítače dá asi 500 mA, regulátor 3,3 V na desce v praxi 500–800 mA. " +
+    "ESP32 s Wi‑Fi bere 100–150 mA, při vysílání krátce až 350–500 mA. Čidla a displej dohromady jen 30–50 mA — ta nevadí. " +
+    "Jedno relé (cívka) bere 70–150 mA a to už je znát.</p>" +
+    '<dl class="g-dl">' +
+    "<dt>Relé nedávej na 3,3 V</dt><dd>Bralo by proud ze stejného regulátoru jako ESP. Při sepnutí napětí poklesne: LEDky problikávají, deska se může restartovat a dotykové tlačítko dostává falešné stisky (relé pak samo cvaká dokola). Modul s cívkou na 5 V na 3,3 V navíc spíná nespolehlivě.</dd>" +
+    "<dt>Kam tedy relé</dt><dd><b>VCC relé → pin 5V</b> (VIN) desky, <b>GND → GND</b>, signál (IN) na GPIO. Běžné moduly s tranzistorem nebo optočlenem spolehlivě sepnou i signálem 3,3 V.</dd>" +
+    "<dt>Pin 5V — vstup, nebo výstup?</dt><dd>Obojí. Když je deska na USB, je 5V <b>výstup</b> (napětí z USB, ~4,7–5 V) — relé na něj můžeš připojit. Když deska USB nemá, je 5V <b>vstup</b> pro napájení ze zdroje 5 V. <b>Nikdy</b> nepouštěj 5 V ze zdroje do pinu 5V a zároveň USB — bez ochranné diody můžeš poškodit USB port v počítači.</dd>" +
+    "<dt>Víc relé, motory, pásky LED</dt><dd>Napájej je z vlastního zdroje 5 V (nebo 12 V podle zařízení), s ESP spoj jen GND a signál. Desku pak raději napájej z nabíječky 5 V / 2 A místo z počítače.</dd>" +
+    "<dt>Dotykové tlačítko spíná samo</dt><dd>Dotykový modul (TTP223) je citlivý na kolísání napájení: když sepne relé nebo vysílá Wi‑Fi, napětí krátce klesne a modul to vyhodnotí jako dotyk — sepne i bez prstu nebo drží několik sekund. Firmware krátké zákmity odfiltruje, ale tohle je skutečný signál z modulu. Řešení: napájej modul (a relé) z <b>externího zdroje</b>, ne z desky; <b>GND zdroje spoj s GND desky</b>; externí 3,3 V nespojuj s pinem 3V3 desky, když je na USB; u modulu kondenzátor 100 nF + 10 µF. Při zapnutí se modulu nedotýkej — v tu chvíli se kalibruje.</dd>" +
+    "<dt>Proti zákmitům</dt><dd>Kondenzátor 470–1000 µF mezi 5V a GND u relé, 100 nF u dotykového tlačítka nebo čidla na delším kabelu. Relé bez modulu (holá cívka) vždy s diodou přes cívku.</dd>" +
+    "</dl>" +
     '<h2 id="g-help">🛟 Když něco nejde</h2><dl class="g-dl">' + TROUBLES.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" +
     '<details class="adv"><summary><b>Pro pokročilé: tabule s bloky a čarami</b></summary>' +
     "<ol><li>Automatizace → <b>Prázdná tabule s bloky</b>.</li><li><b>+ vstup</b> = co hlídáš, <b>+ funkce</b> = jak rozhodnout, <b>+ Tak</b> = co se stane.</li>" +
@@ -12130,6 +12143,11 @@ function deckLists() {
   const pick = (kinds, max) => {
     let list = pinned.filter((b) => kinds.includes(b.kind));
     if (!list.length) list = config.blocks.filter((b) => kinds.includes(b.kind));
+    // druhá hodnota téhož čidla (SHT31 vlhkost u teploty) je v kartě přes „also“ — v pásu hned za ní
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i].also && blockById(list[i].also);
+      if (a && kinds.includes(a.kind) && !list.includes(a)) list.splice(i + 1, 0, a);
+    }
     return list.slice(0, max);
   };
   let outs = pinned.filter((b) => DECK_OUTS.includes(b.kind));
