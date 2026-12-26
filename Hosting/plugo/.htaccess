@@ -1,4 +1,4 @@
-# Force HTTPS (Let's Encrypt covers espos.nomix.cz and nomix.cz)
+# Force HTTPS (Let's Encrypt covers plugo.nomix.cz)
 RewriteEngine On
 RewriteCond %{HTTPS} !=on
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]

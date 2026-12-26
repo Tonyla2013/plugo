@@ -1037,7 +1037,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #FFB547; ou
 const ESP_OS_MODE = "__ESP_OS_MODE__";
 /* v3.4: ořezaná verze pro desky se 4 MB flash — bez obrázků, příkladů a dlouhých vysvětlivek (viz shared/page-build.mjs) */
 const LITE = "__ESP_OS_VARIANT__" === "lite";
-const WEB_GUIDE = "https://nomix.cz/plugo/";
+const WEB_GUIDE = "https://plugo.nomix.cz/";
 /*__LOGIC__*/
 const DEMO = ESP_OS_MODE === "demo";
 const HOST = ESP_OS_MODE === "host" || DEMO;
@@ -6832,7 +6832,7 @@ function storageHtml() {
     (cur === "ble" ? '<p class="warn">Varianta S Bluetooth: nový firmware nahraješ jen kabelem na stránce <b>Nahrát do desky</b>. Při přechodu se deska celá smaže (návrh se nahraje znovu, záznamy čidel v desce se ztratí).</p>' : "") +
     (noota ? '<p class="warn">Bez zálohy programu: nový firmware nahraješ jen kabelem na stránce <b>Nahrát do desky</b>. Rozdělení paměti se změní až při nahrání přes USB a záznamy čidel, které už v desce jsou, se při tom smažou (návrh se nahraje znovu).</p>' : "") +
     (actual != null && actual !== cur ? '<p class="warn">Deska je teď nahraná ' + names[actual] +
-      ". Změna se projeví až po nahrání přes USB (stránka Nahrát do desky na nomix.cz).</p>" : "");
+      ". Změna se projeví až po nahrání přes USB (stránka Nahrát do desky na plugo.nomix.cz).</p>" : "");
 }
 /* ---------- ESP-NOW: čidla z jiných desek ---------- */
 function espnowFieldsHtml(block) {
@@ -7363,7 +7363,7 @@ function lessonsHtml() {
 /*@else
 const LESSONS = [];
 function helpPicture() { return ""; }
-function lessonsHtml() { return '<h2 id="g-basics">🎓 Úplné základy</h2><p>Lekce s obrázky (deska, napájení, drátky, nepájivé pole, relé…) jsou v plné verzi na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">nomix.cz/plugo</a>.</p>'; }
+function lessonsHtml() { return '<h2 id="g-basics">🎓 Úplné základy</h2><p>Lekce s obrázky (deska, napájení, drátky, nepájivé pole, relé…) jsou v plné verzi na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">plugo.nomix.cz</a>.</p>'; }
 @end*/
 function guideHtml() {
   const groups = FN_GROUPS.map((g) =>
@@ -7384,7 +7384,7 @@ function guideHtml() {
     '<div class="g-step"><span>4</span><b>Hotovo</b><p>Na ploše uvidíš hodnoty. Automatizace běží v desce sama. U všeho je modrý <b>?</b> s vysvětlením.</p></div></div>' +
     lessonsHtml() +
     '<h2 id="g-ex">🔌 Příklady zapojení</h2>' + (LITE ? "" : '<p class="muted">Rozklikni příklad. Uvidíš nákupní seznam, obrázek zapojení a jedním tlačítkem si ho přidáš.</p>') +
-    (LITE ? '<p>Příklady s nákupním seznamem a obrázkem zapojení jsou v plné verzi návodu na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">nomix.cz/plugo</a> (a v aplikaci na PC). Tahle deska má málo paměti, proto tu jsou jen stručně.</p>' : GUIDE_EXAMPLES.map(guideExampleHtml).join("")) +
+    (LITE ? '<p>Příklady s nákupním seznamem a obrázkem zapojení jsou v plné verzi návodu na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">plugo.nomix.cz</a> (a v aplikaci na PC). Tahle deska má málo paměti, proto tu jsou jen stručně.</p>' : GUIDE_EXAMPLES.map(guideExampleHtml).join("")) +
     (GLOSSARY.length ? '<h2 id="g-words">📖 Slovníček</h2><dl class="g-dl">' + GLOSSARY.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" : "") +
     '<h2 id="g-power">⚡ Napájení a relé</h2>' +
     "<p><b>Kolik toho deska utáhne:</b> USB z počítače dá asi 500 mA, regulátor 3,3 V na desce v praxi 500–800 mA. " +

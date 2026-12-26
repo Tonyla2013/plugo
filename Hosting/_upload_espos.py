@@ -107,7 +107,7 @@ def main() -> int:
 
     print("\nTLS checks:")
     for url in [
-        "https://nomix.cz/plugo/",
+        "https://plugo.nomix.cz/",
         "https://nomix.cz/espos/",
         "https://www.nomix.cz/espos/",
     ]:
