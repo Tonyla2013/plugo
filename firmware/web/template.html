@@ -7124,6 +7124,7 @@ const TROUBLES = [
   ["Relé dělá pravý opak (zapne, když má vypnout)", "V nastavení spínače zaškrtni „Spíná nulou“ (active low). Většina levných relé modulů to tak má."],
   ["Nepřišla zpráva na mobil", "Deska musí být na domácí Wi-Fi. V nastavení zprávy zmáčkni „Poslat zkušební zprávu“ a v aplikaci ntfy zkontroluj stejné téma."],
   ["Nemůžu desku najít", "Připoj mobil k Wi-Fi síti ESP-OS-xxxx a otevři 192.168.4.1. Tam desku přihlásíš do domácí Wi-Fi."],
+  ["Tlačítko nebo relé se samo zapíná", "Skoro vždy slabé napájení — hlavně relé nebo dotykové tlačítko napájené z desky. Dej jim externí zdroj se společnou GND. Víc v kapitole Napájení a relé."],
   ["Udělal jsem chybu", "Zmáčkni ↶ nahoře. Vrátí poslední změnu — i smazanou kartu nebo celý recept."]
 ];
 /*@rich*/
@@ -7390,6 +7391,7 @@ function guideHtml() {
     "<dt>Kam tedy relé</dt><dd><b>VCC relé → pin 5V</b> (VIN) desky, <b>GND → GND</b>, signál (IN) na GPIO. Běžné moduly s tranzistorem nebo optočlenem spolehlivě sepnou i signálem 3,3 V.</dd>" +
     "<dt>Pin 5V — vstup, nebo výstup?</dt><dd>Obojí. Když je deska na USB, je 5V <b>výstup</b> (napětí z USB, ~4,7–5 V) — relé na něj můžeš připojit. Když deska USB nemá, je 5V <b>vstup</b> pro napájení ze zdroje 5 V. <b>Nikdy</b> nepouštěj 5 V ze zdroje do pinu 5V a zároveň USB — bez ochranné diody můžeš poškodit USB port v počítači.</dd>" +
     "<dt>Víc relé, motory, pásky LED</dt><dd>Napájej je z vlastního zdroje 5 V (nebo 12 V podle zařízení), s ESP spoj jen GND a signál. Desku pak raději napájej z nabíječky 5 V / 2 A místo z počítače.</dd>" +
+    "<dt>Dotykové tlačítko spíná samo</dt><dd>Dotykový modul (TTP223) je citlivý na kolísání napájení: když sepne relé nebo vysílá Wi‑Fi, napětí krátce klesne a modul to vyhodnotí jako dotyk — sepne i bez prstu nebo drží několik sekund. Firmware krátké zákmity odfiltruje, ale tohle je skutečný signál z modulu. Řešení: napájej modul (a relé) z <b>externího zdroje</b>, ne z desky; <b>GND zdroje spoj s GND desky</b>; externí 3,3 V nespojuj s pinem 3V3 desky, když je na USB; u modulu kondenzátor 100 nF + 10 µF. Při zapnutí se modulu nedotýkej — v tu chvíli se kalibruje.</dd>" +
     "<dt>Proti zákmitům</dt><dd>Kondenzátor 470–1000 µF mezi 5V a GND u relé, 100 nF u dotykového tlačítka nebo čidla na delším kabelu. Relé bez modulu (holá cívka) vždy s diodou přes cívku.</dd>" +
     "</dl>" +
     '<h2 id="g-help">🛟 Když něco nejde</h2><dl class="g-dl">' + TROUBLES.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" +
