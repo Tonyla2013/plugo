@@ -4581,9 +4581,47 @@ function sentenceProblem(s, config) {
   return "";
 }
 
+/** Krátký otisk grafu bez poloh bloků — pozná, jestli se v blocích něco změnilo
+ *  (posunutí bloku na tabuli se nepočítá). */
+function graphSig(graph) {
+  const g = graph || {};
+  const nodes = (g.nodes || []).map((n) => { const c = Object.assign({}, n); delete c.x; delete c.y; return c; });
+  const txt = JSON.stringify([nodes, g.edges || []]);
+  let h = 2166136261;
+  for (let i = 0; i < txt.length; i++) { h ^= txt.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+
+/** Věta → bloky: věta se uschová, aby šlo „Zpět na větu“. */
+function sentenceToBlocks(rule) {
+  const s = rule && rule.ux && rule.ux.sentence;
+  if (!s) return false;
+  rule.ux = Object.assign({}, rule.ux, { sentenceBak: s, graphSig: graphSig(rule.graph) });
+  delete rule.ux.sentence;
+  return true;
+}
+
+/** Bloky → zpět na větu. Vrací "same" (bloky neupravené), "changed" (úpravy se zahodí) nebo "" (nejde). */
+function blocksBackState(rule) {
+  const ux = rule && rule.ux;
+  if (!ux || !ux.sentenceBak) return "";
+  return graphSig(rule.graph) === ux.graphSig ? "same" : "changed";
+}
+function blocksToSentence(rule) {
+  const ux = rule && rule.ux;
+  if (!ux || !ux.sentenceBak) return false;
+  const s = ux.sentenceBak;
+  delete ux.sentenceBak;
+  delete ux.graphSig;
+  applySentence(rule, s);
+  return true;
+}
+
 /** Vytvoří / přepíše automatizaci z věty. */
 function applySentence(rule, s) {
   rule.ux = Object.assign({}, rule.ux || {}, { sentence: JSON.parse(JSON.stringify(s)) });
+  delete rule.ux.sentenceBak;
+  delete rule.ux.graphSig;
   rule.graph = sentenceToGraph(s);
   // starší pole nechat prázdná, ať se nepletou s grafem
   rule.join = "and";
@@ -7439,6 +7477,8 @@ function editHtml() {
     return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2 id="edit-title">' + esc(block.name) + '</h2><button type="button" data-act="kdyz">Automatizace</button></div>' +
       '<label>Jméno automatizace<input data-field="name" data-id="' + id + '" value="' + esc(block.name) + '" maxlength="40"></label>' +
       '<p>Tabule s bloky a čárami. Tak je samostatný. Z brány můžeš vést čáru dál na další bránu.</p>' +
+      (blocksBackState(block) ? '<p><button type="button" data-act="s-back" data-id="' + id + '">↩ Zpět na větu</button>' +
+        (blocksBackState(block) === "changed" ? ' <span class="muted">— úpravy v blocích se zahodí</span>' : "") + "</p>" : "") +
       ruleEditor(block) +
       check(block, "pinned", "Zobrazit na ploše") +
       '<p class="muted">Bez zaškrtnutí karta na ploše není, ale pořád je v návrhu a jde použít v automatizaci.</p>' +
@@ -9314,10 +9354,20 @@ async function onClick(ev) {
     render();
     return;
   }
+  if (act === "s-back") {
+    const rule = blockById(el.dataset.id);
+    const st = blocksBackState(rule);
+    if (!st) return;
+    if (st === "changed" && !confirm("V blocích jsi něco změnil. Vrátit na větu? Úpravy v blocích se zahodí.")) return;
+    blocksToSentence(rule);
+    scheduleSave();
+    render();
+    return;
+  }
   if (act === "s-to-graph") {
     const rule = blockById(el.dataset.id);
-    if (!rule || !confirm("Převést na bloky? Zpátky na větu to nepůjde (jen přes ↶ Zpět).")) return;
-    delete rule.ux.sentence;
+    if (!rule) return;
+    sentenceToBlocks(rule);
     scheduleSave();
     render();
     return;
@@ -11723,7 +11773,7 @@ function sentenceRuleEditor(rule) {
     '<p class="muted">Poskládej větu — vyber z nabídek. Deska ji pak hlídá sama.' + helpDot("sentence") + "</p>" +
     sentenceEditor(rule) +
     check(rule, "pinned", "Zobrazit na ploše") +
-    '<details class="adv"><summary class="muted">Pro pokročilé</summary><p class="muted">Větu můžeš převést na tabuli s bloky a čarami (víc možností — paměť, čítače, víc podmínek). Zpátky na větu to pak nepůjde.</p>' +
+    '<details class="adv"><summary class="muted">Pro pokročilé</summary><p class="muted">Větu můžeš převést na tabuli s bloky a čarami (víc možností — paměť, čítače, víc podmínek). Zpátky jde tlačítkem „↩ Zpět na větu“ (úpravy v blocích se tím zahodí).</p>' +
     '<button type="button" data-act="s-to-graph" data-id="' + id + '">Upravit jako bloky</button></details>' +
     '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat automatizaci</button></section>';
 }
