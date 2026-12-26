@@ -1,5 +1,5 @@
 // ===================================================================
-// ESP OS v3 — nová čidla (vkládá se do sensors.cpp).
+// Plugo v3 — nová čidla (vkládá se do sensors.cpp).
 // BME280/BMP280, SCD40/41, INA219, HX711, HC-SR04, průtokoměr,
 // kapacitní vlhkost půdy, plynové čidlo MQ.
 // Ovladače jsou napsané přímo přes Wire / GPIO — bez dalších knihoven.

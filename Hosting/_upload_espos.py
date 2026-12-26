@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload ESP OS demo to nomix FTP (espos subdomain + nomix.cz/espos/)."""
+"""Upload Plugo demo to nomix FTP (espos subdomain + nomix.cz/espos/)."""
 from __future__ import annotations
 
 import base64
@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 from ftplib import FTP
 
 SITE_XML = Path(r"C:\Users\tonyl\AppData\Roaming\FileZilla\sitemanager.xml")
-LOCAL_DIR = Path(r"H:\esp32 os\Hosting\espos")
+LOCAL_DIR = Path(r"H:\esp32 os\Hosting\plugo")
 FILES = ["index.html", ".htaccess", "install.html", "esptool.js", "esptool-LICENSE.txt"]
 
 
@@ -87,7 +87,7 @@ def main() -> int:
 
     fw = firmware_files()
     if not fw:
-        print("POZOR: Hosting/espos/firmware chybí — spusť scripts/make-release.ps1, jinak instalace z webu nepůjde")
+        print("POZOR: Hosting/plugo/firmware chybí — spusť scripts/make-release.ps1, jinak instalace z webu nepůjde")
 
     targets = ["/espos", "/www/espos"]
     for remote in targets:
@@ -107,7 +107,7 @@ def main() -> int:
 
     print("\nTLS checks:")
     for url in [
-        "https://espos.nomix.cz/",
+        "https://nomix.cz/plugo/",
         "https://nomix.cz/espos/",
         "https://www.nomix.cz/espos/",
     ]:

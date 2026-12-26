@@ -96,7 +96,7 @@ function manifest() {
   if (!parts.some(([name]) => name === "firmware.bin")) return null;
   if (!parts.some(([name]) => name === "bootloader.bin")) return null;
   return {
-    name: "ESP OS",
+    name: "Plugo",
     version: VERSION,
     new_install_prompt_erase: true,
     builds: [
@@ -122,7 +122,7 @@ function startBuild() {
   building = true;
   buildOk = false;
   const id = BOARDS[project.board] ? project.board : DEFAULT_BOARD;
-  buildLog = "Sestavuji ESP OS pro " + BOARDS[id].name + "…\n";
+  buildLog = "Sestavuji Plugo pro " + BOARDS[id].name + "…\n";
   const child = spawn(pio.cmd, [...pio.prefix, "run", "-e", BOARDS[id].env], {
     cwd: firmwareDir,
     env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }
@@ -143,7 +143,7 @@ function startBuild() {
 }
 
 function safeHost(value) {
-  return /^(\d{1,3}\.){3}\d{1,3}$/.test(value) || value === "esp-os.local";
+  return /^(\d{1,3}\.){3}\d{1,3}$/.test(value) || value === "plugo.local";
 }
 
 /** Jaký čip má deska na adrese ip (null = nevíme — starší firmware nebo neodpovídá). */
@@ -270,7 +270,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/manifest.webmanifest") {
       res.writeHead(200, { "Content-Type": "application/manifest+json" });
-      res.end(JSON.stringify({ name: "ESP OS", short_name: "ESP OS", start_url: "/ui/", display: "standalone", background_color: "#0e1218", theme_color: "#0e1218", icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }] }));
+      res.end(JSON.stringify({ name: "Plugo", short_name: "Plugo", start_url: "/ui/", display: "standalone", background_color: "#0e1218", theme_color: "#0e1218", icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }] }));
       return;
     }
     if (req.method === "GET" && (url.pathname === "/ui" || url.pathname === "/ui/")) {
@@ -374,6 +374,6 @@ if (binsReady()) {
   buildLog = "Na disku je sestavené firmware pro " + boardInfo().name + ".\n";
 }
 server.listen(port, "0.0.0.0", () => {
-  console.log("ESP OS host: http://localhost:" + port);
+  console.log("Plugo host: http://localhost:" + port);
   console.log(pio ? "PlatformIO: " + pio.cmd + " " + pio.prefix.join(" ") : "PlatformIO nenalezeno");
 });

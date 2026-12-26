@@ -80,10 +80,10 @@ static void publishDiscovery() {
     }
     JsonObject dev = doc["device"].to<JsonObject>();
     dev["identifiers"][0] = topic("device");
-    dev["name"] = "ESP OS";
+    dev["name"] = "Plugo";
     dev["sw_version"] = ESP_OS_VERSION;
     dev["model"] = boardChipName();
-    dev["manufacturer"] = "ESP OS";
+    dev["manufacturer"] = "Plugo";
     String t = String("homeassistant/") + comp + "/" + uid + "/config";
     String payload;
     serializeJson(doc, payload);

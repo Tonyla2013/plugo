@@ -1,4 +1,4 @@
-// Testy pohybu ESP OS v3.1 (servo, roleta, motory).
+// Testy pohybu Plugo v3.1 (servo, roleta, motory).
 import assert from "node:assert/strict";
 import * as L from "./logic.mjs";
 

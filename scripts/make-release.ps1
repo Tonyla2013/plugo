@@ -1,13 +1,13 @@
-﻿# ESP OS — sestaví firmware pro všechny podporované čipy a zkopíruje ho pro instalaci z prohlížeče:
+﻿# Plugo — sestaví firmware pro všechny podporované čipy a zkopíruje ho pro instalaci z prohlížeče:
 #   host/public/firmware   (místní server, ESP Web Tools)
-#   Hosting/espos/firmware (nomix.cz, install.html — firmware + nastavení přes USB)
+#   Hosting/plugo/firmware (nomix.cz, install.html — firmware + nastavení přes USB)
 # Jeden manifest obsahuje všechny čipy; instalátor si sám vybere ten, který je připojený.
 # Sestavuje se s výchozím návrhem (ESP_OS_BAKE=default) — do veřejných binárek se nikdy
 # nedostane vlastní Wi‑Fi heslo z firmware/baked.json ani host/project.json.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $firmware = Join-Path $root "firmware"
-$dests = @((Join-Path $root "host\public\firmware"), (Join-Path $root "Hosting\espos\firmware"))
+$dests = @((Join-Path $root "host\public\firmware"), (Join-Path $root "Hosting\plugo\firmware"))
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 $bootApp = "$env:USERPROFILE\.platformio\packages\framework-arduinoespressif32\tools\partitions\boot_app0.bin"
 $genPart = "$env:USERPROFILE\.platformio\packages\framework-arduinoespressif32\tools\gen_esp32part.py"
@@ -97,7 +97,7 @@ if (Test-Path $appH) {
 }
 
 $manifest = [ordered]@{
-  name = "ESP OS"
+  name = "Plugo"
   version = $version
   new_install_prompt_erase = $true
   builds = $builds

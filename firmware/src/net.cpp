@@ -85,15 +85,15 @@ void netBegin() {
   uint8_t mac[6];
   WiFi.macAddress(mac);
   char name[20];
-  snprintf(name, sizeof(name), "ESP-OS-%02X%02X", mac[4], mac[5]);
+  snprintf(name, sizeof(name), "Plugo-%02X%02X", mac[4], mac[5]);
   apName = name;
-  WiFi.setHostname("esp-os");
+  WiFi.setHostname("plugo");
   // Nejdřív jen AP (bez STA/scan) — telefony se jinak často odmítnou asociovat.
   WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
   bool apOk = WiFi.softAP(apName.c_str(), nullptr, 6, 0, 4);
   Serial.printf("[wifi] AP %s %s ip=%s\n", apName.c_str(), apOk ? "OK" : "FAIL", WiFi.softAPIP().toString().c_str());
-  if (MDNS.begin("esp-os")) MDNS.addService("http", "tcp", 80);
+  if (MDNS.begin("plugo")) MDNS.addService("http", "tcp", 80);
   if (gCfg.ssid.length()) {
     delay(300);
     netConnectSta();

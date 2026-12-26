@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ESP OS — nahrát do desky</title>
+<title>Plugo — nahrát do desky</title>
 <style>
   /* stejný vzhled jako editor (firmware/web/template.html — „Palubní deska“) */
   * { box-sizing: border-box; }
@@ -73,14 +73,14 @@
 <body>
 <div id="app">
 <header>
-  <div><a class="brand" href="./">ESP OS</a><div><div id="clock">--:--:--</div><div id="clock-note">Čas počítače</div></div></div>
+  <div><a class="brand" href="./">Plugo</a><div><div id="clock">--:--:--</div><div id="clock-note">Čas počítače</div></div></div>
   <nav class="head-actions">
     <a href="./#v=dash">Přehled</a><a href="./#v=kdyz">Automatizace</a><a href="./#v=add">Přidat</a><a href="./#v=pins">Zapojení</a><a href="./#v=guide">Návod</a><a href="./#v=system">Systém</a><a class="cur" aria-current="page" href="install.html">Nahrát do desky</a>
   </nav>
 </header>
 <main>
   <h1>Nahrát do desky</h1>
-  <p class="muted">Připoj ESP32 kabelem USB a klikni na tlačítko. Stránka do desky nahraje ESP OS a hned potom tvůj návrh: Wi‑Fi, prvky i automatizace. Nic se neinstaluje.</p>
+  <p class="muted">Připoj ESP32 kabelem USB a klikni na tlačítko. Stránka do desky nahraje Plugo a hned potom tvůj návrh: Wi‑Fi, prvky i automatizace. Nic se neinstaluje.</p>
 
   <div id="unsupported" class="err" hidden>Tento prohlížeč neumí pracovat s USB. Otevři stránku v <b>Chrome</b> nebo <b>Edge</b> na počítači.</div>
 
@@ -96,7 +96,7 @@
 
   <section class="panel">
     <h2>Možnosti</h2>
-    <label class="check"><input type="checkbox" id="opt-fw" checked><span><b>Nahrát firmware ESP OS</b><br><span class="muted">Vypni, pokud deska už ESP OS má a chceš jen poslat nový návrh.</span></span></label>
+    <label class="check"><input type="checkbox" id="opt-fw" checked><span><b>Nahrát firmware Plugo</b><br><span class="muted">Vypni, pokud deska už Plugo má a chceš jen poslat nový návrh.</span></span></label>
     <label class="check"><input type="checkbox" id="opt-erase" checked><span><b>Smazat celou paměť desky</b><br><span class="muted">Doporučeno při první instalaci. Smaže i uložené záznamy čidel.</span></span></label>
     <label class="check"><input type="checkbox" id="opt-noota"><span><b>Víc místa — bez zálohy programu</b><br><span class="muted" id="noota-text">Úložiště pro záznamy čidel dostane i místo, které je jinak vyhrazené pro aktualizace přes Wi‑Fi. Nový firmware pak nahraješ jen kabelem, tady na této stránce.</span>
       <details class="why"><summary>Proč jsou v desce dva programy?</summary><p class="muted">Při aktualizaci přes Wi‑Fi nejde přepsat program, který zrovna běží — deska z něj čte instrukce, a kdyby vypadl proud nebo Wi‑Fi uprostřed, nezbylo by nic, co by se dalo spustit. Proto se nová verze nahraje do druhého místa, zkontroluje se a teprve pak deska přepne; když se něco pokazí, naběhne dál ta stará. Když nahráváš jen kabelem (jako tady), druhé místo zůstává prázdné.</p></details></span></label>
@@ -190,7 +190,7 @@ function renderSummary() {
     "<dt>Paměť</dt><dd>" + (config.storage === "noota" ? "víc místa (bez aktualizací přes Wi‑Fi)" : config.storage === "ble" ? "S Bluetooth (bez aktualizací přes Wi‑Fi)" : "se zálohou programu") + "</dd></dl>";
   const bleCount = (config.blocks || []).filter((b) => b.kind === "sensor" && b.source === "ble").length;
   if (bleCount && config.board === "esp32c3" && config.storage !== "ble") html += '<div class="warn">Návrh má Bluetooth teploměry, ale na desce ' + esc(board.name) + " fungují jen s volbou <b>S Bluetooth</b>.</div>";
-  if (!ssid) html += '<div class="warn">Wi‑Fi není nastavená. Deska vytvoří vlastní síť <b>ESP-OS-…</b> a ovládání najdeš na <b>http://192.168.4.1</b>. Wi‑Fi doplníš v editoru v části Systém.</div>';
+  if (!ssid) html += '<div class="warn">Wi‑Fi není nastavená. Deska vytvoří vlastní síť <b>Plugo-…</b> a ovládání najdeš na <b>http://192.168.4.1</b>. Wi‑Fi doplníš v editoru v části Systém.</div>';
   if (sims.length) html += '<div class="warn">' + sims.length + (sims.length === 1 ? " teploměr má" : sims.length < 5 ? " teploměry mají" : " teploměrů má") + " zdroj „simulace“ (" + esc(sims.map((b) => b.name || b.id).slice(0, 4).join(", ")) + (sims.length > 4 ? "…" : "") + "). Na desce budou ukazovat vymyšlené hodnoty, dokud jim v editoru nenastavíš skutečné čidlo (DS18B20).</div>";
   if (bytes > 65536) html += '<div class="err">Návrh je větší než 64 kB, deska ho nepřijme.</div>';
   el.innerHTML = html;
@@ -228,7 +228,7 @@ $("file").onchange = async () => {
   if (!f) return;
   try {
     const c = JSON.parse(await f.text());
-    if (!c || !Array.isArray(c.blocks)) throw new Error("není to konfigurace ESP OS");
+    if (!c || !Array.isArray(c.blocks)) throw new Error("není to konfigurace Plugo");
     config = c;
     configSource = "soubor " + f.name;
     renderSummary();
@@ -284,9 +284,9 @@ async function flashFirmware() {
   const build = manifest.builds.find((b) => b.chipFamily === chipName);
   if (!build) {
     await transport.disconnect();
-    throw new Error("Pro čip " + chipName + " ESP OS zatím firmware nemá.");
+    throw new Error("Pro čip " + chipName + " Plugo zatím firmware nemá.");
   }
-  log("ESP OS " + manifest.version + " pro " + chipName);
+  log("Plugo " + manifest.version + " pro " + chipName);
   const ble = $("opt-ble").checked && !!build.ble;
   if ($("opt-ble").checked && !build.ble) log("Čip " + chipName + " variantu S Bluetooth nemá (" + (chipName === "ESP32-S3" ? "Bluetooth má vždy" : chipName === "ESP32-S2" ? "Bluetooth nemá" : "firmware s Bluetooth se nevejde") + ").");
   const noota = !ble && $("opt-noota").checked && !!build.noOta;
@@ -462,7 +462,7 @@ async function waitHello(link) {
       if (link.closed) throw e;
     }
   }
-  throw new Error("Deska neodpovídá. Má nahraný nejnovější ESP OS? Zapni „Nahrát firmware ESP OS“ a zkus to znovu.");
+  throw new Error("Deska neodpovídá. Má nahraný nejnovější Plugo? Zapni „Nahrát firmware Plugo“ a zkus to znovu.");
 }
 
 async function sendConfig(link) {
@@ -520,7 +520,7 @@ async function run(reuse) {
     if (doFw && !reuse) await flashFirmware();
     if (!doCfg) {
       step("st-boot", "done");
-      result("good", "Hotovo. Deska běží s výchozím návrhem. Připoj se k její Wi‑Fi <b>ESP-OS-…</b> a otevři <b>http://192.168.4.1</b>.");
+      result("good", "Hotovo. Deska běží s výchozím návrhem. Připoj se k její Wi‑Fi <b>Plugo-…</b> a otevři <b>http://192.168.4.1</b>.");
       return;
     }
     step("st-connect", "done");
@@ -535,7 +535,7 @@ async function run(reuse) {
       return;
     }
     const hello = await waitHello(link);
-    log("Deska: ESP OS " + hello);
+    log("Deska: Plugo " + hello);
     step("st-boot", "done");
     step("st-cfg", "run");
     const blocks = await sendConfig(link);
@@ -543,8 +543,8 @@ async function run(reuse) {
     $("bar").value = 100;
     const ssid = config.wifi && config.wifi.ssid;
     result("good", "Hotovo — návrh je v desce (" + blocks + " prvků) a deska se restartuje." +
-      (ssid ? " Za chvíli se přihlásí do sítě <b>" + esc(ssid) + "</b>. Její adresu najdeš v routeru, nebo se připoj k síti <b>ESP-OS-…</b> a otevři <b>http://192.168.4.1</b>."
-            : " Připoj se k její Wi‑Fi <b>ESP-OS-…</b> a otevři <b>http://192.168.4.1</b>."));
+      (ssid ? " Za chvíli se přihlásí do sítě <b>" + esc(ssid) + "</b>. Její adresu najdeš v routeru, nebo se připoj k síti <b>Plugo-…</b> a otevři <b>http://192.168.4.1</b>."
+            : " Připoj se k její Wi‑Fi <b>Plugo-…</b> a otevři <b>http://192.168.4.1</b>."));
   } catch (e) {
     for (const id of ["st-connect", "st-flash", "st-boot", "st-cfg"]) if ($(id).classList.contains("run")) step(id, "fail");
     log("CHYBA: " + e.message);

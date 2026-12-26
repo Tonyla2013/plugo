@@ -229,7 +229,7 @@ struct AppConfig {
   String mqttPrefix;
   String storage;      // „noota“ = návrh chce rozdělení bez zálohy programu (víc místa); jen pro instalátor a editor
   bool espnowShare;    // posílat hodnoty čidel jiným deskám přes ESP-NOW
-  String espnowName;   // jméno desky pro ostatní (prázdné = ESP-OS-XXXX)
+  String espnowName;   // jméno desky pro ostatní (prázdné = Plugo-XXXX)
   String espnowGroup;  // skupina: desky s jinou skupinou se navzájem ignorují
   std::vector<Block> blocks;
   std::vector<Panel> panels;

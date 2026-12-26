@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ESP OS © 2026 Tonda Školas. Všechna práva vyhrazena. Šíření, prodej a vydávání za vlastní bez písemného svolení autora zakázáno. -->
+<!-- Plugo © 2026 Tonda Školas. Všechna práva vyhrazena. Šíření, prodej a vydávání za vlastní bez písemného svolení autora zakázáno. -->
 <html lang="cs">
 <head>
 <meta charset="utf-8">
@@ -12,8 +12,8 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="ESP OS">
-<title>ESP OS</title>
+<meta name="apple-mobile-web-app-title" content="Plugo">
+<title>Plugo — plug &amp; go</title>
 <style>
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
@@ -55,6 +55,7 @@ header {
   background: linear-gradient(#141414, rgba(12, 12, 12, .92) 70%, transparent);
 }
 .brand { background: none; border: 0; padding: 0; font-size: 20px; font-weight: 720; letter-spacing: -.03em; }
+.brand .brand-tag { display: block; font-size: 10px; font-weight: 500; letter-spacing: .06em; text-transform: none; opacity: .65; line-height: 1.1; }
 #clock { font-variant-numeric: tabular-nums; font-size: 28px; font-weight: 680; letter-spacing: -.04em; }
 #clock-note, .net, .muted { color: #A3A19B; font-size: 13px; }
 p.warn { color: #FFB547; font-size: 13px; margin: 8px 0; line-height: 1.35; }
@@ -698,7 +699,7 @@ input[type="range"] { width: 100%; accent-color: #FFB547; }
   .rport.in, .rport.in-slot { left: -10px; }
   .rport.out, .rport.out-then, .rport.out-else { right: -10px; }
 }
-/* ===== ESP OS v3: vysvětlující bubliny, prohlídka, pomocníci pro laiky ===== */
+/* ===== Plugo v3: vysvětlující bubliny, prohlídka, pomocníci pro laiky ===== */
 .help-dot {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; min-height: 22px; padding: 0; margin: 0 4px;
@@ -1036,7 +1037,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #FFB547; ou
 const ESP_OS_MODE = "__ESP_OS_MODE__";
 /* v3.4: ořezaná verze pro desky se 4 MB flash — bez obrázků, příkladů a dlouhých vysvětlivek (viz shared/page-build.mjs) */
 const LITE = "__ESP_OS_VARIANT__" === "lite";
-const WEB_GUIDE = "https://espos.nomix.cz/";
+const WEB_GUIDE = "https://nomix.cz/plugo/";
 /*__LOGIC__*/
 const DEMO = ESP_OS_MODE === "demo";
 const HOST = ESP_OS_MODE === "host" || DEMO;
@@ -3975,7 +3976,7 @@ function pinsHtml() {
 }
 function pinsText() {
   const d = pinsData();
-  const lines = ["ESP OS — zapojení", "Vytvořeno: " + new Date().toLocaleString("cs-CZ"), "", "PIN      DRÁTEK         PRVEK                             KDE"];
+  const lines = ["Plugo — zapojení", "Vytvořeno: " + new Date().toLocaleString("cs-CZ"), "", "PIN      DRÁTEK         PRVEK                             KDE"];
   const pad = (t, n) => (String(t) + " ".repeat(n)).slice(0, n);
   for (const gpio of d.pins) for (const it of d.byPin.get(gpio)) {
     lines.push(pad("GPIO " + gpio, 9) + pad(it.u.label, 15) + pad(it.b.name + " — " + pinsWhat(it.b), 34) + whereOf(it.b));
@@ -3988,7 +3989,7 @@ function pinsDownload() {
   const blob = new Blob(["\ufeff" + pinsText()], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "zapojeni-esp-os.txt";
+  a.download = "zapojeni-plugo.txt";
   document.body.appendChild(a);
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
@@ -4002,7 +4003,7 @@ function systemHtml() {
   return healthHtml(false) + shareHtml() + '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Systém</h2><button type="button" data-act="dash">Plocha</button></div>' +
     "<p>Plocha běží v tomto prohlížeči. Křivky, termostat i spínače běží dál v desce, i když stránku zavřeš.</p>" +
     '<div class="muted" id="sys-meta"></div>' +
-    (DEMO ? '<h2>Nahrát do desky přes USB</h2><p class="muted">Připoj ESP32 kabelem a nahraj do ní ESP OS i tenhle návrh (Wi‑Fi, prvky, automatizace) přímo z prohlížeče — nic se neinstaluje. Funguje v Chrome a Edge.</p>' +
+    (DEMO ? '<h2>Nahrát do desky přes USB</h2><p class="muted">Připoj ESP32 kabelem a nahraj do ní Plugo i tenhle návrh (Wi‑Fi, prvky, automatizace) přímo z prohlížeče — nic se neinstaluje. Funguje v Chrome a Edge.</p>' +
       '<div class="actions"><button type="button" class="primary" data-act="usb-install">Nahrát do desky</button></div>' : "") +
     (HOST ? boardPickHtml() : "") +
     '<div id="cap-box">' + capacityHtml() + "</div>" +
@@ -4134,7 +4135,7 @@ function navBtn(act, label, extra) {
 }
 function shell() {
   const banner = DEMO
-    ? '<div class="banner">Ukázka ESP OS v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky.</div>'
+    ? '<div class="banner">Ukázka Plugo v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky.</div>'
     : HOST
     ? '<div class="banner">Náhled návrhu. Po nahrání bude stejná plocha v prohlížeči na ESP32. <a href="/">Sestavit a nahrát</a></div>'
     : (state.sta === false ? '<div class="banner">Deska není v domácí síti, hodiny ze sítě ještě nejdou. <a href="/portal">Přihlásit Wi-Fi</a></div>' : "");
@@ -4145,7 +4146,7 @@ function shell() {
   else if (ui.view === "guide") main = guideHtml();
   else if (ui.view === "pins") main = pinsHtml();
   else if (ui.view === "rules") main = rulesHtml();
-  return banner + '<header><div><button type="button" class="brand" data-act="dash" data-tour="brand">ESP OS</button><div data-tour="clock"><div id="clock">--:--:--</div><div id="clock-note"></div></div></div><div class="net" id="net"></div>' +
+  return banner + '<header><div><button type="button" class="brand" data-act="dash" data-tour="brand" title="Plugo: plug &amp; go — zapoj a jede">Plugo<small class="brand-tag">plug &amp; go</small></button><div data-tour="clock"><div id="clock">--:--:--</div><div id="clock-note"></div></div></div><div class="net" id="net"></div>' +
     (HOST && !DEMO ? '<button type="button" class="board-badge' + (config.board ? "" : " warn") + '" data-act="board-open" title="Deska, pro kterou návrh děláš — klikni pro změnu">Deska: ' + esc(config.board ? currentBoard().name : "nevybraná") + "</button>" : "") +
     panelTabsHeader() +
     '<nav class="head-actions">' + navBtn("dash", "Přehled", "") + navBtn("kdyz", "Automatizace", ' data-tour="rules"') + navBtn("add", "Přidat", ' data-tour="add"') + navBtn("pins", "Zapojení", "") + navBtn("guide", "Návod", "") + navBtn("system", "Systém", "") +
@@ -4223,7 +4224,7 @@ function paintLive() {
   }
   const net = document.getElementById("net");
   if (net) {
-    net.textContent = DEMO ? "Ukázka · prohlížeč" : HOST ? "Návrh na tomto počítači" : (state.sta && state.staIp) ? state.staIp : ((state.ap || "ESP-OS") + " · 192.168.4.1");
+    net.textContent = DEMO ? "Ukázka · prohlížeč" : HOST ? "Návrh na tomto počítači" : (state.sta && state.staIp) ? state.staIp : ((state.ap || "Plugo") + " · 192.168.4.1");
   }
   const capBox = document.getElementById("cap-box");
   if (capBox && !HOST && state.cap) {
@@ -4236,7 +4237,7 @@ function paintLive() {
     }
   }
   const meta = document.getElementById("sys-meta");
-  if (meta) meta.textContent = "Verze " + (state.version || "0.1.0") + " · " + currentBoard().name + (state.heap ? " · volná paměť " + state.heap + " B" : "") + (state.ap ? " · " + state.ap : "") + " · ESP OS © 2026 Tonda Školas";
+  if (meta) meta.textContent = "Verze " + (state.version || "0.1.0") + " · " + currentBoard().name + (state.heap ? " · volná paměť " + state.heap + " B" : "") + (state.ap ? " · " + state.ap : "") + " · Plugo © 2026 Tonda Školas";
   document.querySelectorAll('[data-live="pwm-sim"]').forEach((el) => {
     if (!simOn) { el.textContent = ""; return; }
     const left = state.pwmSim && state.pwmSim.active
@@ -6021,7 +6022,7 @@ async function onClick(ev) {
       const a = document.createElement("a");
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
       a.href = URL.createObjectURL(blob);
-      a.download = "esp-os-config-" + stamp + ".json";
+      a.download = "plugo-config-" + stamp + ".json";
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -6513,7 +6514,7 @@ async function poll() {
   setTimeout(poll, 1000);
 }
 /* ===================================================================
- * ESP OS v3 — VYSVĚTLUJÍCÍ BUBLINY
+ * Plugo v3 — VYSVĚTLUJÍCÍ BUBLINY
  * Každé místo, kterému laik nemusí rozumět, dostane modré „?“.
  * Klik/ťuk na „?“ otevře bublinu s lidským vysvětlením a příkladem.
  * Texty jsou v HELP — klíč = co se vysvětluje.
@@ -6555,7 +6556,7 @@ const HELP = {
   "pin": { t: "Co je pin (GPIO)?", b: "<p>Pin je <b>jedna nožička na desce</b>, ke které připojíš drátek od čidla nebo relé. Každá má číslo, např. <b>GPIO 4</b> — to číslo je natištěné vedle nožičky na desce.</p><p>Na jeden pin patří jen jedna věc (výjimkou jsou sběrnice I²C a 1-Wire, ty se sdílí).</p>", ex: "Nevíš, který vybrat? Nech ten, co aplikace nabídla — je volný a vhodný." },
   "i2c": { t: "Sběrnice I²C (SDA + SCL)", b: "<p>I²C jsou <b>dva sdílené drátky</b>: SDA (data) a SCL (takt). Na ně můžeš připojit <b>více čidel najednou</b> — teploměr, luxmetr, displej… každé má svou „adresu“, takže si nepřekáží.</p><p>Stačí všechna čidla připojit paralelně na stejné dva piny.</p>", ex: "Displej i vlhkoměr: oba SDA → GPIO 8, oba SCL → GPIO 9." },
   "analog": { t: "Analogový pin", b: "<p>Některá čidla neposílají číslo, ale <b>napětí</b> (třeba 0–3,3 V). Deska ho umí změřit jen na některých pinech (analogových) — ESP32-S3 a S2 na <b>GPIO 1 až 10</b>, klasické ESP32 na <b>GPIO 32 až 39</b>, ESP32-C3 na <b>GPIO 0 až 4</b>. Nabídka pinů ukazuje jen ty, které na tvé desce jdou.</p>" },
-  "board": { t: "Deska", b: "<p>ESP OS běží na čtyřech druzích čipů ESP32. Liší se hlavně tím, <b>které piny</b> jsou volné.</p><ul><li><b>ESP32-S3</b> — nejvíc paměti a pinů, doporučená.</li><li><b>ESP32 (klasická)</b> — nejlevnější a nejrozšířenější (DevKit V1). Piny 34–39 umí jen číst (tlačítko, čidlo), nic nespínají.</li><li><b>ESP32-S2</b> — S2 mini; nemá Bluetooth.</li><li><b>ESP32-C3</b> — malinká SuperMini; jen 11 volných pinů.</li></ul><p>Jaký čip máš, poznáš z nápisu na plechovém krytu modulu (např. <code>ESP32-S3-WROOM-1</code>, <code>ESP32-WROOM-32</code>, <code>ESP32-C3</code>).</p>" },
+  "board": { t: "Deska", b: "<p>Plugo běží na čtyřech druzích čipů ESP32. Liší se hlavně tím, <b>které piny</b> jsou volné.</p><ul><li><b>ESP32-S3</b> — nejvíc paměti a pinů, doporučená.</li><li><b>ESP32 (klasická)</b> — nejlevnější a nejrozšířenější (DevKit V1). Piny 34–39 umí jen číst (tlačítko, čidlo), nic nespínají.</li><li><b>ESP32-S2</b> — S2 mini; nemá Bluetooth.</li><li><b>ESP32-C3</b> — malinká SuperMini; jen 11 volných pinů.</li></ul><p>Jaký čip máš, poznáš z nápisu na plechovém krytu modulu (např. <code>ESP32-S3-WROOM-1</code>, <code>ESP32-WROOM-32</code>, <code>ESP32-C3</code>).</p>" },
   "pwm": { t: "PWM — plynulá regulace", b: "<p>PWM umí výstup <b>ztlumit</b>, ne jen zapnout/vypnout. Používá se pro LED světla a ventilátory: 0 % = vypnuto, 100 % = naplno.</p>" },
   "relay": { t: "Spínač / relé", b: "<p>Spínač umí jen <b>zapnout nebo vypnout</b>. Na desku se připojuje přes <b>relé modul</b>, který sepne třeba zásuvku, čerpadlo nebo topení.</p><p>⚠️ Síťové napětí 230 V zapojuj jen pokud víš, co děláš.</p>" },
   "activeLow": { t: "Obrácená logika (aktivní v nule)", b: "<p>Většina levných relé modulů z e-shopů <b>sepne, když dostane 0</b> — tedy obráceně. Když ti relé cvaká přesně naopak, než chceš, zaškrtni tuhle volbu.</p>" },
@@ -6569,7 +6570,7 @@ const HELP = {
   "rule.state": { t: "Platí / Neplatí / Čekám", b: "<ul><li><b>Platí</b> — podmínka je teď splněná, akce běží.</li><li><b>Neplatí</b> — podmínka splněná není.</li><li><b>Čekám</b> — čidlo ještě neposlalo hodnotu (třeba se teprve probouzí).</li></ul>" },
   "wifi": { t: "Wi-Fi", b: "<p>Deska se připojí k tvé domácí Wi-Fi, aby měla přesný čas a dala se ovládat z telefonu. Napiš název sítě a heslo stejně jako na mobilu.</p><p>Deska umí jen <b>2,4 GHz</b> síť (ne 5 GHz).</p>" },
   "mqtt": { t: "MQTT / Home Assistant", b: "<p>Volitelné. Pokud doma používáš Home Assistant, deska se do něj přes MQTT <b>sama ohlásí</b> se všemi čidly. Když nevíš, co to je, nech vypnuté.</p>" },
-  "capacity": { t: "Kapacita", b: "<p><b>Karty</b> a <b>velikost návrhu</b> jsou limity ESP OS (32 karet, 64 kB). <b>RAM</b> je pracovní paměť — tu nejvíc berou Bluetooth, Wi‑Fi a displej; když jí je málo, deska může spadnout. <b>Úložiště</b> drží návrh, žurnál a záznamy čidel.</p><p>Místo pro <b>program</b> (firmware) je jiná část paměti — velký návrh ho nezaplní.</p>" },
+  "capacity": { t: "Kapacita", b: "<p><b>Karty</b> a <b>velikost návrhu</b> jsou limity Plugo (32 karet, 64 kB). <b>RAM</b> je pracovní paměť — tu nejvíc berou Bluetooth, Wi‑Fi a displej; když jí je málo, deska může spadnout. <b>Úložiště</b> drží návrh, žurnál a záznamy čidel.</p><p>Místo pro <b>program</b> (firmware) je jiná část paměti — velký návrh ho nezaplní.</p>" },
   "storage": { t: "Proč jsou v desce dva programy", b: "<p>Při aktualizaci přes Wi‑Fi nejde přepsat program, který zrovna běží — deska z něj čte instrukce, a kdyby vypadl proud nebo Wi‑Fi uprostřed, nezbylo by nic, co by se dalo spustit.</p><p>Proto má flash <b>dvě místa na program</b>: nová verze se nahraje do druhého, zkontroluje se a teprve pak deska přepne. Když se něco pokazí, naběhne dál ta stará.</p><p>Když nahráváš jen kabelem, druhé místo je prázdné. Volba <b>Víc místa</b> ho dá úložišti pro záznamy čidel.</p>" },
   "ota": { t: "Aktualizace vzduchem (OTA)", b: "<p>Nový firmware nahraješ přes Wi-Fi, <b>bez kabelu</b>. Deska se po nahrání sama restartuje.</p>" },
   "panels": { t: "Panely (záložky plochy)", b: "<p>Když máš karet hodně, rozděl je do panelů — třeba „Akvárium“, „Skleník“, „Obývák“.</p>" },
@@ -6654,7 +6655,7 @@ function helpEntry(key) {
 }
 
 /* ===================================================================
- * ESP OS v3 — UI pro laiky: zapojení obrázkem, nová čidla, verdikty
+ * Plugo v3 — UI pro laiky: zapojení obrázkem, nová čidla, verdikty
  * =================================================================== */
 const WIRE_COLOR_NAMES = { "#e5484d": "červený", "#3b3f46": "černý", "#8AB4FF": "modrý", "#f5c542": "žlutý", "#30c48d": "zelený", "#b57bff": "fialový" };
 /** SVG obrázek: deska vlevo, čidlo vpravo, barevné drátky mezi nimi. */
@@ -6795,7 +6796,7 @@ function capacityHtml() {
     if (cap.heapMin < 30000) {
       h += '<p class="warn">Deska už byla blízko limitu RAM (nejméně ' + fmtBytes(cap.heapMin) + " volno). Pomůže ubrat Bluetooth čidla, displej nebo pár karet.</p>";
     }
-    h += '<p class="muted">Program ESP OS zabírá ' + fmtBytes(cap.app) + " z " + fmtBytes(cap.appMax) + " — to je místo pro firmware, tvůj návrh se do něj nepočítá. " +
+    h += '<p class="muted">Program Plugo zabírá ' + fmtBytes(cap.app) + " z " + fmtBytes(cap.appMax) + " — to je místo pro firmware, tvůj návrh se do něj nepočítá. " +
       (cap.ota ? "Aktualizace přes Wi‑Fi: zapnuté." : "Aktualizace přes Wi‑Fi: vypnuté (rozdělení „víc místa“).") + "</p>";
   } else if (!HOST) {
     h += '<p class="muted">RAM a úložiště desky se načítají…</p>';
@@ -6820,7 +6821,7 @@ function storageHtml() {
   const names = { "": "se zálohou programu", noota: "s rozdělením „víc místa“", ble: "ve variantě „S Bluetooth“" };
   const opt = (val, title, text) => '<button type="button" class="choice' + ((val === "ota" ? "" : val) === cur ? " on" : "") + '" data-act="storage" data-val="' + val + '"><b>' + title + "</b><span>" + text + "</span></button>";
   return "<h2>Rozdělení paměti" + helpDot("storage") + "</h2>" +
-    '<p class="muted">Flash desky (' + esc(b.flash) + ") má místo na <b>dva programy</b>: v jednom ESP OS běží, do druhého se při aktualizaci přes Wi‑Fi nahraje nová verze. " +
+    '<p class="muted">Flash desky (' + esc(b.flash) + ") má místo na <b>dva programy</b>: v jednom Plugo běží, do druhého se při aktualizaci přes Wi‑Fi nahraje nová verze. " +
     "Když aktualizace přes Wi‑Fi nepotřebuješ, druhé místo může dostat úložiště pro záznamy čidel.</p>" +
     '<div class="choices storage-choices">' +
     opt("ota", "Se zálohou programu", "Aktualizace přes Wi‑Fi. Úložiště " + fmtBytes(b.fsKB * 1024) + ".") +
@@ -6850,7 +6851,7 @@ function espnowItemsDemo() {
     { remote: "7C:DF:A1:3B:90:14/tVenku", dev: "Skleník", name: "Teplota venku", unit: "C", value: 6.4, age: 2 },
     { remote: "7C:DF:A1:3B:90:14/hSkl", dev: "Skleník", name: "Vlhkost skleník", unit: "%", value: 71, age: 2 },
     { remote: "7C:DF:A1:3B:90:14/pump", dev: "Skleník", name: "Čerpadlo", unit: "", onoff: true, value: 0, age: 2 },
-    { remote: "34:85:18:0A:5E:C2/soil1", dev: "ESP-OS-5EC2", name: "Vlhkost půdy", unit: "%", value: 38, age: 4 }
+    { remote: "34:85:18:0A:5E:C2/soil1", dev: "Plugo-5EC2", name: "Vlhkost půdy", unit: "%", value: 38, age: 4 }
   ];
 }
 function espnowValText(it) {
@@ -6919,7 +6920,7 @@ function espnowSystemHtml() {
   const e = config.espnow || { share: false, name: "", group: "" };
   const st = ui.espnowStatus;
   return "<h2>Desky mezi sebou (ESP-NOW)</h2>" +
-    '<p class="muted">Desky ESP OS si můžou posílat hodnoty čidel napřímo, bez routeru — třeba teplotu ze skleníku na desku v domě. ' +
+    '<p class="muted">Desky Plugo si můžou posílat hodnoty čidel napřímo, bez routeru — třeba teplotu ze skleníku na desku v domě. ' +
     "Na druhé desce pak přidej kartu <b>Čidlo z jiné desky</b>.</p>" +
     '<label class="inline"><input type="checkbox" data-field="espnow-share"' + (e.share ? " checked" : "") + "> Posílat hodnoty jiným deskám (každých 5 s)</label>" +
     '<label>Jméno této desky<input data-field="espnow-name" value="' + esc(e.name || "") + '" maxlength="23" placeholder="např. Skleník"></label>' +
@@ -7126,7 +7127,7 @@ const TROUBLES = [
   ["Karta ukazuje „Čekám“ nebo žádné číslo", "Čidlo neodpovídá. Otevři Systém → Kontrola — napíše, co zkontrolovat (drátky, rezistor, prohozené piny)."],
   ["Relé dělá pravý opak (zapne, když má vypnout)", "V nastavení spínače zaškrtni „Spíná nulou“ (active low). Většina levných relé modulů to tak má."],
   ["Nepřišla zpráva na mobil", "Deska musí být na domácí Wi-Fi. V nastavení zprávy zmáčkni „Poslat zkušební zprávu“ a v aplikaci ntfy zkontroluj stejné téma."],
-  ["Nemůžu desku najít", "Připoj mobil k Wi-Fi síti ESP-OS-xxxx a otevři 192.168.4.1. Tam desku přihlásíš do domácí Wi-Fi."],
+  ["Nemůžu desku najít", "Připoj mobil k Wi-Fi síti Plugo-xxxx a otevři 192.168.4.1. Tam desku přihlásíš do domácí Wi-Fi."],
   ["Tlačítko nebo relé se samo zapíná", "Skoro vždy slabé napájení — hlavně relé nebo dotykové tlačítko napájené z desky. Dej jim externí zdroj se společnou GND. Víc v kapitole Napájení a relé."],
   ["Udělal jsem chybu", "Zmáčkni ↶ nahoře. Vrátí poslední změnu — i smazanou kartu nebo celý recept."]
 ];
@@ -7258,7 +7259,7 @@ function uploadPic() {
   s += lwire("M110 80 C140 80 140 80 170 80", "#BBB", 4);
   s += '<rect x="170" y="55" width="60" height="50" rx="6" fill="' + LC.pcb + '" stroke="' + LC.pcbLine + '"/>' + lt(200, 84, "ESP32", { anchor: "middle", bold: true, size: 11, fill: "#B5CCFF" });
   s += '<path d="M245 60 q15 20 0 40 M255 52 q24 28 0 56" fill="none" stroke="' + LC.grn + '" stroke-width="3"/>';
-  s += '<rect x="290" y="35" width="50" height="90" rx="8" fill="#2a2a29" stroke="#777"/>' + lt(315, 70, "ESP-OS", { anchor: "middle", size: 9, fill: LC.grn }) + lt(315, 86, "192.168", { anchor: "middle", size: 8, fill: LC.mut }) + lt(315, 96, ".4.1", { anchor: "middle", size: 8, fill: LC.mut });
+  s += '<rect x="290" y="35" width="50" height="90" rx="8" fill="#2a2a29" stroke="#777"/>' + lt(315, 70, "Plugo", { anchor: "middle", size: 9, fill: LC.grn }) + lt(315, 86, "192.168", { anchor: "middle", size: 8, fill: LC.mut }) + lt(315, 96, ".4.1", { anchor: "middle", size: 8, fill: LC.mut });
   s += lt(60, 160, "1. nahraj kabelem", { anchor: "middle", size: 11, fill: LC.amber }) + lt(200, 160, "2. deska vysílá Wi-Fi", { anchor: "middle", size: 11, fill: LC.amber }) + lt(315, 160, "3. mobil", { anchor: "middle", size: 11, fill: LC.amber });
   return lsvg(360, 172, s, "Nahrání a první spuštění");
 }
@@ -7278,7 +7279,7 @@ function safetyPic() {
 
 const LESSONS = [
   { id: "deska", icon: "🧩", title: "Co je deska ESP32", pic: boardPic,
-    text: ["<b>ESP32 je malý počítač</b> velký jako žvýkačka. Má v sobě procesor, paměť a <b>Wi-Fi</b>. Když do něj nahraješ ESP OS, běží sám — měří, spíná a hlídá, i když máš počítač vypnutý.",
+    text: ["<b>ESP32 je malý počítač</b> velký jako žvýkačka. Má v sobě procesor, paměť a <b>Wi-Fi</b>. Když do něj nahraješ Plugo, běží sám — měří, spíná a hlídá, i když máš počítač vypnutý.",
       "Po stranách má <b>piny</b> (nožičky). Na ně se připojují drátky k čidlům a spínačům. Každý pin má <b>číslo</b> (GPIO 4, GPIO 5…), které je vytištěné vedle něj na desce — někdy jen „4“, jindy „IO4“ nebo „GPIO4“. V aplikaci uvidíš vždy to samé číslo.",
       "Některé piny nemají číslo, ale nápis: <b>3V3</b> a <b>5V</b> dávají napájení, <b>GND</b> je zem (mínus). Těm se věnuje další lekce.",
       "Tlačítko <b>BOOT</b> potřebuješ jen výjimečně při prvním nahrání, <b>RST</b> desku restartuje (jako vypnout a zapnout)."],
@@ -7335,11 +7336,11 @@ const LESSONS = [
     check: ["Je USB odpojené, když zapojuji?", "Nedotýká se + a − nikde přímo?", "Zkontroloval jsem zapojení podle obrázku v aplikaci?"] },
   { id: "nahrani", icon: "🚀", title: "Nahrání do desky a první spuštění", pic: uploadPic,
     text: ["<b>1.</b> V aplikaci na PC klikni na <b>Sestavit a nahrát</b>, připoj desku USB kabelem a klikni na <b>Nahrát kabelem</b>. Prohlížeč (Chrome nebo Edge) se zeptá na port — vyber desku.",
-      "<b>2.</b> Po nahrání deska vytvoří vlastní Wi-Fi <b>ESP-OS-xxxx</b>. Připoj se k ní mobilem.",
+      "<b>2.</b> Po nahrání deska vytvoří vlastní Wi-Fi <b>Plugo-xxxx</b>. Připoj se k ní mobilem.",
       "<b>3.</b> Otevře se stránka (nebo zadej <b>192.168.4.1</b>). V <b>Systému → Wi-Fi</b> zadej svou domácí síť — deska se k ní připojí a ty ji pak otevřeš z domácí sítě.",
       "Když prohlížeč desku nevidí: podrž <b>BOOT</b>, krátce stiskni <b>RST</b> a BOOT pusť. Pak to zkus znovu."],
     warn: ["Používej datový USB kabel — některé kabely umí jen nabíjet a deska se přes ně neozve."],
-    check: ["Vidím po nahrání Wi-Fi ESP-OS?", "Otevřu na mobilu 192.168.4.1?"] }
+    check: ["Vidím po nahrání Wi-Fi Plugo?", "Otevřu na mobilu 192.168.4.1?"] }
 ];
 /** Bubliny s otazníkem: u těchto pojmů ukaž i obrázek z lekce. */
 const HELP_PICS = { analog: "signal", i2c: "i2c", relay: "rele", pin: "deska", board: "deska", "wizard.pin": "deska" };
@@ -7362,7 +7363,7 @@ function lessonsHtml() {
 /*@else
 const LESSONS = [];
 function helpPicture() { return ""; }
-function lessonsHtml() { return '<h2 id="g-basics">🎓 Úplné základy</h2><p>Lekce s obrázky (deska, napájení, drátky, nepájivé pole, relé…) jsou v plné verzi na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">espos.nomix.cz</a>.</p>'; }
+function lessonsHtml() { return '<h2 id="g-basics">🎓 Úplné základy</h2><p>Lekce s obrázky (deska, napájení, drátky, nepájivé pole, relé…) jsou v plné verzi na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">nomix.cz/plugo</a>.</p>'; }
 @end*/
 function guideHtml() {
   const groups = FN_GROUPS.map((g) =>
@@ -7371,7 +7372,7 @@ function guideHtml() {
   const upload = HOST
     ? "V náhledu na počítači klikni nahoře na <b>Sestavit a nahrát</b> a desku připoj kabelem. Nahrává se jednou — další změny pak děláš rovnou v desce."
     : DEMO
-    ? "Tohle je jen ukázka v prohlížeči. Skutečnou desku nahraješ z počítače přes ESP OS hosting."
+    ? "Tohle je jen ukázka v prohlížeči. Skutečnou desku nahraješ z počítače přes Plugo hosting."
     : "Nic nenahráváš — jsi přímo v desce. Každá změna se uloží a deska ji hned použije.";
   return '<section class="panel guide g-new"><div class="inline g-top" style="justify-content:space-between"><h2>📘 Návod</h2><div class="actions">' +
     '<button type="button" data-act="tour">🧭 Prohlídka obrazovky</button><button type="button" data-act="print">🖨 Vytisknout</button><button type="button" data-act="dash">Plocha</button></div></div>' +
@@ -7383,7 +7384,7 @@ function guideHtml() {
     '<div class="g-step"><span>4</span><b>Hotovo</b><p>Na ploše uvidíš hodnoty. Automatizace běží v desce sama. U všeho je modrý <b>?</b> s vysvětlením.</p></div></div>' +
     lessonsHtml() +
     '<h2 id="g-ex">🔌 Příklady zapojení</h2>' + (LITE ? "" : '<p class="muted">Rozklikni příklad. Uvidíš nákupní seznam, obrázek zapojení a jedním tlačítkem si ho přidáš.</p>') +
-    (LITE ? '<p>Příklady s nákupním seznamem a obrázkem zapojení jsou v plné verzi návodu na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">espos.nomix.cz</a> (a v aplikaci na PC). Tahle deska má málo paměti, proto tu jsou jen stručně.</p>' : GUIDE_EXAMPLES.map(guideExampleHtml).join("")) +
+    (LITE ? '<p>Příklady s nákupním seznamem a obrázkem zapojení jsou v plné verzi návodu na <a href="' + WEB_GUIDE + '" target="_blank" rel="noopener">nomix.cz/plugo</a> (a v aplikaci na PC). Tahle deska má málo paměti, proto tu jsou jen stručně.</p>' : GUIDE_EXAMPLES.map(guideExampleHtml).join("")) +
     (GLOSSARY.length ? '<h2 id="g-words">📖 Slovníček</h2><dl class="g-dl">' + GLOSSARY.map(([t, d]) => "<dt>" + esc(t) + "</dt><dd>" + esc(d) + "</dd>").join("") + "</dl>" : "") +
     '<h2 id="g-power">⚡ Napájení a relé</h2>' +
     "<p><b>Kolik toho deska utáhne:</b> USB z počítače dá asi 500 mA, regulátor 3,3 V na desce v praxi 500–800 mA. " +
@@ -7402,7 +7403,7 @@ function guideHtml() {
     "<ol><li>Automatizace → <b>Prázdná tabule s bloky</b>.</li><li><b>+ vstup</b> = co hlídáš, <b>+ funkce</b> = jak rozhodnout, <b>+ Tak</b> = co se stane.</li>" +
     "<li>Čáru táhni z pravé tečky na levou. Oranžová tečka = když platí, zelená = když neplatí.</li></ol>" +
     "<h3>Funkce podle toho, co chceš vyřešit</h3>" + groups + "</details>" +
-    '<p class="muted" style="margin-top:24px">ESP OS © 2026 Tonda Školas. Všechna práva vyhrazena.</p>' +
+    '<p class="muted" style="margin-top:24px">Plugo © 2026 Tonda Školas. Všechna práva vyhrazena.</p>' +
     "</section>";
 }
 /* ---------- Rychlý start na ploše ---------- */
@@ -8386,7 +8387,7 @@ function downloadDesign() {
   const blob = new Blob([JSON.stringify(shareableConfig(config), null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "esp-os-navrh-" + new Date().toISOString().slice(0, 10) + ".json";
+  a.download = "plugo-navrh-" + new Date().toISOString().slice(0, 10) + ".json";
   document.body.appendChild(a);
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -8436,10 +8437,10 @@ function shareHtml() {
     (ui.shareLink ? '<label>Odkaz (zkopíruj ručně)<textarea readonly rows="3">' + esc(ui.shareLink) + "</textarea></label>" : "") +
     '<h3>📱 Otevřít na mobilu' + helpDot("mobile") + "</h3>" +
     (qr
-      ? '<div class="qr-row">' + qr + '<div><p>Namiř fotoaparát mobilu na kód. Mobil musí být ve <b>stejné Wi-Fi</b> jako deska (nebo připojený k síti <b>' + esc(state.ap || "ESP-OS-…") + "</b>).</p><p class=\"muted\">Adresa: " + esc(url) + "</p></div></div>"
+      ? '<div class="qr-row">' + qr + '<div><p>Namiř fotoaparát mobilu na kód. Mobil musí být ve <b>stejné Wi-Fi</b> jako deska (nebo připojený k síti <b>' + esc(state.ap || "Plugo-…") + "</b>).</p><p class=\"muted\">Adresa: " + esc(url) + "</p></div></div>"
       : '<p class="muted">Tohle je náhled na počítači. QR kód s adresou desky uvidíš v Systému, až otevřeš aplikaci přímo z desky.</p>') +
-    '<p class="muted">📲 <b>Jako aplikace:</b> v mobilním prohlížeči otevři menu (⋮ nebo sdílet) → <b>Přidat na plochu</b>. ESP OS pak má vlastní ikonu a otevírá se přes celou obrazovku.</p>' +
-    '<details class="adv"><summary class="muted">🔵 Proč nejde nastavení přes Bluetooth?</summary><p class="muted">Kód pro nastavení Wi-Fi přes Bluetooth v desce je, ale je vypnutý. Na ESP32-S3 deska padala, když měla zároveň zapnutý Bluetooth a vlastní Wi-Fi síť. Než to výrobce opraví, použij tuhle cestu: připoj mobil k Wi-Fi <b>ESP-OS-xxxx</b> → otevře se stránka (nebo zadej 192.168.4.1) → Systém → Wi-Fi.</p></details>' +
+    '<p class="muted">📲 <b>Jako aplikace:</b> v mobilním prohlížeči otevři menu (⋮ nebo sdílet) → <b>Přidat na plochu</b>. Plugo pak má vlastní ikonu a otevírá se přes celou obrazovku.</p>' +
+    '<details class="adv"><summary class="muted">🔵 Proč nejde nastavení přes Bluetooth?</summary><p class="muted">Kód pro nastavení Wi-Fi přes Bluetooth v desce je, ale je vypnutý. Na ESP32-S3 deska padala, když měla zároveň zapnutý Bluetooth a vlastní Wi-Fi síť. Než to výrobce opraví, použij tuhle cestu: připoj mobil k Wi-Fi <b>Plugo-xxxx</b> → otevře se stránka (nebo zadej 192.168.4.1) → Systém → Wi-Fi.</p></details>' +
     "</section>";
 }
 // odkaz z jiné stránky (např. install.html) rovnou na část aplikace: ./#v=system
@@ -8557,7 +8558,7 @@ function hostNotifyEdges() {
 async function notifyTest(block) {
   if (!block) return;
   if (!block.target) { toast("Nejdřív vyplň, kam zprávy posílat."); return; }
-  const text = "Zkušební zpráva z ESP OS — funguje to! 🎉";
+  const text = "Zkušební zpráva z Plugo — funguje to! 🎉";
   try {
     if (!HOST) {
       const res = await fetch("/api/notify-test?id=" + encodeURIComponent(block.id), { method: "POST" });
@@ -8652,7 +8653,7 @@ Object.assign(HELP, {
   "log": { t: "Ukládat záznam (log)", b: "<p>Deska si zapisuje hodnotu čidla do své paměti, takže ji máš i po vypnutí a můžeš si ji stáhnout do Excelu.</p><ul><li><b>Jak často</b> — každých 10 minut se uloží <b>průměr</b> za těch 10 minut.</li><li><b>Jak dlouho držet</b> — po týdnu se nejstarší hodnoty začnou přemazávat novými. Záznam nikdy neroste a paměť nezaplní.</li><li><b>Místo</b> — záznam si celé své místo zabere hned. Kolik to je, vidíš u výběru. Deska ESP32-S3 má pro záznamy asi 1,1 MB, desky se 4 MB paměti jen asi 130 kB.</li></ul><p>Záznam potřebuje <b>přesný čas</b>, který si deska bere z Wi-Fi s internetem. Bez něj se nic neukládá. Na paměť se zapisuje po dávkách (nejpozději jednou za hodinu), aby se zbytečně neopotřebovávala, takže při výpadku proudu se může ztratit poslední hodina.</p>" },
   "history": { t: "Historie", b: "<p>Graf ukazuje, jak se hodnota měnila. <b>15 minut</b> = bod každých 10 s, <b>24 hodin</b> = průměr každých 5 minut.</p><p>Zelený pruh = rozsah, který je pro dané místo v pořádku (podle „Kde čidlo je“).</p><p>Deska si historii pamatuje jen do vypnutí nebo restartu (až 12 čidel).</p>" },
   "health": { t: "Kontrola", b: "<p>Aplikace sama prochází tvůj návrh a hledá problémy: čidlo, které nic neposílá, nedokončenou automatizaci, zprávu bez adresy, desku bez času…</p><p>U každého problému napíše lidsky, <b>co zkontrolovat</b>. Červená = nefunguje, oranžová = pozor, modrá = jen tip.</p>" },
-  "share": { t: "Sdílení a záloha", b: "<p><b>Odkaz</b> — celý návrh se zabalí do odkazu. Kdo ho otevře ve své aplikaci ESP OS, uvidí nabídku „Načíst návrh“.</p><p><b>Soubor</b> — záloha na disk. Hodí se před velkými změnami.</p><p>Hesla k Wi-Fi a MQTT ani adresy zpráv na mobil se do odkazu ani souboru <b>nedávají</b>. Při načtení zůstanou ty tvoje.</p>" },
+  "share": { t: "Sdílení a záloha", b: "<p><b>Odkaz</b> — celý návrh se zabalí do odkazu. Kdo ho otevře ve své aplikaci Plugo, uvidí nabídku „Načíst návrh“.</p><p><b>Soubor</b> — záloha na disk. Hodí se před velkými změnami.</p><p>Hesla k Wi-Fi a MQTT ani adresy zpráv na mobil se do odkazu ani souboru <b>nedávají</b>. Při načtení zůstanou ty tvoje.</p>" },
   "mobile": { t: "Na mobilu", b: "<p>Aplikace běží přímo v desce — mobil ji jen zobrazí v prohlížeči. Proto musí být mobil ve stejné síti jako deska.</p><p>Přes <b>Přidat na plochu</b> vznikne ikona jako u běžné aplikace.</p>" },
   "undo": { t: "Zpět a Znovu", b: "<p><b>↶</b> vrátí poslední změnu návrhu (třeba omylem smazanou kartu). <b>↷</b> ji zase vrátí. Funguje i Ctrl+Z / Ctrl+Y.</p>" },
   "binkind": { t: "Co je připojené", b: "<p>Vyber, co za čidlo to je. Mění se jen texty na kartě (třeba „Pohyb!“ místo „Zapnuto“) a obrázek zapojení.</p>" }
@@ -8660,7 +8661,7 @@ Object.assign(HELP, {
 
 /* ---------- Prohlídka pro nováčky (coach marks) ---------- */
 const TOUR = [
-  { sel: '[data-tour="brand"]', t: "Vítej v ESP OS 👋", b: "<p>Tahle aplikace z malé desky ESP32 udělá <b>chytrého pomocníka</b>: změří teplotu, rozsvítí světlo, zalije kytky nebo ti pošle zprávu na mobil.</p><p>Nemusíš umět programovat ani elektroniku. Ukážu ti, kde co je — zabere to minutu.</p>" },
+  { sel: '[data-tour="brand"]', t: "Vítej v Plugo 👋", b: "<p>Tahle aplikace z malé desky ESP32 udělá <b>chytrého pomocníka</b>: změří teplotu, rozsvítí světlo, zalije kytky nebo ti pošle zprávu na mobil.</p><p>Nemusíš umět programovat ani elektroniku. Ukážu ti, kde co je — zabere to minutu.</p>" },
   { sel: '[data-tour="clock"]', t: "Čas", b: "<p>Deska zná přesný čas z internetu. Díky tomu umí <b>plány</b> — třeba rozsvítit v 7:00 a zhasnout ve 21:00.</p>" },
   { sel: '[data-tour="add"]', t: "Krok 1: Přidej věc", b: "<p>Tady přidáš čidlo, světlo nebo spínač. Nejjednodušší je zvolit <b>recept</b> — např. „Hlídat teplotu v akváriu“ — a aplikace přidá všechno sama a ukáže ti, jak to zapojit.</p>" },
   { sel: '[data-tour="rules"]', t: "Krok 2: Řekni, co má dělat", b: "<p>Automatizace je pravidlo ve tvaru věty: <b>Když</b> se něco stane, <b>tak</b> udělej tohle. Deska ho pak hlídá sama, ve dne v noci.</p>" },

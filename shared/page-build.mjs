@@ -15,7 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const WEB_URL = "https://espos.nomix.cz/";
+export const WEB_URL = "https://nomix.cz/plugo/";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
 
@@ -58,7 +58,7 @@ function shortText(jsString) {
     const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
     text = end > 60 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, "") + "…";
   }
-  return "<p>" + text + "</p><p class='muted'>Podrobně s obrázky: <a href='" + WEB_URL + "' target='_blank' rel='noopener'>espos.nomix.cz</a></p>";
+  return "<p>" + text + "</p><p class='muted'>Podrobně s obrázky: <a href='" + WEB_URL + "' target='_blank' rel='noopener'>nomix.cz/plugo</a></p>";
 }
 function shortenBodies(block) {
   // řádky typu  "klíč": { t: "…", b: "…" },   nebo  { sel: '…', t: "…", b: "…" },

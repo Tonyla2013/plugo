@@ -53,7 +53,7 @@ static const char PORTAL_HTML[] PROGMEM = R"PORTAL(<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>ESP OS — Wi-Fi</title>
+<title>Plugo — Wi-Fi</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:"Barlow","Segoe UI",system-ui,sans-serif;font-size:15px;background:#141414;color:#E8E6E1;line-height:1.45}
@@ -88,7 +88,7 @@ details summary{cursor:pointer;color:#A3A19B;margin:12px 0 4px}
 </style>
 </head>
 <body>
-<header><span class="brand">ESP OS</span><a href="/">Plocha</a></header>
+<header><span class="brand">Plugo</span><a href="/">Plocha</a></header>
 <main>
 <h1>Připojit k Wi-Fi</h1>
 <p>Vyber domácí síť a zadej heslo. Deska si nastavení zapamatuje.</p>
@@ -117,7 +117,7 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",
 const ipOk = (v) => /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(v) && v.split(".").every((n) => +n <= 255);
 function say(cls, html) { $("msg").innerHTML = html ? '<div class="st ' + cls + '">' + html + "</div>" : ""; }
 function bars(rssi) { const n = rssi > -55 ? 4 : rssi > -67 ? 3 : rssi > -78 ? 2 : 1; let h = ""; for (let i = 1; i <= 4; i++) h += '<i class="' + (i <= n ? "f" : "") + '" style="height:' + (i * 3 + 2) + 'px"></i>'; return '<span class="bars">' + h + "</span>"; }
-function links(ip) { return '<a href="http://' + ip + '/">http://' + ip + '</a> nebo <a href="http://esp-os.local/">esp-os.local</a>'; }
+function links(ip) { return '<a href="http://' + ip + '/">http://' + ip + '</a> nebo <a href="http://plugo.local/">plugo.local</a>'; }
 async function state() { try { return await fetch("/api/state", { cache: "no-store" }).then((r) => r.json()); } catch (e) { return null; } }
 async function showNow() {
   const s = await state();
@@ -215,7 +215,7 @@ static bool readBody(JsonDocument &doc, String &err) {
 }
 
 static const char APP_ICON_SVG[] PROGMEM = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0e1218"/><rect x="16" y="16" width="32" height="32" rx="5" fill="none" stroke="#e6a23c" stroke-width="4"/><path d="M24 8v8M32 8v8M40 8v8M24 48v8M32 48v8M40 48v8M8 24h8M8 32h8M8 40h8M48 24h8M48 32h8M48 40h8" stroke="#e6a23c" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="32" r="6" fill="#3e9bff"/></svg>)SVG";
-static const char APP_MANIFEST[] PROGMEM = R"JSON({"name":"ESP OS","short_name":"ESP OS","start_url":"/","display":"standalone","background_color":"#0e1218","theme_color":"#0e1218","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]})JSON";
+static const char APP_MANIFEST[] PROGMEM = R"JSON({"name":"Plugo","short_name":"Plugo","start_url":"/","display":"standalone","background_color":"#0e1218","theme_color":"#0e1218","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]})JSON";
 
 static void handleIndex() {
   server.sendHeader("Cache-Control", "no-store");
@@ -359,7 +359,7 @@ static void handleState() {
   doc["wifiSsid"] = gCfg.ssid;
   if (netConnected()) doc["wifiRssi"] = WiFi.RSSI();
   doc["version"] = ESP_OS_VERSION;
-  doc["author"] = "ESP OS (c) 2026 Tonda Skolas";
+  doc["author"] = "Plugo (c) 2026 Tonda Skolas";
   doc["board"] = boardId();
   doc["chip"] = boardChipName();
   doc["heap"] = ESP.getFreeHeap();
@@ -485,7 +485,7 @@ static void handleNotifyTest() {
       sendJson(409, "{\"error\":\"Deska není připojená k internetu (Wi-Fi).\"}");
       return;
     }
-    bool ok = notifySendNow(b, "Zkušební zpráva z ESP OS — funguje to! 🎉");
+    bool ok = notifySendNow(b, "Zkušební zpráva z Plugo — funguje to! 🎉");
     sendJson(ok ? 200 : 400, ok ? "{\"ok\":true}" : "{\"error\":\"Chybí téma / chat id / token.\"}");
     return;
   }

@@ -680,7 +680,7 @@ export const PRESETS = [
   },
   {
     id: "espnow-remote", group: "Čidla", name: "Čidlo z jiné desky",
-    text: "Teplota nebo jiná hodnota z druhé desky ESP OS přes ESP-NOW — bez routeru. V kartě ji najdeš tlačítkem Najít.",
+    text: "Teplota nebo jiná hodnota z druhé desky Plugo přes ESP-NOW — bez routeru. V kartě ji najdeš tlačítkem Najít.",
     block: sensorBlock("Z jiné desky", "espnow", -1, { metric: "temp", remote: "", place: "outside" })
   },
   {
@@ -1192,7 +1192,7 @@ export const PRESETS = [
 ];
 
 /* ===================================================================
- * ESP OS v3 — KATALOG ČIDEL PRO LAIKY
+ * Plugo v3 — KATALOG ČIDEL PRO LAIKY
  * Jedno místo s tím, co o každém čidle potřebuje vědět člověk:
  *  - lidský název a k čemu je,
  *  - co měří (metriky, jednotky, rozsah z datasheetu),
@@ -1346,7 +1346,7 @@ export const SENSOR_SPECS = {
       "Xiaomi LYWSD03MMC s původním firmwarem vysílá šifrovaně — nahraj mu zdarma firmware pvvx (stránka „Telink Flasher“ v prohlížeči na mobilu).",
       "Dosah je kolem 10 m přes zeď. ESP32-S2 Bluetooth nemá."],
     metrics: { temp: M_TEMP, hum: M_HUM, batt: { unit: "%", label: "Baterie", min: 0, max: 100, step: 1, def: 20, def2: 50 } } },
-  espnow: { name: "Čidlo z jiné desky (ESP-NOW)", what: "Hodnota z jiné desky ESP OS v dosahu — bez routeru, bez drátů. Třeba teplota ze skleníku na desku v domě.", bus: "espnow", wires: [],
+  espnow: { name: "Čidlo z jiné desky (ESP-NOW)", what: "Hodnota z jiné desky Plugo v dosahu — bez routeru, bez drátů. Třeba teplota ze skleníku na desku v domě.", bus: "espnow", wires: [],
     notes: ["Na druhé desce zapni v Systému „Posílat hodnoty jiným deskám“.",
       "Dosah je jako u Wi‑Fi (desítky metrů, venku i přes 100 m). Obě desky musí být na stejném Wi‑Fi kanálu: ve stejné domácí Wi‑Fi to platí samo, deska bez domácí Wi‑Fi vysílá na kanálu 6.",
       "Desky se stejnou „skupinou“ se slyší; jiná skupina = ignorují se."],
@@ -3293,7 +3293,7 @@ function applyRules(config, out, memory, secondOfDay, nowSec) {
 }
 
 /* ===================================================================
- * ESP OS v3 — BOD 5: AUTOMATIZACE JAKO VĚTA
+ * Plugo v3 — BOD 5: AUTOMATIZACE JAKO VĚTA
  * Laik vyplní větu, aplikace z ní postaví bloky (graf), které umí
  * firmware i náhled. Věta se ukládá do rule.ux.sentence, aby šla
  * příště zase upravit jako věta.
@@ -3602,7 +3602,7 @@ export function applySentence(rule, s) {
 }
 
 /* ===================================================================
- * ESP OS v3 — BOD 1: RECEPTY „CO CHCEŠ UDĚLAT?“
+ * Plugo v3 — BOD 1: RECEPTY „CO CHCEŠ UDĚLAT?“
  * Recept = hotové řešení. Zeptá se jen na lidské věci („jaká teplota
  * je moc?“), pak přidá čidla, výstupy i automatizace najednou.
  *
@@ -3935,7 +3935,7 @@ export function applyRecipe(config, recipe, answers, newId) {
 }
 
 /* ===================================================================
- * ESP OS v3 — BOD 10: QR kód (bez knihoven)
+ * Plugo v3 — BOD 10: QR kód (bez knihoven)
  * Bajtový režim, oprava chyb M (~15 %), verze 1–10 (do 213 bajtů).
  * =================================================================== */
 const QR_M = [null,
@@ -4146,7 +4146,7 @@ export function shareableConfig(cfg) {
 }
 /** Načte cizí návrh, ale ponechá vlastní Wi-Fi, MQTT a adresy zpráv u stejných id. Vrací { config, error }. */
 export function importConfig(current, incoming) {
-  if (!incoming || typeof incoming !== "object" || !Array.isArray(incoming.blocks)) return { config: null, error: "Tohle není návrh ESP OS (chybí seznam prvků)." };
+  if (!incoming || typeof incoming !== "object" || !Array.isArray(incoming.blocks)) return { config: null, error: "Tohle není návrh Plugo (chybí seznam prvků)." };
   if (incoming.blocks.length > 32) return { config: null, error: "Návrh má víc než 32 prvků." };
   const next = JSON.parse(JSON.stringify(incoming));
   next.version = current.version || next.version || 1;

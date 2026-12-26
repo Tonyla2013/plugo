@@ -1,12 +1,12 @@
-ESP OS
+Plugo
 Copyright (c) 2026 Tonda Školas. Všechna práva vyhrazena.
 
 Tento software (firmware, webový editor, návod, obrázky a dokumentace) je
 autorským dílem Tondy Školase.
 
 Smíš:
-  - používat ESP OS zdarma pro vlastní potřebu (doma, v dílně, na zkoušku),
-  - nahrát ho do svých desek z webu espos.nomix.cz.
+  - používat Plugo zdarma pro vlastní potřebu (doma, v dílně, na zkoušku),
+  - nahrát ho do svých desek z webu nomix.cz/plugo.
 
 Bez písemného svolení autora nesmíš:
   - kód ani jeho části kopírovat, upravovat a šířit dál,

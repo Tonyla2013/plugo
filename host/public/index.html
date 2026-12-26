@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>ESP OS — sestavení</title>
+<title>Plugo — sestavení</title>
 <style>
 * { box-sizing: border-box; }
 body {
@@ -58,12 +58,12 @@ label { display: flex; flex-direction: column; gap: 6px; color: #93a0b4; font-si
 </head>
 <body>
 <main>
-  <h1>ESP OS</h1>
+  <h1>Plugo</h1>
   <p class="muted">Návrh plochy, sestavení firmware a nahrání do desky ESP32 (S3, klasická, S2 nebo C3). Na desce pak běží stejná plocha a automatizace, i když je tento počítač vypnutý.</p>
   <div class="steps">
     <div class="step"><strong>1. Návrh</strong>Vyber předvolby, piny a podobu karet. Křivka dne i termostat se nastavují bez kódu.<div class="row" style="margin-top:12px"><a href="/ui/">Otevřít návrh</a></div></div>
     <div class="step"><strong>2. Sestavení</strong>Hosting přeloží firmware a vloží do něj tento návrh.<div class="row" style="margin-top:12px"><button id="build" class="primary" type="button">Sestavit</button></div></div>
-    <div class="step"><strong>3. Nahrání</strong>Z Chrome nebo Edge, na adrese localhost, kabelem jako u Tasmoty. Deska se pak hlásí jako Wi-Fi ESP-OS-xxxx.</div>
+    <div class="step"><strong>3. Nahrání</strong>Z Chrome nebo Edge, na adrese localhost, kabelem jako u Tasmoty. Deska se pak hlásí jako Wi-Fi Plugo-xxxx.</div>
   </div>
   <section class="panel">
     <div class="row">
@@ -80,7 +80,7 @@ label { display: flex; flex-direction: column; gap: 6px; color: #93a0b4; font-si
   </section>
   <section class="panel" style="margin-top:12px">
     <strong>Nahrát vzduchem</strong>
-    <p class="muted">Až deska běží na stejné síti jako tento počítač. Na její vlastní Wi-Fi ESP-OS je adresa 192.168.4.1.</p>
+    <p class="muted">Až deska běží na stejné síti jako tento počítač. Na její vlastní Wi-Fi Plugo je adresa 192.168.4.1.</p>
     <div class="row">
       <label>IP desky<input id="ip" value="192.168.4.1"></label>
       <button id="ota" type="button">Nahrát vzduchem</button>

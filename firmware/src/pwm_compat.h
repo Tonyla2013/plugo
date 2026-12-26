@@ -1,7 +1,7 @@
 #pragma once
 // PWM (LEDC) po kanálech pro jádro Arduino-ESP32 2.x i 3.x.
 // Jádro 3.x zrušilo ledcSetup/ledcAttachPin/ledcDetachPin a ledcWrite/ledcWriteTone
-// tam berou pin, ne kanál. ESP OS si kanály přiděluje sám (engine.cpp, motion.cpp),
+// tam berou pin, ne kanál. Plugo si kanály přiděluje sám (engine.cpp, motion.cpp),
 // proto tu zůstává kanálové API: pwmSetup → pwmAttach → pwmWrite/pwmTone → pwmDetach.
 #include <Arduino.h>
 

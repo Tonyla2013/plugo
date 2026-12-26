@@ -34,7 +34,7 @@ static const int8_t kInputOnly[] = {34, 35, 36, 39};
 static const int8_t kAnalog[] = {32, 33, 34, 35, 36, 39};
 static const int8_t kRgb[] = {-1};
 #else
-#error ESP OS: neznamy cip (podporovane ESP32, ESP32-S2, ESP32-S3, ESP32-C3)
+#error Plugo: neznamy cip (podporovane ESP32, ESP32-S2, ESP32-S3, ESP32-C3)
 #endif
 
 template <size_t N>

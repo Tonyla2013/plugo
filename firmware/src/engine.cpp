@@ -1830,7 +1830,7 @@ void engineTick() {
         if (src) pushOled(*src);
       }
     } else {
-      lines[count++] = "ESP OS";
+      lines[count++] = "Plugo";
       for (int i = 0; i < liveCount && count < 8; i++) {
         const Block *block = findBlock(lives[i].id);
         if (!block || !block->pinned) continue;
@@ -1840,7 +1840,7 @@ void engineTick() {
       if (count == 1 && oled) lines[count++] = "Vyberte radky";
     }
     if (!count) {
-      lines[count++] = "ESP OS";
+      lines[count++] = "Plugo";
       lines[count++] = "Bez OLED";
     }
     bool designed = false;

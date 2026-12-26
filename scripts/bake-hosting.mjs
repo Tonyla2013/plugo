@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { assemble } from "../shared/page-build.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const outDir = path.join(root, "Hosting", "espos");
+const outDir = path.join(root, "Hosting", "plugo");
 
 function stripExports(logic) {
   return logic
@@ -64,7 +64,7 @@ let html = assemble({ template: fs.readFileSync(path.join(root, "firmware", "web
 
 // Ochrana autorství: skript stránky na webu zhustit a zamaskovat (terser). Terser není součást
 // projektu — cestu k jeho node_modules dá proměnná ESPOS_TERSER (bez ní se stránka nezamaskuje).
-const NOTICE = "/*! ESP OS © 2026 Tonda Školas. Všechna práva vyhrazena. Šíření, úpravy, prodej a vydávání za vlastní bez písemného svolení autora zakázáno. */";
+const NOTICE = "/*! Plugo © 2026 Tonda Školas. Všechna práva vyhrazena. Šíření, úpravy, prodej a vydávání za vlastní bez písemného svolení autora zakázáno. */";
 async function protect(page) {
   const dir = process.env.ESPOS_TERSER;
   if (!dir) { console.warn("POZOR: ESPOS_TERSER nenastaveno — stránka NENÍ zamaskovaná"); return page; }
@@ -90,10 +90,10 @@ fs.writeFileSync(path.join(outDir, "index.html"), html, "utf8");
 fs.writeFileSync(
   path.join(root, "Hosting", "README.txt"),
   [
-    "ESP OS — statická ukázka pro hosting",
+    "Plugo — statická ukázka pro hosting",
     "",
-    "1) Celý obsah složky Hosting/espos nahraj na web (FTP / FileZilla) do složky espos.",
-    "2) Otevři https://TVUJ-WEB/espos/ (nebo /espos/index.html).",
+    "1) Celý obsah složky Hosting/plugo nahraj na web (FTP / FileZilla) do složky plugo.",
+    "2) Otevři https://TVUJ-WEB/plugo/ (nebo /plugo/index.html).",
     "3) Funguje bez serveru: karty, křivky, automatizace, uložení v localStorage prohlížeče.",
     "4) Obnovení ukázky: Systém → Obnovit ukázkový návrh.",
     "",
@@ -103,4 +103,4 @@ fs.writeFileSync(
   "utf8"
 );
 
-console.log("Hosting/espos/index.html", html.length, "bytes,", (demo.blocks || []).length, "blocks");
+console.log("Hosting/plugo/index.html", html.length, "bytes,", (demo.blocks || []).length, "blocks");

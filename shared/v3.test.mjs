@@ -1,4 +1,4 @@
-// Testy funkcí ESP OS v3 (čidla, zapojení, verdikty, hledání I2C).
+// Testy funkcí Plugo v3 (čidla, zapojení, verdikty, hledání I2C).
 import assert from "node:assert/strict";
 import { PRESETS, validate, evaluate, notifyText, watchProfile, pinRole, wiringFor, verdictFor, i2cSuggestions, isTempSource, SENSOR_SPECS, normBleAddr, needsPin, REMOTE_RE, logBudgetBytes, boardHasBle, bleNeedsVariant } from "./logic.mjs";
 

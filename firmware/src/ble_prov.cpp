@@ -47,7 +47,7 @@ void bleProvBegin() {
 #else
   if (!NimBLEDevice::isInitialized()) {
     WiFi.setSleep(true);  // Bluetooth vedle Wi‑Fi vyžaduje úsporný režim Wi‑Fi (jinak abort v coex)
-    NimBLEDevice::init("ESP-OS");
+    NimBLEDevice::init("Plugo");
   }
   NimBLEServer *server = NimBLEDevice::createServer();
   if (!server) return;
