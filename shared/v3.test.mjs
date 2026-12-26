@@ -355,3 +355,25 @@ console.log("oled design ok");
   assert.equal(i2cSuggestions([0x3c], { blocks: [] })[0].maybe, undefined);
   console.log("i2c hledani ok");
 }
+
+// ---- věta ↔ bloky tam i zpět ----
+{
+  const L = await import("./logic.mjs");
+  const rule = { id: "r1", kind: "rule", name: "R" };
+  L.applySentence(rule, Object.assign(L.defaultSentence("toggle"), { src: "a", target: "b" }));
+  const before = JSON.stringify(rule.graph);
+  assert.ok(L.sentenceToBlocks(rule));
+  assert.ok(!rule.ux.sentence);
+  assert.equal(L.blocksBackState(rule), "same");
+  rule.graph.nodes[0].x += 50;                      // posun bloku = žádná změna
+  assert.equal(L.blocksBackState(rule), "same");
+  rule.graph.nodes[1].join = "tp";                  // skutečná úprava
+  assert.equal(L.blocksBackState(rule), "changed");
+  assert.ok(L.blocksToSentence(rule));
+  assert.equal(rule.ux.sentence.type, "toggle");
+  assert.ok(!rule.ux.sentenceBak && !rule.ux.graphSig);
+  assert.equal(rule.graph.nodes.map((n) => n.join || n.kind).join(), JSON.parse(before).nodes.map((n) => n.join || n.kind).join());
+  assert.equal(L.blocksBackState(rule), "");
+  assert.ok(JSON.stringify(Object.assign({}, rule.ux, { sentenceBak: rule.ux.sentence, graphSig: "abcdefg" })).length < 700, "ux se vejde do firmwaru");
+  console.log("veta-bloky ok");
+}

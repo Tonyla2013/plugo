@@ -3549,9 +3549,47 @@ export function sentenceProblem(s, config) {
   return "";
 }
 
+/** Krátký otisk grafu bez poloh bloků — pozná, jestli se v blocích něco změnilo
+ *  (posunutí bloku na tabuli se nepočítá). */
+export function graphSig(graph) {
+  const g = graph || {};
+  const nodes = (g.nodes || []).map((n) => { const c = Object.assign({}, n); delete c.x; delete c.y; return c; });
+  const txt = JSON.stringify([nodes, g.edges || []]);
+  let h = 2166136261;
+  for (let i = 0; i < txt.length; i++) { h ^= txt.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+
+/** Věta → bloky: věta se uschová, aby šlo „Zpět na větu“. */
+export function sentenceToBlocks(rule) {
+  const s = rule && rule.ux && rule.ux.sentence;
+  if (!s) return false;
+  rule.ux = Object.assign({}, rule.ux, { sentenceBak: s, graphSig: graphSig(rule.graph) });
+  delete rule.ux.sentence;
+  return true;
+}
+
+/** Bloky → zpět na větu. Vrací "same" (bloky neupravené), "changed" (úpravy se zahodí) nebo "" (nejde). */
+export function blocksBackState(rule) {
+  const ux = rule && rule.ux;
+  if (!ux || !ux.sentenceBak) return "";
+  return graphSig(rule.graph) === ux.graphSig ? "same" : "changed";
+}
+export function blocksToSentence(rule) {
+  const ux = rule && rule.ux;
+  if (!ux || !ux.sentenceBak) return false;
+  const s = ux.sentenceBak;
+  delete ux.sentenceBak;
+  delete ux.graphSig;
+  applySentence(rule, s);
+  return true;
+}
+
 /** Vytvoří / přepíše automatizaci z věty. */
 export function applySentence(rule, s) {
   rule.ux = Object.assign({}, rule.ux || {}, { sentence: JSON.parse(JSON.stringify(s)) });
+  delete rule.ux.sentenceBak;
+  delete rule.ux.graphSig;
   rule.graph = sentenceToGraph(s);
   // starší pole nechat prázdná, ať se nepletou s grafem
   rule.join = "and";
