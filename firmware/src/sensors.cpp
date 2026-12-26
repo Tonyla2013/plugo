@@ -182,8 +182,7 @@ static bool bhCmd(uint8_t addr, uint8_t cmd) {
 static uint32_t bhReadyAt = 0;  // první měření je hotové až po ~180 ms — dřív čtení selže
 static uint8_t bhFails = 0;
 static float bhLast = NAN;
-static int bhHist[3] = {0, 0, 0};  // poslední tři měření pro medián
-static uint32_t bhHistN = 0;
+static uint32_t bhLastRead = 0;  // luxmetr se čte každou sekundu, nezávisle na 2,5s odečtu
 
 static bool bhStart(uint8_t addr) {
   // Jednorázové měření (0x20): čidlo změří, uloží výsledek a usne. Při každém čtení
@@ -191,7 +190,9 @@ static bool bhStart(uint8_t addr) {
   bhCmd(addr, 0x01);                       // Power On (některé kusy ho neodkvitují — nevadí)
   delay(1);
   if (!bhCmd(addr, 0x20)) return false;    // One Time H-Resolution Mode (≈120 ms)
-  bhReadyAt = millis() + 200;
+  // Datasheet: typ. 120 ms, max 180 ms — ale displej, který čeká na konec měření, se při 200 ms
+  // trefoval do jeho konce (surově jen násobky 64, 576/640 místo 578). 300 ms má rezervu.
+  bhReadyAt = millis() + 300;
   return true;
 }
 
@@ -204,7 +205,6 @@ static void bindBh() {
   bhZeros = 0;
   bhFails = 0;
   bhLast = NAN;
-  bhHistN = 0;
   if (!wireOk || !wantBh) return;
   if (busHz != ESP_OS_BH_HZ) {
     busHz = ESP_OS_BH_HZ;
@@ -492,10 +492,9 @@ static int bhReadRaw() {
 }
 
 static uint32_t bhGlitches = 0;
-// BH1750 začne nové měření až na konci odečtu, kdy už se ostatní čidla přečetla, a displej
-// mezitím počká (sensorsI2cQuiet). Provoz na sběrnici během měření — hlavně překreslení OLED
-// (~1 kB) — snižoval výsledek BH1750 až na třetinu, ověřeno na ESP32-S3 s VL53L0X a SSD1306.
-static bool bhStartPending = false;
+// Provoz na sběrnici během měření BH1750 — hlavně překreslení OLED (~1 kB) — snižoval jeho
+// výsledek až na třetinu (ověřeno na ESP32-S3 s VL53L0X a SSD1306). Proto je sběrnice po
+// dobu měření (~180 ms) tichá: displej i odečet ostatních čidel počkají (sensorsI2cQuiet).
 
 static float readBh() {
   if (!bhOk) return NAN;
@@ -517,23 +516,30 @@ static float readBh() {
     return bhLast;
   }
   bhFails = 0;
-  bhStartPending = true;  // další měření spustí až konec sensorsPoll — po ostatních čidlech
-  // stále nula = čidlo nejspíš neměří (výpadek napájení, přepojení) — probudí ho Power On
-  // v bhStart na konci odečtu, takže tu stačí jen počítat
-  if (raw == 0) {
-    if (++bhZeros >= 5) bhZeros = 0;
-  } else bhZeros = 0;
-  // Medián ze tří posledních měření: osamělý propad (krátké rušení, viděno až na třetinu
-  // hodnoty) neprojde, skutečná změna světla se projeví o jedno měření (2,5 s) později.
-  bhHist[bhHistN % 3] = raw;
-  bhHistN++;
-  int med = raw;
-  if (bhHistN >= 3) {
-    int a = bhHist[0], b = bhHist[1], c = bhHist[2];
-    med = max(min(a, b), min(max(a, b), c));
-  }
-  bhLast = med / 1.2f;
+  bhStart(bhAddr);  // Power On + start probudí i čidlo, které hlásí stále 0
+  bhLast = raw / 1.2f;
   return bhLast;
+}
+
+static void bhFill(const Block &b, Reading &r) {
+  if (isnan(bhLast) || bhLast < 0 || !bhOk) return;
+  r.value = bhLast * b.scale;
+  if (r.value > 65535) r.value = 65535;  // BH1750FVI datasheet
+  r.valid = true;
+}
+
+// Luxmetr každou sekundu: přečíst hotové měření, hned spustit další a obnovit karty světla.
+static void bhFast(uint32_t now) {
+  if (!wantBh || !bhOk) return;
+  if ((int32_t)(now - bhReadyAt) < 0 || now - bhLastRead < 1000) return;
+  bhLastRead = now;
+  readBh();
+  for (int i = 0; i < (int)gCfg.blocks.size() && i < 32; i++) {
+    const Block &b = gCfg.blocks[i];
+    if (b.kind != Kind::Sensor || b.source != "bh1750") continue;
+    readings[i] = Reading{0, 0, false, false};
+    bhFill(b, readings[i]);
+  }
 }
 
 static float ambient() {
@@ -648,6 +654,8 @@ void sensorsPoll(uint32_t now) {
     encUpdate(b, *e, now);
     encFill(b, *e, readings[i]);
   }
+  bhFast(now);
+  if (sensorsI2cQuiet()) return;  // BH1750 měří — ostatní čidla počkají, sběrnice je tichá
   if (lastPoll != 0 && now - lastPoll < 2500) return;
   lastPoll = now;
   tryInits(false);
@@ -746,12 +754,7 @@ void sensorsPoll(uint32_t now) {
       r.value = tds;
       r.valid = true;
     } else if (b.source == "bh1750") {
-      float lux = readBh();
-      if (!isnan(lux) && lux >= 0) {
-        r.value = lux * b.scale;
-        if (r.value > 65535) r.value = 65535; // BH1750FVI datasheet
-        r.valid = true;
-      }
+      bhFill(b, r);  // čte se zvlášť každou sekundu (bhFast)
     } else if (b.source == "veml7700" && vemlOk) {
       float lux = veml.readLux();
       if (!isnan(lux) && lux >= 0) {
@@ -794,8 +797,6 @@ void sensorsPoll(uint32_t now) {
       } else htuValid = false;
     }
   }
-  if (bhStartPending && bhOk) bhStart(bhAddr);
-  bhStartPending = false;
 }
 
 bool sensorsRead(const Block &block, float &value, bool &valid, float &extra, bool &hasExtra) {
