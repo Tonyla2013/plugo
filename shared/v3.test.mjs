@@ -344,3 +344,14 @@ console.log("oled design ok");
   assert.equal(L.fmtDur(45), "45 s");
   console.log("casova rele ok");
 }
+
+// ---- hledání I2C: 0x23 = BH1750, „už máš“ u OLED, obsazená adresa nenabízí druhé čidlo ----
+{
+  const mine = i2cSuggestions([0x23, 0x3c, 0x44], { blocks: [preset("bh1750"), preset("oled"), preset("sht31-temp")] });
+  assert.deepEqual(mine.map((r) => r.preset + (r.already ? "!" : "")), ["bh1750!", "oled!", "sht31-temp!"]);
+  const fresh = i2cSuggestions([0x23], { blocks: [] });
+  assert.deepEqual(fresh.map((r) => r.preset), ["bh1750", "pcf8574"]);
+  assert.ok(fresh.every((r) => r.maybe));
+  assert.equal(i2cSuggestions([0x3c], { blocks: [] })[0].maybe, undefined);
+  console.log("i2c hledani ok");
+}

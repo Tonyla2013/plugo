@@ -6987,8 +6987,9 @@ function discoverHtml() {
         ? '<div class="explain">Na drátcích SDA = GPIO ' + d.result.sda + " a SCL = GPIO " + d.result.scl + " jsem nic nenašel. " +
           "Zkontroluj: <b>napájení</b> (VCC na 3V3, GND na GND), jestli nejsou <b>SDA a SCL prohozené</b> a jestli drží dobře v nepájivém poli.</div>"
         : '<p class="muted">Na SDA = GPIO ' + d.result.sda + " a SCL = GPIO " + d.result.scl + " se ozvalo:</p>" +
+          (list.some((s) => s.maybe) ? '<p class="muted">„možná“ = na stejné adrese bývá víc různých čidel a deska nepozná, které to je. Přidej to, které máš opravdu zapojené.</p>' : "") +
           '<div class="found-list">' + list.map((s) =>
-            '<div class="found"><span class="addr">' + s.hex + "</span><span>" + esc(s.name) + "</span>" +
+            '<div class="found"><span class="addr">' + s.hex + "</span><span>" + (s.maybe ? '<span class="muted">možná </span>' : "") + esc(s.name) + "</span>" +
             (!s.known ? '<span class="muted">nevím, co to je</span>'
               : s.already ? '<span class="chip">už máš</span>'
               : '<button type="button" class="primary" data-act="preset" data-preset="' + esc(s.preset) + '">Přidat</button>') +

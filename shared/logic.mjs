@@ -1508,7 +1508,8 @@ export const I2C_KNOWN = {
   0x76: [{ preset: "bme280-temp", name: "BME280 — teplota, vlhkost, tlak" }],
   0x77: [{ preset: "bme280-temp", name: "BME280 — teplota, vlhkost, tlak" }]
 };
-for (let a = 0x20; a <= 0x27; a++) I2C_KNOWN[a] = [{ preset: "pcf8574", name: "PCF8574 — expandér / LCD převodník" }];
+// PCF8574 se přidá k tomu, co už na adrese je (0x23 je i BH1750 — dřív ho přepsal)
+for (let a = 0x20; a <= 0x27; a++) I2C_KNOWN[a] = (I2C_KNOWN[a] || []).concat([{ preset: "pcf8574", name: "PCF8574 — expandér / LCD převodník" }]);
 
 /** Ze seznamu nalezených adres udělá návrhy, vynechá co už v návrhu je. */
 export function i2cSuggestions(addrs, config) {
@@ -1522,10 +1523,18 @@ export function i2cSuggestions(addrs, config) {
       out.push({ addr: a, hex, preset: null, name: "Neznámé zařízení", known: false });
       continue;
     }
-    for (const h of hits) {
-      const src = h.preset.split("-")[0];
-      out.push({ addr: a, hex, preset: h.preset, name: h.name, known: true, already: have.has(src) || have.has(h.preset) });
-    }
+    const rows = hits.map((h) => {
+      // „už máš“ podle zdroje v předvolbě (OLED má source „ssd1306“, ne „oled“)
+      const p = PRESETS.find((x) => x.id === h.preset);
+      const src = p && p.block && p.block.source ? p.block.source : h.preset.split("-")[0];
+      return { addr: a, hex, preset: h.preset, name: h.name, known: true, already: have.has(src) || have.has(h.preset) };
+    });
+    // Jedna adresa = jedno zařízení: když už jednu z možností máš, je to ona — ostatní nenabízet.
+    const mine = rows.filter((r) => r.already);
+    if (mine.length) { out.push(mine[0]); continue; }
+    // Víc možností na jedné adrese → deska nepozná, které to je; řekni to.
+    if (rows.length > 1) rows.forEach((r) => { r.maybe = true; });
+    out.push(...rows);
   }
   return out;
 }

@@ -1662,7 +1662,10 @@ void bootConfig() {
   bool has = fsOk && readFile(file);
   String bakedId = bakeOf(baked);
   String fileId = has ? bakeOf(file) : "";
-  bool replace = has && bakedId.length() > 0 && bakedId != fileId;
+  // Zapečený návrh přepíše uložený jen u vlastního sestavení (jiné bakeId než „default“).
+  // Veřejná verze (web, OTA, make-release) má „default“ a návrh uživatele nesmí nikdy smazat —
+  // dřív aktualizace na ní nahradila návrh výchozím včetně Wi‑Fi (ověřeno na ESP32-S3).
+  bool replace = has && bakedId.length() > 0 && bakedId != "default" && bakedId != fileId;
   String use = (!has || replace) ? baked : file;
   String err;
   bool ok = parseConfig(use, gCfg, err);
