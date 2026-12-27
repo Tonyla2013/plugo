@@ -591,6 +591,11 @@ input[type="range"] { width: 100%; accent-color: #FFB547; }
 .oled-designer { margin: 10px 0 14px; }
 .oled-designer h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
 .oled-stage { touch-action: none; max-width: 420px; margin: 6px 0; }
+.oled-cols { display: grid; grid-template-columns: minmax(240px, 460px) minmax(0, 1fr); gap: 16px 24px; align-items: start; }
+.oled-right { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 12px; align-content: start; }
+.oled-right > button { grid-column: 1 / -1; justify-self: start; }
+.oled-left { position: sticky; top: 8px; }
+@media (max-width: 760px) { .oled-cols { grid-template-columns: 1fr; } .oled-left { position: static; } }
 .oled-svg { width: 100%; height: auto; display: block; border-radius: 6px; cursor: grab; }
 .oled-adds { flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .oled-item { border: 1px solid #2a2f38; border-radius: 8px; padding: 8px; margin: 6px 0; }
@@ -988,6 +993,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #FFB547; ou
 .catalog-card, .rule-card, .rule-empty, .hidden-bar { border-radius: 4px; }
 .catalog-tabs button, .wizard-steps span, .hidden-bar .chip, .catalog-card .cat-badge { border-radius: 3px; }
 .banner { border-radius: 3px; border-color: rgba(255, 181, 71, .25); background: rgba(255, 181, 71, .08); }
+.banner-btn { margin-left: 8px; padding: 2px 10px; font-size: 13px; vertical-align: middle; }
 @media (max-width: 720px) {
   #app { padding-left: 14px; padding-right: 14px; }
   header { margin-bottom: 16px; gap: 4px; padding-bottom: 0; }
@@ -2105,38 +2111,83 @@ function oledItemText(it) {
   if (b.kind === "rule") return live.timer ? oledTimer(live.timer.left) : live.valid && live.output ? "ON" : "OFF";
   return (live.output ? "ON" : "OFF") + (live.timer ? " " + oledTimer(live.timer.left) : "");
 }
+/* Políčko na displeji zabírá místo podle nejdelšího textu, který může ukázat (OFF, odpočet
+ * časovače…), ne podle toho, co je na něm zrovna teď — jinak by se při odpočtu překrylo se sousedem. */
+const OLED_TIMER_JOINS = new Set(["ton", "tof", "tp", "cycle", "timeout", "ramp"]);
+function ruleTimerMaxSec(rule) {
+  let m = 0;
+  for (const n of (rule.graph && rule.graph.nodes) || []) {
+    if (n.kind !== "gate" || !OLED_TIMER_JOINS.has(n.join)) continue;
+    const a = Number(n.value) > 0 ? Number(n.value) : 5;
+    m = Math.max(m, a, n.join === "cycle" && Number(n.value2) > 0 ? Number(n.value2) : 0);
+  }
+  return m;
+}
+function oledTimerMaxSec(b) {
+  if (b.kind === "rule") return ruleTimerMaxSec(b);
+  let m = b.kind === "digital_out" && !isPulseOut(b) ? clampAutoOffSec(b.autoOffSec) || 0 : 0;
+  for (const r of config.blocks) {
+    if (r.kind !== "rule") continue;
+    if (((r.graph && r.graph.nodes) || []).some((n) => n.kind === "act" && n.cardId === b.id)) m = Math.max(m, ruleTimerMaxSec(r));
+  }
+  return m;
+}
+function oledItemMaxText(it) {
+  const now = oledItemText(it);
+  if (it.type !== "value") return now;
+  const b = blockById(it.id);
+  if (!b || ["temperature", "sensor", "analog_channel", "pwm_curve", "pwm_map", "pwm_group", "thermostat"].includes(b.kind)) return now;
+  const t = oledTimerMaxSec(b);
+  const most = b.kind === "rule" ? [now, "OFF", t ? oledTimer(t) : ""] : [now, "OFF" + (t ? " " + oledTimer(t) : "")];
+  return most.reduce((a, x) => (oledFold(x).length > oledFold(a).length ? x : a), "");
+}
 function oledItemBox(it) {
-  const n = oledFold(oledItemText(it)).length;
+  const n = oledFold(oledItemMaxText(it)).length;
   const s = clamp(Number(it.size) || 1, 1, 4);
   return { x: Number(it.x) || 0, y: Number(it.y) || 0, w: Math.max(6 * s, n * 6 * s - s), h: 7 * s + s };
 }
 function oledSvg(block) {
   const items = oledItems(block) || [];
   let d = "";
+  let ghost = "";
   let hits = "";
+  const boxes = items.map(oledItemBox);
+  const hitsBox = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const clash = boxes.map((a, i) => boxes.some((b, j) => j !== i && hitsBox(a, b)));
   items.forEach((it, i) => {
     const s = clamp(Number(it.size) || 1, 1, 4);
     const txt = oledFold(oledItemText(it));
     const x0 = Number(it.x) || 0;
     const y0 = Number(it.y) || 0;
-    for (let c = 0; c < txt.length; c++) {
-      const gi = OLED_MAP.indexOf(txt[c]);
-      if (gi < 0) continue;
-      const cx = x0 + c * 6 * s;
-      if (cx >= 128) break;
-      for (let col = 0; col < 5; col++) {
-        const bits = OLED_GLYPHS[gi * 5 + col];
-        for (let row = 0; row < 8; row++) if (bits & (1 << row)) d += "M" + (cx + col * s) + " " + (y0 + row * s) + "h" + s + "v" + s + "h-" + s + "z";
+    const glyphs = (str) => {
+      let p = "";
+      for (let c = 0; c < str.length; c++) {
+        const gi = OLED_MAP.indexOf(str[c]);
+        if (gi < 0) continue;
+        const cx = x0 + c * 6 * s;
+        if (cx >= 128) break;
+        for (let col = 0; col < 5; col++) {
+          const bits = OLED_GLYPHS[gi * 5 + col];
+          for (let row = 0; row < 8; row++) if (bits & (1 << row)) p += "M" + (cx + col * s) + " " + (y0 + row * s) + "h" + s + "v" + s + "h-" + s + "z";
+        }
       }
-    }
-    const bx = oledItemBox(it);
+      return p;
+    };
+    d += glyphs(txt);
+    // nejdelší možný text (OFF + odpočet) slabě pod tím, ať je vidět, kolik místa políčko zabere
+    const most = oledFold(oledItemMaxText(it));
+    if (most !== txt) ghost += glyphs(most);
+    const bx = boxes[i];
     const sel = ui.oledSel === i;
-    hits += '<rect data-oled-item="' + i + '" x="' + (bx.x - 1) + '" y="' + (bx.y - 1) + '" width="' + (bx.w + 2) + '" height="' + (bx.h + 1) + '" fill="transparent" stroke="' + (sel ? "#FFB547" : "rgba(255,181,71,.25)") + '" stroke-width="' + (sel ? 0.8 : 0.4) + '" stroke-dasharray="' + (sel ? "0" : "1.5 1") + '"/>';
+    const stroke = clash[i] ? "#ff6b6b" : sel ? "#FFB547" : "rgba(255,181,71,.25)";
+    hits += '<rect data-oled-item="' + i + '" x="' + (bx.x - 1) + '" y="' + (bx.y - 1) + '" width="' + (bx.w + 2) + '" height="' + (bx.h + 1) + '" fill="' + (clash[i] ? "rgba(255,107,107,.12)" : "transparent") + '" stroke="' + stroke + '" stroke-width="' + (sel || clash[i] ? 0.8 : 0.4) + '" stroke-dasharray="' + (sel || clash[i] ? "0" : "1.5 1") + '"/>';
   });
+  const warn = clash.some(Boolean) ? '<p class="warn small">Červená políčka se překrývají — rámeček ukazuje celé místo, které políčko může zabrat (i s „OFF“ a odpočtem časovače). Posuň je od sebe nebo zmenši písmo.</p>' : "";
   return '<svg class="oled-svg" viewBox="-2 -2 132 68" preserveAspectRatio="xMidYMid meet">' +
     '<rect x="-2" y="-2" width="132" height="68" rx="3" fill="#06080c"/>' +
     '<rect x="0" y="0" width="128" height="64" fill="#000"/>' +
-    '<path d="' + d + '" fill="#8fd3ff" shape-rendering="crispEdges"/>' + hits + "</svg>";
+    (ghost ? '<path d="' + ghost + '" fill="rgba(143,211,255,.22)" shape-rendering="crispEdges"/>' : "") +
+    '<path d="' + d + '" fill="#8fd3ff" shape-rendering="crispEdges"/>' + hits + "</svg>" + warn;
 }
 function oledItemRow(block, it, i) {
   const field = (f, extra) => 'data-field="oi-' + f + '" data-index="' + i + '"' + (extra || "");
@@ -2181,11 +2232,12 @@ function oledDesigner(block) {
       '<p class="muted">Rozmísti si na displej čas, datum, hodnoty karet a vlastní text — kde chceš a jak velké chceš. Bez návrhu ukazuje displej jen řádky vybrané níž.</p>' + adds + "</div>";
   }
   if (ui.oledSel == null || ui.oledSel >= items.length) ui.oledSel = items.length ? 0 : null;
-  return '<div class="oled-designer"><h4>Návrh displeje ' + helpDot("oled") + '</h4>' +
+  // náhled vlevo (drží se při posouvání), políčka vedle něj vpravo; na úzkém telefonu pod sebou
+  return '<div class="oled-designer"><h4>Návrh displeje ' + helpDot("oled") + '</h4><div class="oled-cols"><div class="oled-left">' +
     '<div class="oled-stage" data-oled-stage="' + id + '">' + oledSvg(block) + "</div>" +
     '<p class="muted small">Prvek přesuneš tažením v náhledu. Písmo je stejné jako na displeji (velká písmena, bez háčků).</p>' +
-    adds + items.map((it, i) => oledItemRow(block, it, i)).join("") +
-    '<button type="button" data-act="oi-clear" data-id="' + id + '">Zrušit návrh (zpět na řádky)</button></div>';
+    adds + '</div><div class="oled-right">' + items.map((it, i) => oledItemRow(block, it, i)).join("") +
+    '<button type="button" data-act="oi-clear" data-id="' + id + '">Zrušit návrh (zpět na řádky)</button></div></div></div>';
 }
 function oledAddItem(block, type) {
   if (!oledItems(block)) block.layout = { items: [] };
@@ -3279,7 +3331,7 @@ function editHtml() {
       (src === "tm1637" || src === "st7735" || src === "lcd1602_pin" || src === "lcd2004_pin"
         ? pinSelect(block) + sclSelect(block)
         : sclSelect(block)) +
-      (src === "ssd1306" ? oledDesigner(block) : "") +
+      // návrhář displeje je pod oběma sloupci přes celou šířku (náhled vlevo, políčka vpravo)
       (src === "ssd1306" && oledItems(block) ? "" : "<p class=\"muted\">Řádky na displeji — pořadí řádků = pořadí na displeji.</p>") +
       (src === "ssd1306" && oledItems(block) ? "" : '<div class="disp-preview muted">' + (picked.length ? picked.slice(0, 4).map((m) => esc(m.name)).join(" · ") : "— žádný řádek —") + "</div>") +
       ((src === "ssd1306" && oledItems(block)) ? "" : candidates.length
@@ -3389,6 +3441,7 @@ function editHtml() {
     ((block.kind === "sensor" || block.kind === "temperature") ? alsoHtml(block) : "") +
     (canExplainWhy(block) ? '<div data-why="' + esc(block.id) + '">' + whyBox(block) + "</div>" : "") +
     "</div></div>" +
+    (block.kind === "display" && (block.source || "ssd1306") === "ssd1306" ? oledDesigner(block) : "") +
     (measures ? historyBox(block) + logBox(block) : "") +
     '<button type="button" class="danger" data-act="del" data-id="' + id + '">Odebrat prvek</button></section>';
 }
@@ -4105,6 +4158,8 @@ function systemHtml() {
   panelsEditorHtml() +
     "<h2>Žurnál událostí</h2><div id=\"journal-log\" class=\"muted\">" + journalLogHtml() + "</div>" +
     (HOST ? "" : '<button type="button" data-act="journal-refresh">Obnovit žurnál</button>') +
+    "<h2>Celý návrh</h2><p class=\"muted\">Smaže všechny karty a automatizace najednou — třeba když chceš začít od nuly místo ukázky. Wi‑Fi a nastavení desky zůstanou. Vrátíš to tlačítkem ↶ nahoře.</p>" +
+    '<div class="actions"><button type="button" class="danger" data-act="clear-design"' + (config.blocks.length ? "" : " disabled") + ">Smazat všechny karty a automatizace</button></div>" +
     "<h2>Deska</h2><div class=\"actions\"><button type=\"button\" data-act=\"reboot\">Restart</button><button type=\"button\" class=\"danger\" data-act=\"reset\">" +
     (HOST ? "Obnovit ukázkový návrh" : "Obnovit návrh z posledního nahrání") + "</button></div></section>";
 }
@@ -4196,7 +4251,8 @@ function navBtn(act, label, extra) {
 }
 function shell() {
   const banner = DEMO
-    ? '<div class="banner">Ukázka Plugo v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky.</div>'
+    ? '<div class="banner">Ukázka Plugo v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky.' +
+      (config.blocks.length ? ' <button type="button" class="banner-btn" data-act="clear-design">Začít s prázdným návrhem</button>' : "") + "</div>"
     : HOST
     ? '<div class="banner">Náhled návrhu. Po nahrání bude stejná plocha v prohlížeči na ESP32. <a href="/">Sestavit a nahrát</a></div>'
     : (state.sta === false ? '<div class="banner">Deska není v domácí síti, hodiny ze sítě ještě nejdou. <a href="/portal">Přihlásit Wi-Fi</a></div>' : "");
@@ -6149,6 +6205,20 @@ async function onClick(ev) {
     await fetch("/api/reboot", { method: "POST" });
     toast("Restart…");
     setTimeout(() => location.reload(), 4000);
+    return;
+  }
+  if (act === "clear-design") {
+    const n = config.blocks.length;
+    if (!n) { toast("Návrh je už prázdný."); return; }
+    if (!confirm("Smazat všechny karty a automatizace (" + n + ")?\nWi‑Fi a nastavení desky zůstanou. Vrátíš to tlačítkem ↶.")) return;
+    config.blocks = [];
+    config.panels = (config.panels || []).map((p) => ({ ...p, blockIds: [] }));
+    ui.view = "dash";
+    ui.editId = null;
+    ui.rulePick = null;
+    save(true);
+    render();
+    toast("Návrh je prázdný — začni tlačítkem Přidat. ↶ vrátí původní.");
     return;
   }
   if (act === "reset") {

@@ -957,7 +957,6 @@
  "<p class=\"muted\">Rozmísti si na displej čas, datum, hodnoty karet a vlastní text — kde chceš a jak velké chceš. Bez návrhu ukazuje displej jen řádky vybrané níž.</p>": "<p class=\"muted\">Place the time, date, card values and your own text on the display — wherever and as big as you like. Without a layout the display only shows the lines selected below.</p>",
  "<div class=\"oled-designer\"><h4>Návrh displeje ": "<div class=\"oled-designer\"><h4>Display layout ",
  "<p class=\"muted small\">Prvek přesuneš tažením v náhledu. Písmo je stejné jako na displeji (velká písmena, bez háčků).</p>": "<p class=\"muted small\">Move an item by dragging it in the preview. The font is the same as on the display (capital letters, no accents).</p>",
- "\">Zrušit návrh (zpět na řádky)</button></div>": "\">Cancel layout (back to lines)</button></div>",
  "Nejvýše 16 prvků.": "At most 16 items.",
  "Nejdřív přidej kartu, jejíž hodnotu chceš ukazovat.": "First add a card whose value you want to show.",
  "LCD 1602 pin (RS/E — plné D4–D7 zatím I2C)": "LCD 1602 pin (RS/E — full D4–D7 for now I2C)",
@@ -1393,7 +1392,6 @@
  "<button type=\"button\" data-act=\"add-rule\">Prázdná tabule s bloky (pro pokročilé)</button></section>": "<button type=\"button\" data-act=\"add-rule\">Empty board with blocks (advanced)</button></section>",
  "Nová automatizace": "New automation",
  "Nová automatizace ": "New automation ",
- "<div class=\"banner\">Ukázka Plugo v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky.</div>": "<div class=\"banner\">Plugo demo in the browser — add cards and automations. The design is saved only in your browser. Upload it to the board over USB in System → Upload to the board.</div>",
  "<div class=\"banner\">Náhled návrhu. Po nahrání bude stejná plocha v prohlížeči na ESP32. <a href=\"/\">Sestavit a nahrát</a></div>": "<div class=\"banner\">Design preview. After uploading, the same dashboard will be in the browser on the ESP32. <a href=\"/\">Build and upload</a></div>",
  "<div class=\"banner\">Deska není v domácí síti, hodiny ze sítě ještě nejdou. <a href=\"/portal\">Přihlásit Wi-Fi</a></div>": "<div class=\"banner\">The board isn't on the home network, network time isn't available yet. <a href=\"/portal\">Connect Wi-Fi</a></div>",
  "<button type=\"button\" class=\"wifi-cta\" data-act=\"wifi-help\" title=\"Jak desku poprvé připojit k domácí Wi‑Fi\">📶 Jak připojit desku k Wi‑Fi</button>": "<button type=\"button\" class=\"wifi-cta\" data-act=\"wifi-help\" title=\"How to connect the board to your home Wi‑Fi for the first time\">📶 How to connect the board to Wi‑Fi</button>",
@@ -2829,5 +2827,16 @@
  "vypne za ": "off in ",
  "spustí za ": "fires in ",
  "zapne za ": "on in ",
- "Časovač": "Timer"
+ "Časovač": "Timer",
+ "<p class=\"warn small\">Červená políčka se překrývají — rámeček ukazuje celé místo, které políčko může zabrat (i s „OFF“ a odpočtem časovače). Posuň je od sebe nebo zmenši písmo.</p>": "<p class=\"warn small\">Red fields overlap — the frame shows all the space a field can take (including “OFF” and a timer countdown). Move them apart or use a smaller font.</p>",
+ "\" fill=\"rgba(143,211,255,.22)\" shape-rendering=\"crispEdges\"/>": null,
+ "\">Zrušit návrh (zpět na řádky)</button></div></div></div>": "\">Cancel layout (back to lines)</button></div></div></div>",
+ "<h2>Celý návrh</h2><p class=\"muted\">Smaže všechny karty a automatizace najednou — třeba když chceš začít od nuly místo ukázky. Wi‑Fi a nastavení desky zůstanou. Vrátíš to tlačítkem ↶ nahoře.</p>": "<h2>Whole design</h2><p class=\"muted\">Deletes all cards and automations at once — for example when you want to start from scratch instead of the demo. Wi‑Fi and board settings stay. Undo it with the ↶ button at the top.</p>",
+ ">Smazat všechny karty a automatizace</button></div>": ">Delete all cards and automations</button></div>",
+ "<div class=\"banner\">Ukázka Plugo v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky.": "<div class=\"banner\">Plugo demo in the browser — add cards and automations. The design is saved only in your browser. Upload it to the board over USB in System → Upload to the board.",
+ " <button type=\"button\" class=\"banner-btn\" data-act=\"clear-design\">Začít s prázdným návrhem</button>": " <button type=\"button\" class=\"banner-btn\" data-act=\"clear-design\">Start with an empty design</button>",
+ "Návrh je už prázdný.": "The design is already empty.",
+ "Smazat všechny karty a automatizace (": "Delete all cards and automations (",
+ ")?\nWi‑Fi a nastavení desky zůstanou. Vrátíš to tlačítkem ↶.": ")?\nWi‑Fi and board settings stay. Undo it with the ↶ button.",
+ "Návrh je prázdný — začni tlačítkem Přidat. ↶ vrátí původní.": "The design is empty — start with the Add button. ↶ brings the old one back."
 }
