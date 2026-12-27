@@ -4320,6 +4320,7 @@ function rulesHtml() {
     (items
       ? '<div class="rule-list">' + items + "</div>"
       : '<div class="rule-empty"><b>Zatím žádná automatizace</b><span class="muted">Přidej první a pojmenuj ji podle toho, co má dělat.</span></div>') +
+    aiBoxHtml() +
     '<h3>Nová automatizace' + helpDot("sentence") + '</h3><div class="choices s-types">' + SENTENCE_TYPES.map((t) =>
       '<button type="button" data-act="add-sentence" data-type="' + t.id + '"><b>' + t.icon + " " + esc(t.name) + '</b><br><small class="muted">' + esc(t.hint) + "</small></button>").join("") + "</div>" +
     '<button type="button" data-act="add-rule">Prázdná tabule s bloky (pro pokročilé)</button></section>';
