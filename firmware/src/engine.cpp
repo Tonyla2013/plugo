@@ -468,7 +468,24 @@ static void releaseAll() {
     pwmDetach(bound[i].pin);
   }
   boundCount = 0;
+  // Spínací výstupy (relé), které v novém návrhu zůstávají na stejném pinu,
+  // nepouštěj — jinak relé při každém přidání/odebrání prvku cvakne.
+  bool keep[64] = {false};
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::DigitalOut && b.kind != Kind::DigitalSchedule) continue;
+    if (b.expanderId.length() || b.pin < 0 || b.pin > 48) continue;
+    keep[b.pin] = true;
+  }
+  for (auto &b : gCfg.blocks) {
+    if (b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule) continue;
+    if (b.pin >= 0 && b.pin < 64) keep[b.pin] = false;
+    if (b.pin2 >= 0 && b.pin2 < 64) keep[b.pin2] = false;
+  }
   for (int i = 0; i < 64; i++) {
+    if (keep[i] && levelKnown[i] && lastLevel[i] >= 0) {
+      lastDuty[i] = -1;
+      continue;
+    }
     if (levelKnown[i]) pinMode(i, INPUT);
     levelKnown[i] = false;
     lastDuty[i] = -1;
