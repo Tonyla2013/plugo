@@ -3793,6 +3793,18 @@ function autoOffHtml(block) {
       '<select data-field="aoff-unit" data-id="' + id + '">' + opt(1, "sekundách") + opt(60, "minutách") + opt(3600, "hodinách") + "</select></div>" +
       '<p class="muted">Odpočet začne při každém zapnutí — tlačítkem, automatizací i podle hodin. Vypnout ho můžeš i dřív. Nejvýš 24 hodin.</p>' : "");
 }
+/** Rychlost serva lidsky: kolik trvá cesta z kraje na kraj a pár příkladů pro srovnání. */
+function servoSpeedHint(block) {
+  const span = Math.abs((Number(block.angleMax) || 0) - (Number(block.angleMin) || 0)) || 180;
+  const sp = Number(block.speed) || 0;
+  const t = sp > 0 ? span / sp : 0;
+  const how = sp <= 0 ? "bez omezení — servo skočí do polohy tak rychle, jak umí, a na konci cukne"
+    : "z kraje na kraj (" + span + "°) za " + fmtSec(t * 1000) + " — " + (t >= 10 ? "velmi pomalu" : t >= 3 ? "pomalu" : t >= 1 ? "středně" : "rychle");
+  const ex = [[10, "velmi pomalu"], [45, "pomalu"], [100, "středně"], [500, "rychle"]]
+    .map(([v, w]) => "<li><b>" + v + "</b> = " + w + ", " + span + "° za " + fmtSec(span / v * 1000) + "</li>").join("");
+  return '<div class="explain"><b>Teď:</b> ' + how + ".<br>Číslo jsou stupně za sekundu — <b>menší číslo = pomalejší</b> pohyb. Pro srovnání:<ul>" + ex +
+    "<li><b>0</b> = bez omezení, nejrychleji (servo cukne)</li></ul></div>";
+}
 function fmtSec(ms) { return String(Math.round((Number(ms) || 0) / 100) / 10).replace(".", ",") + " s"; }
 /** Cvakni impulzním spínačem — na desce přes /api/cmd, v náhledu do paměti simulace. */
 async function firePulse(block) {
@@ -4123,6 +4135,7 @@ function servoEditorHtml(block) {
       [[180, "Běžné 180° (SG90, MG996R)"], [270, "Široké 270°"], [90, "Úzké 90°"]].map(([v, t]) => '<option value="' + v + '"' + (range === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select></label>" +
     "<h3>Pohyb " + helpDot("servo.speed") + "</h3>" +
     numField(block, "speed", "Rychlost (°/s, 0 = co nejrychleji)", "5", "0", "2000") +
+    servoSpeedHint(block) +
     '<label class="inline"><input type="checkbox" data-field="relax" data-id="' + id + '"' + (block.relax ? " checked" : "") + "> Po dojetí uvolnit (nebzučí, ale nedrží sílu) " + helpDot("servo.relax") + "</label>" +
     '<details class="adv"><summary>Pokročilé: délka pulzu ' + helpDot("servo.us") + "</summary>" +
       numField(block, "usMin", "Pulz pro 0° (µs)", "10", "300", "1500") +
@@ -6867,7 +6880,7 @@ const HELP = {
   "cover.what": { t: "Roleta / žaluzie", b: "<p>Motor rolety má dva směry. Deska ho ovládá <b>dvěma relé</b> — jedno pouští nahoru, druhé dolů. Obě nikdy nesepnou současně (to by motor zničilo) a mezi změnou směru je půlvteřinová pauza.</p>" },
   "pulse": { t: "Trvale nebo impulz?", b: "<p><b>Trvale</b> — relé zůstane sepnuté, dokud ho nevypneš (lampa, čerpadlo, topení).</p><p><b>Impulz</b> — relé sepne jen na chvilku a samo pustí, <b>jako když zmáčkneš tlačítko</b>. Hodí se pro garážová vrata, bránu, zvonek nebo bistabilní (impulzní) relé.</p><p>Automatizace pak cvakne jen jednou, když podmínka začne platit — ne pořád dokola.</p>", ex: "Ovladač vrat potřebuje stisk na půl sekundy → impulz 0,5 s." },
   "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
-  "servo.speed": { t: "Rychlost natáčení", b: "<p>Kolik stupňů za sekundu se servo smí otočit. <b>0</b> = co nejrychleji (servo cukne). Menší číslo = plynulý, tichý pohyb.</p>", ex: "90 °/s → z kraje na kraj (180°) za 2 sekundy." },
+  "servo.speed": { t: "Rychlost natáčení", b: "<p>Kolik stupňů za sekundu se servo smí otočit. <b>Menší číslo = pomalejší</b>, plynulý a tichý pohyb. <b>0</b> neznamená stát — znamená bez omezení, tedy co nejrychleji (servo cukne).</p><ul><li><b>10</b> = velmi pomalu (180° za 18 s)</li><li><b>100</b> = středně (180° za 1,8 s)</li><li><b>500</b> = rychle (180° asi za 0,4 s)</li><li><b>0</b> = nejrychleji, kolik servo zvládne</li></ul>", ex: "90 °/s → z kraje na kraj (180°) za 2 sekundy." },
   "servo.relax": { t: "Uvolnit po dojetí", b: "<p>Když servo dojede, deska mu přestane posílat signál. Servo pak <b>nebzučí a nehřeje se</b>, ale páčku nedrží silou — jde rukou pootočit.</p><p>Zapni u klapek a ukazatelů. Vypni, když servo něco drží (zámek, rameno).</p>" },
   "servo.us": { t: "Délka pulzu", b: "<p>Servo pozná úhel podle toho, jak dlouhý je pulz (v mikrosekundách). Většina serv: <b>500 µs = 0°</b> a <b>2500 µs = 180°</b>. Některá jen 1000–2000.</p><p>Když servo nedojede až na kraj nebo na kraji drnčí, uprav tato čísla po malých krocích.</p>" },
   "servo.what": { t: "Co je servo", b: "<p>Malý motor s převodovkou, který se <b>natočí na zadaný úhel a drží ho</b>. Nejběžnější jsou modrá SG90 (malá, plast) a černá MG996R (silná, kov).</p><p>Hodí se na klapky, ventily, krmítka, ukazatele nebo zámky.</p>" },

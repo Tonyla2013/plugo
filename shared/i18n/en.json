@@ -2931,5 +2931,17 @@
  "“ vynechám úplně — nezbyla jí žádná akce.": "\" is skipped entirely, it has no actions left.",
  "piny pro I2C sběrnici (SDA/SCL) už mají jiné karty. Uvolni je v Zapojení, nebo AI napiš, ať tuhle kartu vynechá.": "the I2C bus pins (SDA/SCL) are already used by other cards. Free them in Wiring, or tell the AI to leave this card out.",
  "na desce už není volný pin, který by se pro tuhle kartu hodil. Smaž nepoužitou kartu (uvolní pin), nebo AI napiš, ať přidá méně karet.": "there is no free pin on the board that fits this card. Delete an unused card (frees a pin), or tell the AI to add fewer cards.",
- "karta potřebuje dva piny a druhý volný už na desce není. Smaž nepoužitou kartu (uvolní pin), nebo AI napiš, ať ji vynechá.": "the card needs two pins and there is no second free pin. Delete an unused card (frees a pin), or tell the AI to leave it out."
+ "karta potřebuje dva piny a druhý volný už na desce není. Smaž nepoužitou kartu (uvolní pin), nebo AI napiš, ať ji vynechá.": "the card needs two pins and there is no second free pin. Delete an unused card (frees a pin), or tell the AI to leave it out.",
+ "bez omezení — servo skočí do polohy tak rychle, jak umí, a na konci cukne": "no limit — the servo jumps to the position as fast as it can and jerks at the end",
+ "z kraje na kraj (": "end to end (",
+ "°) za ": "°) in ",
+ "velmi pomalu": "very slow",
+ "pomalu": "slow",
+ "středně": "medium",
+ "rychle": "fast",
+ "° za ": "° in ",
+ "<div class=\"explain\"><b>Teď:</b> ": "<div class=\"explain\"><b>Now:</b> ",
+ ".<br>Číslo jsou stupně za sekundu — <b>menší číslo = pomalejší</b> pohyb. Pro srovnání:<ul>": ".<br>The number is degrees per second — <b>smaller number = slower</b> movement. For comparison:<ul>",
+ "<li><b>0</b> = bez omezení, nejrychleji (servo cukne)</li></ul></div>": "<li><b>0</b> = no limit, fastest (the servo jerks)</li></ul></div>",
+ "<p>Kolik stupňů za sekundu se servo smí otočit. <b>Menší číslo = pomalejší</b>, plynulý a tichý pohyb. <b>0</b> neznamená stát — znamená bez omezení, tedy co nejrychleji (servo cukne).</p><ul><li><b>10</b> = velmi pomalu (180° za 18 s)</li><li><b>100</b> = středně (180° za 1,8 s)</li><li><b>500</b> = rychle (180° asi za 0,4 s)</li><li><b>0</b> = nejrychleji, kolik servo zvládne</li></ul>": "<p>How many degrees per second the servo may turn. <b>Smaller number = slower</b>, smooth and quiet movement. <b>0</b> does not mean stop — it means no limit, so as fast as possible (the servo jerks).</p><ul><li><b>10</b> = very slow (180° in 18 s)</li><li><b>100</b> = medium (180° in 1.8 s)</li><li><b>500</b> = fast (180° in about 0.4 s)</li><li><b>0</b> = as fast as the servo can</li></ul>"
 }
