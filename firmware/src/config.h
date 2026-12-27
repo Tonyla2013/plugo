@@ -122,7 +122,9 @@ struct Block {
   Kind kind;
   String appearance;
   bool pinned;
-  bool bootOff = false;  // po zapnutí/restartu desky začni vypnuto (ruční zapnutí se nepamatuje)
+  bool bootOff = false;
+  bool feedPause = false;  // při „Krmení“ zastavit (filtr, proudové čerpadlo…)
+  int dayMaxMin = 0;       // spínač: nejvýš N minut chodu za den (0 = bez limitu)  // po zapnutí/restartu desky začni vypnuto (ruční zapnutí se nepamatuje)
   int order;
   int x;
   int y;
@@ -232,6 +234,7 @@ struct AppConfig {
   bool espnowShare;    // posílat hodnoty čidel jiným deskám přes ESP-NOW
   String espnowName;   // jméno desky pro ostatní (prázdné = Plugo-XXXX)
   String espnowGroup;  // skupina: desky s jinou skupinou se navzájem ignorují
+  int feedMin = 10;    // jak dlouho trvá „Krmení“ (min)
   std::vector<Block> blocks;
   std::vector<Panel> panels;
   String activePanel;

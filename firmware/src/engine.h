@@ -6,7 +6,9 @@
 void engineBegin();
 void engineTick();
 void engineNoteConfig();
-void engineKick();  // v3.1: vyhodnoť hned (po příkazu z webu)
+void engineKick();
+void engineFeed(int minutes);   // „Krmení“: zastav karty s feedPause na N minut (0 = ukončit)
+uint32_t engineFeedLeftSec();  // v3.1: vyhodnoť hned (po příkazu z webu)
 void engineWriteState(JsonObject blocks);
 bool engineWriteHistory(const String &id, bool longRange, JsonObject out);
 int engineSecondOfDay();

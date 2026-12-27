@@ -2001,6 +2001,24 @@ function bootOffHtml(block) {
       ? "✅ Bezpečné: když jsi to zapnul ručně a vypadne proud, po návratu zůstane vypnuté. Automatizace to zapne, jen když má."
       : "⚠️ Po výpadku proudu se obnoví poslední ruční stav — co bylo zapnuté, samo se zase zapne. Pro čerpadlo, topení a ventil zaškrtni volbu výš.") + "</p>";
 }
+/** „Při krmení zastavit“ — filtr, proudové čerpadlo, vzduchování… */
+function feedPauseHtml(block) {
+  if (isPulseOut(block)) return "";
+  const min = clamp(Math.round(Number(config.feedMin) || 10), 1, 120);
+  return "<h3>Krmení / údržba " + helpDot("feed") + "</h3>" +
+    check(block, "feedPause", "Při krmení zastavit") +
+    (block.feedPause ? '<label>Krmení trvá (min, platí pro všechny karty)<input type="number" data-field="feedMin" data-id="' + esc(block.id) + '" min="1" max="120" step="1" value="' + min + '"></label>' +
+      '<p class="muted">Na přehledu se objeví tlačítko 🐟 Krmení. Po ' + min + " min se vše samo rozjede.</p>" : "");
+}
+/** Denní limit chodu — pojistka proti zaplavení (vadný plovák, zaseklá automatizace). */
+function dayLimitHtml(block) {
+  if (isPulseOut(block)) return "";
+  const v = clamp(Math.round(Number(block.dayMaxMin) || 0), 0, 1440);
+  return "<h3>Denní limit chodu " + helpDot("daymax") + "</h3>" +
+    '<label>Nejvýš minut za den (0 = bez limitu)<input type="number" data-field="dayMaxMin" data-id="' + esc(block.id) + '" min="0" max="1440" step="1" value="' + v + '"></label>' +
+    (v ? '<p class="muted">Dnes běželo: <b data-live="day:' + esc(block.id) + '">—</b>. Po ' + v + " min se do půlnoci vypne a v Hlášení se objeví upozornění.</p>"
+      : '<p class="muted">Pro čerpadlo doporučeno — když se pokazí plovák, nevyčerpá nádrž ani nezaplaví podlahu.</p>');
+}
 function check(block, field, label) {
   return '<label class="inline"><input type="checkbox" data-field="' + field + '" data-id="' + esc(block.id) + '"' + (block[field] ? " checked" : "") + "> " + label + "</label>";
 }
@@ -3194,7 +3212,7 @@ function editHtml() {
   if (block.kind === "board_rgb") {
     extra = boardRgbEditor(block, id);
   } else if (block.kind === "pwm_curve") {
-    extra = check(block, "manual", "Řídit ručně, křivku teď ignorovat") + bootOffHtml(block) +
+    extra = check(block, "manual", "Řídit ručně, křivku teď ignorovat") + bootOffHtml(block) + feedPauseHtml(block) +
       '<label>Jas / výkon %<input type="range" data-field="manualValue" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.manualValue || 0) + '"></label>' +
       numField(block, "freq", "Frekvence PWM (Hz)", "1", "100", "20000") +
       numField(block, "fadeMs", "Plynulý přechod celkem (ms, 0 = vyp)", "100", "0", "600000") +
@@ -3306,7 +3324,7 @@ function editHtml() {
       (pulse ? '<label>Délka impulzu (s)<input type="number" data-field="pulse-sec" data-id="' + id + '" step="0.1" min="0.1" max="60" value="' + (clampPulseMs(block.pulseMs) / 1000) + '"></label>' +
         '<button type="button" class="switch pulse-btn" data-act="pulse" data-id="' + id + '" data-switch="' + id + '">Cvaknout teď</button>'
         : '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' + autoOffHtml(block)) +
-      check(block, "activeLow", "Sepnuto je nízká úroveň") + bootOffHtml(block);
+      check(block, "activeLow", "Sepnuto je nízká úroveň") + bootOffHtml(block) + dayLimitHtml(block) + feedPauseHtml(block);
   } else if (block.kind === "digital_schedule") {
     extra = expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
       check(block, "manual", "Ruční override") +
@@ -3318,7 +3336,7 @@ function editHtml() {
         '<button type="button" data-act="del-window" data-index="' + i + '">Smazat</button></div>'
       ).join("") +
       '<button type="button" data-act="add-window">Přidat interval</button>' +
-      check(block, "activeLow", "Sepnuto je nízká úroveň") + bootOffHtml(block);
+      check(block, "activeLow", "Sepnuto je nízká úroveň") + bootOffHtml(block) + feedPauseHtml(block);
   } else if (block.kind === "temperature") {
     extra = '<label>Zdroj<select data-field="source" data-id="' + id + '">' +
       (HOST ? '<option value="sim"' + (block.source !== "ds18b20" ? " selected" : "") + ">Simulace, vlna 2 minuty</option>" :
@@ -3763,6 +3781,11 @@ function fmtDur(sec) {
   return [h ? h + " h" : "", m ? m + " min" : "", r || !s ? r + " s" : ""].filter(Boolean).join(" ");
 }
 /** Odpočet „4:32“ nebo „1:04:32“. */
+/** Kolik sekund ještě běží „Krmení“ (0 = neběží). */
+function feedLeftSec() {
+  if (HOST || DEMO) return ui.feedUntil ? Math.max(0, Math.ceil((ui.feedUntil - Date.now()) / 1000)) : 0;
+  return Number(state && state.feedLeft) || 0;
+}
 function fmtLeft(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
@@ -4545,10 +4568,20 @@ function paintLive() {
   });
   if (!config) return;
   paintDeck(false);
+  document.querySelectorAll('[data-live="feed"]').forEach((el) => {
+    const left = feedLeftSec();
+    el.textContent = left > 0 ? "🐟 Krmení · zbývá " + fmtLeft(left) : "🐟 Krmení · " + clamp(Math.round(Number(config.feedMin) || 10), 1, 120) + " min";
+    const btn = el.closest("button");
+    if (btn) { btn.classList.toggle("on", left > 0); btn.title = left > 0 ? "Ukončit krmení — vše hned zase pojede" : "Zastavit filtr a čerpadla na dobu krmení"; }
+  });
   for (const block of config.blocks) {
     let live = (state.blocks && state.blocks[block.id]) || {};
     if (ui.simOut && ui.simOut[block.id] && (block.kind === "rule" || simValues[block.id] != null || ruleCanDrive(block))) live = ui.simOut[block.id];
+    if ((HOST || DEMO) && block.feedPause && feedLeftSec() > 0) live = { ...live, output: false, out: 0, fed: true };
     const id = block.id;
+    if (block.dayMaxMin) document.querySelectorAll('[data-live="day:' + id + '"]').forEach((el) => {
+      el.textContent = HOST || DEMO ? "v ukázce se nepočítá" : String(Number(live.dayMin) || 0).replace(".", ",") + " min z " + block.dayMaxMin + (live.dayHit ? " — limit vyčerpán, do půlnoci vypnuto" : "");
+    });
     document.querySelectorAll('[data-live="simv:' + id + '"]').forEach((el) => {
       const v = simValues[id];
       el.textContent = v == null ? "skutečná hodnota" : (Math.round(v * 10) / 10) + " " + unitOf(block);
@@ -4881,10 +4914,24 @@ function onField(ev) {
     return;
   }
   if (field === "manual") { block.manual = el.checked; scheduleSave(); render(); return; }
-  if (field === "invert" || field === "activeLow" || field === "relax" || field === "bootOff") {
+  if (field === "invert" || field === "activeLow" || field === "relax" || field === "bootOff" || field === "feedPause") {
     block[field] = el.checked;
+    if (!el.checked && field === "feedPause") delete block.feedPause;
     scheduleSave();
-    if (field === "bootOff") render();
+    if (field === "bootOff" || field === "feedPause") render();
+    return;
+  }
+  if (field === "feedMin") {
+    config.feedMin = clamp(Math.round(Number(el.value) || 10), 1, 120);
+    scheduleSave();
+    if (ev.type === "change") render();
+    return;
+  }
+  if (field === "dayMaxMin") {
+    const v = clamp(Math.round(Number(el.value) || 0), 0, 1440);
+    if (v) block.dayMaxMin = v; else delete block.dayMaxMin;
+    scheduleSave();
+    if (ev.type === "change") render();
     return;
   }
   if (field === "also") {
@@ -6217,6 +6264,24 @@ async function onClick(ev) {
     firePulse(blockById(el.dataset.id));
     return;
   }
+  if (act === "feed") {
+    const on = feedLeftSec() > 0;
+    const min = on ? 0 : clamp(Math.round(Number(config.feedMin) || 10), 1, 120);
+    if (HOST || DEMO) {
+      ui.feedUntil = min ? Date.now() + min * 60000 : 0;
+      toast(min ? "Krmení: zastaveno na " + min + " min." : "Krmení ukončeno, vše jede dál.");
+      paintLive();
+      return;
+    }
+    try {
+      const res = await fetch("/api/feed?min=" + min, { method: "POST" });
+      if (!res.ok) throw new Error();
+      state.feedLeft = min * 60;
+      toast(min ? "Krmení: zastaveno na " + min + " min." : "Krmení ukončeno, vše jede dál.");
+      paintLive();
+    } catch (e) { toast("Deska neodpovídá — krmení se nespustilo."); }
+    return;
+  }
   if (act === "aoff-mode") {
     const b = blockById(el.dataset.id);
     if (!b) return;
@@ -6919,6 +6984,8 @@ const HELP = {
   "cover.what": { t: "Roleta / žaluzie", b: "<p>Motor rolety má dva směry. Deska ho ovládá <b>dvěma relé</b> — jedno pouští nahoru, druhé dolů. Obě nikdy nesepnou současně (to by motor zničilo) a mezi změnou směru je půlvteřinová pauza.</p>" },
   "pulse": { t: "Trvale nebo impulz?", b: "<p><b>Trvale</b> — relé zůstane sepnuté, dokud ho nevypneš (lampa, čerpadlo, topení).</p><p><b>Impulz</b> — relé sepne jen na chvilku a samo pustí, <b>jako když zmáčkneš tlačítko</b>. Hodí se pro garážová vrata, bránu, zvonek nebo bistabilní (impulzní) relé.</p><p>Automatizace pak cvakne jen jednou, když podmínka začne platit — ne pořád dokola.</p>", ex: "Ovladač vrat potřebuje stisk na půl sekundy → impulz 0,5 s." },
   "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
+  "feed": { t: "Krmení / údržba", b: "<p>Při krmení ryb nebo čištění akvária je potřeba na chvíli zastavit filtr a proudová čerpadla — jinak krmení odplave do filtru.</p><p>U karet, které mají zastavit, zaškrtni <b>Při krmení zastavit</b>. Na přehledu se objeví tlačítko <b>🐟 Krmení</b>: jedno klepnutí vše zastaví, po nastavené době (výchozí 10 min) se vše samo rozjede. Druhé klepnutí krmení ukončí hned.</p><p>Když deska mezitím restartuje, krmení se zruší a vše jede normálně.</p>", ex: "Filtr + proudové čerpadlo stop na 10 min, světlo svítí dál." },
+  "daymax": { t: "Denní limit chodu", b: "<p>Pojistka: výstup smí za jeden den běžet nejvýš tolik minut, kolik zadáš. Pak se do půlnoci vypne — ani automatizace ani tlačítko ho nezapnou — a v Hlášení se objeví upozornění.</p><p>Chrání před zaplavením nebo vyčerpáním nádrže, když se pokazí plovák nebo čidlo a automatizace by čerpadlo nechala běžet.</p><p>Jak zvolit číslo: změř, kolik minut čerpadlo běží v normální den, a dej asi dvojnásobek.</p><p>Minuty se počítají od půlnoci (podle hodin desky). Po restartu desky se počítá znovu od nuly.</p>", ex: "Dolévání vody běží běžně 3 min denně → limit 6 min." },
   "bootOff": { t: "Po výpadku proudu", b: "<p>Co se stane, když vypadne proud nebo se deska restartuje a zase naběhne.</p><ul><li><b>Zaškrtnuto (doporučeno pro čerpadlo, topení, ventil):</b> co bylo zapnuté ručně, zůstane vypnuté. Nic se samo nerozjede, zatímco nejsi doma.</li><li><b>Nezaškrtnuto:</b> deska obnoví poslední ruční stav — hodí se pro světlo, které má svítit dál.</li></ul><p>Automatizace a časy fungují v obou případech normálně: když podmínka platí, výstup zapnou.</p><p>Proč deska naběhla (výpadek proudu, slabý zdroj, zamrznutí), uvidíš v Hlášení na přehledu.</p>" },
   "servo.speed": { t: "Rychlost natáčení", b: "<p>Kolik stupňů za sekundu se servo smí otočit. <b>Menší číslo = pomalejší</b>, plynulý a tichý pohyb. <b>0</b> neznamená stát — znamená bez omezení, tedy co nejrychleji (servo cukne).</p><ul><li><b>10</b> = velmi pomalu (180° za 18 s)</li><li><b>100</b> = středně (180° za 1,8 s)</li><li><b>500</b> = rychle (180° asi za 0,4 s)</li><li><b>0</b> = nejrychleji, kolik servo zvládne</li></ul>", ex: "90 °/s → z kraje na kraj (180°) za 2 sekundy." },
   "servo.relax": { t: "Uvolnit po dojetí", b: "<p>Když servo dojede, deska mu přestane posílat signál. Servo pak <b>nebzučí a nehřeje se</b>, ale páčku nedrží silou — jde rukou pootočit.</p><p>Zapni u klapek a ukazatelů. Vypni, když servo něco drží (zámek, rameno).</p>" },
@@ -8452,7 +8519,7 @@ function deckBtnText(block) {
   if (block.kind === "cover") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: !!live.output };
   if (block.kind === "pwm_curve" || block.kind === "pwm_map") return { t: block.name + " · " + (live.out == null ? "—" : Math.round(live.out) + " %"), on: Number(live.out) > 0 };
   if (block.kind === "thermostat") return { t: block.name + " · " + (live.output ? (block.mode === "cool" ? "chladí" : "topí") : "vyp"), on: !!live.output };
-  return { t: block.name + " · " + (live.output ? "zap" : "vyp"), on: !!live.output };
+  return { t: block.name + " · " + (live.fed ? "krmení" : live.output ? "zap" : "vyp"), on: !!live.output };
 }
 function deckHtml() {
   if (!config) return "";
@@ -8468,6 +8535,7 @@ function deckHtml() {
       '<div class="l"><span title="' + esc(b.name) + '">' + esc(b.name) + (u ? " " + esc(u) : "") + '</span><span class="' + st.stc + '">' + esc(st.st) + "</span></div></div>";
   }).join("");
   const rows = outs.map((b) => '<div class="deck-row"><span title="' + esc(b.name) + '">' + esc(b.name) + '</span><svg viewBox="0 0 960 36" preserveAspectRatio="none" aria-hidden="true" data-deck-day="' + esc(b.id) + '"></svg></div>').join("");
+  const feedBtn = config.blocks.some((b) => b.feedPause) ? '<button type="button" data-act="feed"><span data-live="feed">🐟 Krmení</span><small>filtr a čerpadla stop</small></button>' : "";
   const btns = outs.map((b) => {
     const t = deckBtnText(b);
     // co řídí automatizace, by ruční klik hned zase přepsala — tlačítko radši vysvětlí proč
@@ -8481,7 +8549,7 @@ function deckHtml() {
     (rows ? '<div><div class="deck-cap"><span>Dnešek' + helpDot("deck.day") + '</span><span class="cond">0 — 6 — 12 — 18 — 24 h</span></div><div class="deck-rows">' + rows + "</div>" +
       '<div class="deck-legend"><span><i></i>běželo</span><span><i class="plan"></i>naplánováno</span><span>svislá čára = teď</span></div></div>' : "") +
     '<div class="deck-bottom">' +
-    (btns ? '<section><div class="deck-cap"><span>Ovládání</span></div><div class="deck-btns">' + btns + "</div></section>" : "") +
+    (btns || feedBtn ? '<section><div class="deck-cap"><span>Ovládání</span></div><div class="deck-btns">' + feedBtn + btns + "</div></section>" : "") +
     '<section><div class="deck-cap"><span>Hlášení</span></div><div class="deck-log" id="deck-log">' + deckLogHtml() + "</div></section>" +
     "</div></section>";
 }
@@ -8676,8 +8744,12 @@ function rulesDriving(block) {
   return out;
 }
 function liveOf(id) {
-  if (ui.simOut && ui.simOut[id]) return ui.simOut[id];
-  return (state.blocks && state.blocks[id]) || {};
+  const live = (ui.simOut && ui.simOut[id]) || (state.blocks && state.blocks[id]) || {};
+  if ((HOST || DEMO) && feedLeftSec() > 0) {
+    const b = blockById(id);
+    if (b && b.feedPause) return { ...live, output: false, out: 0, fed: true };
+  }
+  return live;
 }
 function whyText(block) {
   const live = liveOf(block.id);

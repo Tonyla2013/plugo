@@ -234,6 +234,7 @@ static void handleState() {
   sim["active"] = enginePwmSimActive();
   sim["minute"] = enginePwmSimMinute();
   sim["leftMs"] = enginePwmSimLeftMs();
+  doc["feedLeft"] = engineFeedLeftSec();
   engineWriteState(doc["blocks"].to<JsonObject>());
   String out;
   serializeJson(doc, out);
@@ -374,6 +375,13 @@ static void handleCmd() {
   sendJson(400, out);
 }
 
+// POST /api/feed?min=N — „Krmení“: zastav karty s feedPause na N minut (0 = ukončit)
+static void handleFeed() {
+  engineFeed(server.arg("min").toInt());
+  engineKick();
+  sendJson(200, "{\"ok\":true}");
+}
+
 static void handleEspnow() { sendJson(200, espnowJson()); }
 
 static void handleBle() {
@@ -487,6 +495,7 @@ void webBegin() {
   server.on("/api/i2c-scan", HTTP_GET, handleI2cScan);
   server.on("/api/notify-test", HTTP_POST, handleNotifyTest);
   server.on("/api/cmd", HTTP_POST, handleCmd);
+  server.on("/api/feed", HTTP_POST, handleFeed);
   server.on("/api/reboot", HTTP_POST, handleReboot);
   server.on("/api/reset", HTTP_POST, handleReset);
   server.on("/api/ota", HTTP_POST, handleOtaDone, handleOtaUpload);

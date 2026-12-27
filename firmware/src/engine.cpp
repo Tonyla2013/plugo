@@ -725,7 +725,52 @@ static AutoOffMem *autoOffOf(const String &id, bool create) {
   return nullptr;
 }
 
+// „Krmení“ a denní limit chodu — oba drží výstup vypnutý.
+static uint32_t feedUntil = 0;
+static bool feedActive() { return feedUntil && (int32_t)(feedUntil - millis()) > 0; }
+void engineFeed(int minutes) {
+  if (minutes <= 0) {
+    if (feedActive()) journalPush("out", L("Krmení ukončeno, vše jede dál.", "Feeding ended, everything runs again."));
+    feedUntil = 0;
+  } else {
+    if (minutes > 120) minutes = 120;
+    feedUntil = millis() + (uint32_t)minutes * 60000UL;
+    if (!feedUntil) feedUntil = 1;
+    String m = String(L("Krmení: zastaveno na ", "Feeding: stopped for ")) + minutes + " min.";
+    journalPush("out", m.c_str());
+  }
+  kick = true;
+}
+uint32_t engineFeedLeftSec() { return feedActive() ? (feedUntil - millis() + 999) / 1000 : 0; }
+
+struct DayMem {
+  String id;
+  uint32_t onMs = 0;
+  bool told = false;
+};
+static DayMem dayMems[16];
+static uint32_t dayLastMs = 0, dayStartMs = 0;
+static int daySod = -1;
+static DayMem *dayOf(const String &id, bool create) {
+  for (auto &m : dayMems) if (m.id.length() && m.id == id) return &m;
+  if (!create) return nullptr;
+  for (auto &m : dayMems) {
+    if (m.id.length()) continue;
+    m = DayMem();
+    m.id = id;
+    return &m;
+  }
+  return nullptr;
+}
+static bool dayHit(const Block &b) {
+  if (b.dayMaxMin <= 0 || b.pulseMs > 0 || !b.id.length()) return false;
+  DayMem *m = dayOf(b.id, false);
+  return m && m->onMs >= (uint32_t)b.dayMaxMin * 60000UL;
+}
+static bool guardOff(const Block &b) { return (b.feedPause && feedActive()) || dayHit(b); }
+
 static void writeDigOut(const Block &b, bool logicalOn) {
+  if (logicalOn && guardOff(b)) logicalOn = false;
   if (b.autoOffSec > 0 && logicalOn) {
     AutoOffMem *m = autoOffOf(b.id, false);
     if (m && m->expired) logicalOn = false;  // čas vypršel — automatizace ho nesmí znovu sepnout
@@ -987,7 +1032,7 @@ static void applyAction(const Act &a) {
     return;
   }
   if (a.act == "pwm" && pwm) {
-    lv->out = clampRange(a.value, 0, 100);
+    lv->out = (target->feedPause && feedActive()) ? 0 : clampRange(a.value, 0, 100);
     lv->flags = (uint8_t)(lv->flags | HasOut);
     writePwm(target->pin, lv->out, target->invert, target->fadeMs, target->fadeStep, target->fadeStepMs);
   } else if (a.act == "pwm" && dig) {
@@ -1660,6 +1705,56 @@ static void autoOffTick(uint32_t now) {
   }
 }
 
+// Po automatizacích: co hlídá krmení nebo denní limit, ukaž vypnuté; počítej minuty chodu.
+static void guardTick(uint32_t now) {
+  int sod = engineSecondOfDay();
+  bool newDay = false;
+  if (sod >= 0) {
+    if (daySod >= 0 && sod + 3600 < daySod) newDay = true;  // přes půlnoc
+    daySod = sod;
+  } else if (now - dayStartMs >= 86400000UL) {
+    newDay = true;  // bez hodin: po 24 h chodu desky
+  }
+  if (newDay) {
+    dayStartMs = now;
+    for (auto &m : dayMems) { m.onMs = 0; m.told = false; }
+  }
+  uint32_t dt = dayLastMs ? now - dayLastMs : 0;
+  if (dt > 5000) dt = 5000;
+  dayLastMs = now;
+  bool feeding = feedActive();
+  if (feedUntil && !feeding) {
+    feedUntil = 0;
+    journalPush("out", L("Krmení skončilo, vše jede dál.", "Feeding is over, everything runs again."));
+  }
+  for (auto &b : gCfg.blocks) {
+    bool dig = b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule;
+    bool pwm = b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap;
+    if (!dig && !pwm) continue;
+    Live *lv = liveById(b.id);
+    if (!lv) continue;
+    if (guardOff(b)) {
+      if (dig) lv->output = false;
+      else lv->out = 0;
+    }
+    if (b.kind != Kind::DigitalOut || b.dayMaxMin <= 0 || b.pulseMs > 0) continue;
+    DayMem *m = dayOf(b.id, true);
+    if (!m) continue;
+    if (lv->output) m->onMs += dt;
+    if (!m->told && dayHit(b)) {
+      m->told = true;
+      writeDigOut(b, false);
+      if (b.on) {
+        b.on = false;  // ruční zapnutí se vrátí do „vypnuto“
+        requestSave();
+      }
+      String msg = b.name + L(": denní limit ", ": daily limit ") + b.dayMaxMin +
+                   L(" min chodu vyčerpán — do půlnoci zůstane vypnuté.", " min of running used up — stays off until midnight.");
+      journalPush("alarm", msg.c_str());
+    }
+  }
+}
+
 void engineTick() {
   uint32_t now = millis();
   pollBuses(now);
@@ -1725,6 +1820,7 @@ void engineTick() {
       int dShift = sim ? 0 : daylightShiftMin(pwmGroupParent(b.id));
       lv.out = clampRange(lv.manual ? b.manualValue : (haveTime ? curveAtShifted(b.points, useMinute, dShift) : 0), 0, 100);
       applyPwmGroupMode(b, lv, sim);
+      if (b.feedPause && feedActive()) lv.out = 0;
       lv.flags = HasOut | HasManual;
       writePwm(b.pin, lv.out, b.invert, b.fadeMs, b.fadeStep, b.fadeStepMs);
       pwmFadeTick(b);
@@ -1744,6 +1840,7 @@ void engineTick() {
         lv.out = valid ? clampRange(mapRange(temp, b.inMin, b.inMax, b.outMin, b.outMax), 0, 100) : 0;
       }
       applyPwmGroupMode(b, lv, false);
+      if (b.feedPause && feedActive()) lv.out = 0;
       lv.flags = HasOut | HasManual | HasTemp;
       writePwm(b.pin, lv.out, b.invert, b.fadeMs, b.fadeStep, b.fadeStepMs);
       pwmFadeTick(b);
@@ -1858,6 +1955,7 @@ void engineTick() {
   }
   applyRules();
   autoOffTick(now);
+  guardTick(now);
   motionTick(now);
   buzzTick(now);
   // v3: zprávy na mobil — po vyhodnocení automatizací
@@ -2289,6 +2387,12 @@ void engineWriteState(JsonObject blocks) {
         }
       }
     }
+    if (src && src->kind == Kind::DigitalOut && src->dayMaxMin > 0 && src->pulseMs <= 0) {
+      DayMem *dm = dayOf(lv.id, false);
+      o["dayMin"] = dm ? roundf(dm->onMs / 6000.0f) / 10.0f : 0;
+      if (dayHit(*src)) o["dayHit"] = true;
+    }
+    if (src && src->feedPause && feedActive()) o["fed"] = true;
     if (src && src->kind == Kind::Rule) o["valid"] = lv.valid;
     if (src) {
       RunTimer t;

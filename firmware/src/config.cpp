@@ -481,6 +481,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   }
   next.storage = String(doc["storage"] | "") == "noota" ? "noota" : "";
   next.espnowShare = false;
+  next.feedMin = (int)clampRange(doc["feedMin"] | 10.0f, 1, 120);
   next.espnowName = "";
   next.espnowGroup = "";
   if (!doc["espnow"].isNull()) {
@@ -527,6 +528,8 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     b.appearance = validLook(look) ? look : defaultLook(b.kind);
     b.pinned = item["pinned"] | true;
     b.bootOff = item["bootOff"] | false;
+    b.feedPause = item["feedPause"] | false;
+    b.dayMaxMin = (int)clampRange(item["dayMaxMin"] | 0.0f, 0, 1440);
     b.order = item["order"] | index;
     b.x = readLay(item, "x", 0, 3000);
     b.y = readLay(item, "y", 0, 4000);
@@ -1301,6 +1304,7 @@ String configToJson(const AppConfig &cfg) {
   if (cfg.storage.length()) doc["storage"] = cfg.storage;
   JsonObject en = doc["espnow"].to<JsonObject>();
   en["share"] = cfg.espnowShare;
+  doc["feedMin"] = cfg.feedMin;
   en["name"] = cfg.espnowName;
   en["group"] = cfg.espnowGroup;
   JsonArray blocks = doc["blocks"].to<JsonArray>();
@@ -1312,6 +1316,8 @@ String configToJson(const AppConfig &cfg) {
     o["appearance"] = b.appearance;
     o["pinned"] = b.pinned;
     if (b.bootOff) o["bootOff"] = true;
+    if (b.feedPause) o["feedPause"] = true;
+    if (b.dayMaxMin > 0) o["dayMaxMin"] = b.dayMaxMin;
     o["order"] = b.order;
     o["x"] = b.x;
     o["y"] = b.y;
