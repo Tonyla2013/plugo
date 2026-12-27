@@ -73,6 +73,122 @@ static MotionMem *memOf(const String &id, bool create) {
   return nullptr;
 }
 
+/* ---------- Servo ----------
+ * Plynulý pohyb počítá vlastní úloha každých 10 ms — hlavní smyčka se zdrží čtením čidel
+ * (I2C, desítky ms) a servo by pak jelo trhaně. Úloha pracuje jen s kopií (ServoRt),
+ * nikdy nesahá do gCfg; přístup hlídá zámek servoLock. */
+struct ServoRt {
+  bool used = false;
+  String id;  // jen pro hlavní smyčku (úloha ho nečte)
+  int ch = -1;
+  float angleMin = 0, angleMax = 180, rangeDeg = 180, usMin = 500, usMax = 2500, speed = 0;
+  bool relax = false;
+  float target = 0;
+  float pos = 0;
+  bool fresh = true;
+  bool relaxed = false;
+  int lastDuty = -1;
+  uint32_t lastMs = 0;
+  uint32_t reachedAt = 0;
+};
+static ServoRt srt[kMem];
+static SemaphoreHandle_t servoLock = nullptr;
+static TaskHandle_t servoTask = nullptr;
+
+static void servoRtWrite(ServoRt &s) {
+  if (s.ch < 0) return;
+  float span = s.angleMax - s.angleMin;
+  float angle = s.angleMin + span * s.pos / 100.0f;
+  float range = s.rangeDeg > 1 ? s.rangeDeg : 180;
+  float us = s.usMin + (s.usMax - s.usMin) * angle / range;
+  int duty = (int)(us * 16384.0f / 20000.0f + 0.5f);
+  if (duty == s.lastDuty && !s.relaxed) return;
+  s.lastDuty = duty;
+  s.relaxed = false;
+  pwmWrite(s.ch, duty);
+}
+
+static void servoRtStep(ServoRt &s, uint32_t now) {
+  float dt = s.lastMs ? (now - s.lastMs) / 1000.0f : 0;
+  s.lastMs = now;
+  if (s.fresh) {
+    s.pos = s.target;
+    s.fresh = false;
+  }
+  float diff = s.target - s.pos;
+  if (fabsf(diff) > 0.01f) {
+    float span = fabsf(s.angleMax - s.angleMin);
+    if (s.speed <= 0 || span < 1) s.pos = s.target;
+    else {
+      float maxPct = s.speed * dt / span * 100.0f;
+      if (fabsf(diff) <= maxPct) s.pos = s.target;
+      else s.pos += diff > 0 ? maxPct : -maxPct;
+    }
+    s.reachedAt = now;
+    servoRtWrite(s);
+    return;
+  }
+  s.pos = s.target;
+  if (!s.relaxed) servoRtWrite(s);
+  // „Uvolnit po dojetí“: po 1,5 s přestaň posílat pulzy — servo nebzučí a nehřeje se.
+  if (s.relax && !s.relaxed && s.ch >= 0 && now - s.reachedAt > 1500) {
+    pwmWrite(s.ch, 0);
+    s.relaxed = true;
+    s.lastDuty = -1;
+  }
+}
+
+static void servoTaskFn(void *) {
+  TickType_t wake = xTaskGetTickCount();
+  for (;;) {
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
+    if (xSemaphoreTake(servoLock, pdMS_TO_TICKS(50)) != pdTRUE) continue;
+    uint32_t now = millis();
+    for (auto &s : srt) if (s.used && s.ch >= 0) servoRtStep(s, now);
+    xSemaphoreGive(servoLock);
+  }
+}
+
+static void servoLockTake() {
+  if (!servoLock) servoLock = xSemaphoreCreateMutex();
+  xSemaphoreTake(servoLock, portMAX_DELAY);
+}
+static void servoLockGive() { xSemaphoreGive(servoLock); }
+
+/** Hlavní smyčka → úloha: aktuální nastavení a cíl; zpět skutečná poloha (pro web a displej). */
+static void servoSync(const Block &b, MotionMem &m) {
+  int i = &m - mem;
+  if (i < 0 || i >= kMem) return;
+  if (!servoTask) {
+    servoLockTake();
+    servoLockGive();
+    // stejné jádro jako hlavní smyčka, vyšší priorita → přeruší ji i uprostřed čtení čidel
+    xTaskCreatePinnedToCore(servoTaskFn, "servo", 3072, nullptr, 3, &servoTask, ARDUINO_RUNNING_CORE);
+  }
+  servoLockTake();
+  ServoRt &s = srt[i];
+  if (!s.used || s.id != m.id) {
+    s = ServoRt();
+    s.used = true;
+    s.id = m.id;
+    s.pos = m.pos;
+    s.fresh = m.fresh;
+  }
+  s.ch = m.ch;
+  s.angleMin = b.angleMin;
+  s.angleMax = b.angleMax;
+  s.rangeDeg = b.rangeDeg;
+  s.usMin = b.usMin;
+  s.usMax = b.usMax;
+  s.speed = b.speed;
+  s.relax = b.relax;
+  if (fabsf(s.target - m.target) > 0.01f) s.reachedAt = millis();
+  s.target = m.target;
+  m.pos = s.pos;
+  m.fresh = s.fresh;
+  servoLockGive();
+}
+
 /** Kanál LEDC odshora (dole jsou stmívače). Dvojice kanálů sdílí časovač → stejná frekvence. */
 static int allocChannel(int freq) {
   for (int c = chanCount - 1; c >= 0; c--) {
@@ -85,6 +201,7 @@ static int allocChannel(int freq) {
   return -1;
 }
 
+static void motionRebindLocked(const int *ledcFreq8);
 static int relayLevel(const Block &b, bool on) { return (on ^ b.activeLow) ? HIGH : LOW; }
 
 /** Roleta: nejdřív vypni, co má být vypnuté, pak zapni — obě relé nikdy nesepnou současně. */
@@ -98,6 +215,17 @@ static void coverRelays(const Block &b, MotionMem &m, int dir) {
 }
 
 void motionRebind(const int *ledcFreq8) {
+  // servo úloha nesmí psát do kanálů, které se teď přepojují
+  servoLockTake();
+  for (int i = 0; i < kMem; i++) {
+    srt[i].ch = -1;
+    if (srt[i].used && mem[i].used && srt[i].id == mem[i].id) mem[i].pos = srt[i].pos;
+  }
+  motionRebindLocked(ledcFreq8);
+  servoLockGive();
+}
+
+static void motionRebindLocked(const int *ledcFreq8) {
   chanCount = boardLedcChannels();
   if (chanCount > 16) chanCount = 16;
   for (int c = 0; c < 16; c++) chanFreq[c] = (ledcFreq8 && c < chanCount) ? ledcFreq8[c] : (c < chanCount ? 0 : -1);
@@ -179,51 +307,6 @@ void motionRebind(const int *ledcFreq8) {
     }
     m->ch = ch;
     m->relaxed = false;
-  }
-}
-
-/* ---------- Servo ---------- */
-
-static void servoWrite(const Block &b, MotionMem &m) {
-  if (m.ch < 0) return;
-  float span = b.angleMax - b.angleMin;
-  float angle = b.angleMin + span * m.pos / 100.0f;
-  float range = b.rangeDeg > 1 ? b.rangeDeg : 180;
-  float us = b.usMin + (b.usMax - b.usMin) * angle / range;
-  int duty = (int)(us * 16384.0f / 20000.0f + 0.5f);
-  if (duty == m.lastDuty && !m.relaxed) return;
-  m.lastDuty = duty;
-  m.relaxed = false;
-  pwmWrite(m.ch, duty);
-}
-
-static void servoStep(const Block &b, MotionMem &m, uint32_t now) {
-  float dt = m.lastMs ? (now - m.lastMs) / 1000.0f : 0;
-  m.lastMs = now;
-  if (m.fresh) {
-    m.pos = m.target;
-    m.fresh = false;
-  }
-  float diff = m.target - m.pos;
-  if (fabsf(diff) > 0.01f) {
-    float span = fabsf(b.angleMax - b.angleMin);
-    if (b.speed <= 0 || span < 1) m.pos = m.target;
-    else {
-      float maxPct = b.speed * dt / span * 100.0f;
-      if (fabsf(diff) <= maxPct) m.pos = m.target;
-      else m.pos += diff > 0 ? maxPct : -maxPct;
-    }
-    m.reachedAt = now;
-    servoWrite(b, m);
-    return;
-  }
-  m.pos = m.target;
-  if (!m.relaxed) servoWrite(b, m);
-  // „Uvolnit po dojetí“: po 1,5 s přestaň posílat pulzy — servo nebzučí a nehřeje se.
-  if (b.relax && !m.relaxed && m.ch >= 0 && now - m.reachedAt > 1500) {
-    pwmWrite(m.ch, 0);
-    m.relaxed = true;
-    m.lastDuty = -1;
   }
 }
 
@@ -333,7 +416,7 @@ void motionFast(uint32_t now) {
     if (!isMotionKind(b.kind)) continue;
     MotionMem *m = memOf(b.id, false);
     if (!m) continue;
-    if (b.kind == Kind::Servo) servoStep(b, *m, now);
+    if (b.kind == Kind::Servo) servoSync(b, *m);
     else if (b.kind == Kind::Cover) coverStep(b, *m, now);
     else if (b.kind == Kind::Motor) motorStep(b, *m, now);
     else if (b.kind == Kind::Stepper) stepperStep(b, *m, now);
