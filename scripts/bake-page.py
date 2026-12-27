@@ -11,6 +11,7 @@ html = (root / "web" / "template.html").read_text(encoding="utf-8")
 page = (
     html.replace("/*__LOGIC__*/", logic_js, 1)
     .replace("__ESP_OS_MODE__", "device", 1)
+    .replace("__PLUGO_LANG__", "cs", 1)
     .replace("/*__DEMO_DEFAULT__*/null", "null", 1)
 )
 # v3.2: stejně jako extra_script.py — stránka jde do desky zkomprimovaná (gzip)

@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { translatePage } from "./i18n.mjs";
 
 export const WEB_URL = "https://plugo.nomix.cz/";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -25,8 +26,14 @@ export function stripExports(logic) {
   return logic.split(/\r?\n/).map((l) => (l.startsWith("export ") ? l.slice(7) : l)).join("\n") + "\n";
 }
 
-/** Šablona + logika → stránka. mode: device | host | demo. */
-export function assemble({ template, logic, mode = "device", demo = null, variant = "full" }) {
+/** Slovník pro jazyk (cs = žádný překlad). */
+export function readDict(lang) {
+  if (!lang || lang === "cs") return null;
+  return JSON.parse(fs.readFileSync(path.join(here, "i18n", lang + ".json"), "utf8"));
+}
+
+/** Šablona + logika → stránka. mode: device | host | demo. lang: cs | en. */
+export function assemble({ template, logic, mode = "device", demo = null, variant = "full", lang = "cs", dict = null }) {
   // checkout s core.autocrlf=true (worktree na Windows) má CRLF; ořezání počítá s \n
   template = toLF(template);
   logic = toLF(logic);
@@ -35,8 +42,15 @@ export function assemble({ template, logic, mode = "device", demo = null, varian
     .replace("/*__LOGIC__*/", () => stripExports(logic))
     .replace("__ESP_OS_MODE__", mode)
     .replace("/*__DEMO_DEFAULT__*/null", () => (demo == null ? "null" : JSON.stringify(demo)))
-    .replace("__ESP_OS_VARIANT__", variant);
-  if (variant === "lite") page = toLite(page);
+    .replace("__ESP_OS_VARIANT__", variant)
+    .replace("__PLUGO_LANG__", lang);
+  if (lang !== "cs") {
+    dict = dict || readDict(lang);
+    page = translatePage(page, dict);
+  }
+  if (variant === "lite") page = toLite(page, lang);
+  // texty, které se objeví až v ořezané verzi (náhrady /*@else … @end*/)
+  if (lang !== "cs" && variant === "lite") page = translatePage(page, dict);
   return page;
 }
 
@@ -48,7 +62,8 @@ export function readSources() {
 }
 
 /* ---------- ořezání ---------- */
-function shortText(jsString) {
+const MORE = { cs: "Podrobně s obrázky", en: "More with pictures" };
+function shortText(jsString, lang) {
   // jsString je obsah JS řetězce v "…" (s \" uvnitř). Vezmi první odstavec, bez značek, první větu.
   const firstP = (jsString.match(/<p[^>]*>([\s\S]*?)<\/p>/) || [null, jsString])[1];
   let text = firstP.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
@@ -60,11 +75,11 @@ function shortText(jsString) {
   }
   return "<p>" + text + "</p><p class='muted'>Podrobně s obrázky: <a href='" + WEB_URL + "' target='_blank' rel='noopener'>plugo.nomix.cz</a></p>";
 }
-function shortenBodies(block) {
+function shortenBodies(block, lang) {
   // řádky typu  "klíč": { t: "…", b: "…" },   nebo  { sel: '…', t: "…", b: "…" },
-  return block.replace(/( b: )"((?:[^"\\]|\\.)*)"/g, (all, pre, body) => pre + '"' + shortText(body) + '"');
+  return block.replace(/( b: )"((?:[^"\\]|\\.)*)"/g, (all, pre, body) => pre + '"' + shortText(body, lang) + '"');
 }
-function shortenSection(page, startRe, endMark) {
+function shortenSection(page, startRe, endMark, lang) {
   let out = "", rest = page, count = 0;
   for (;;) {
     const m = rest.match(startRe);
@@ -72,7 +87,7 @@ function shortenSection(page, startRe, endMark) {
     const a = m.index + m[0].length;
     const b = rest.indexOf(endMark, a);
     if (b < 0) throw new Error("nenalezen konec sekce " + startRe);
-    out += rest.slice(0, a) + shortenBodies(rest.slice(a, b));
+    out += rest.slice(0, a) + shortenBodies(rest.slice(a, b), lang);
     rest = rest.slice(b);
     count++;
   }
@@ -80,7 +95,7 @@ function shortenSection(page, startRe, endMark) {
   return out + rest;
 }
 
-export function toLite(page) {
+export function toLite(page, lang = "cs", { shorten = true } = {}) {
   let p = toLF(page);
   // 1) označené bloky
   // projdi značky popořadě: /*@rich*/ … /*@end*/ zmizí, /*@rich*/ … /*@else náhrada @end*/ → náhrada
@@ -100,10 +115,11 @@ export function toLite(page) {
   }
   p = p.replace(/<!--@rich-->[\s\S]*?<!--@end-->/g, "");
   if (/@rich|@end\*\//.test(p.replace(/\/\*__[A-Z_]+__\*\//g, ""))) throw new Error("neuzavřená značka @rich / @end");
+  if (!shorten) return p;
   // 2) bubliny a prohlídka: první věta + odkaz na web
-  p = shortenSection(p, /\nconst HELP = \{\n/, "\n};");
-  p = shortenSection(p, /\nObject\.assign\(HELP, \{\n/, "\n});");
-  p = shortenSection(p, /\nconst TOUR = \[\n/, "\n];");
+  p = shortenSection(p, /\nconst HELP = \{\n/, "\n};", lang);
+  p = shortenSection(p, /\nObject\.assign\(HELP, \{\n/, "\n});", lang);
+  p = shortenSection(p, /\nconst TOUR = \[\n/, "\n];", lang);
   return p;
 }
 
@@ -114,7 +130,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     return i > 0 ? process.argv[i + 1] : def;
   };
   const { template, logic } = readSources();
-  const page = assemble({ template, logic, mode: arg("mode", "device"), variant: arg("variant", "full") });
+  const page = assemble({ template, logic, mode: arg("mode", "device"), variant: arg("variant", "full"), lang: arg("lang", "cs") });
   const out = arg("out", "");
   if (out) fs.writeFileSync(out, page, "utf8");
   else process.stdout.write(page);

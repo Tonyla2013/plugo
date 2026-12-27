@@ -60,7 +60,10 @@ function pickDemoSource() {
 const logic = stripExports(fs.readFileSync(path.join(root, "shared", "logic.mjs"), "utf8"));
 const demo = sanitizeDemoConfig(pickDemoSource());
 // web je vždy plná verze — co nejvíc obrázků a vysvětlivek
-let html = assemble({ template: fs.readFileSync(path.join(root, "firmware", "web", "template.html"), "utf8"), logic: fs.readFileSync(path.join(root, "shared", "logic.mjs"), "utf8"), mode: "demo", demo, variant: "full" });
+const sources = { template: fs.readFileSync(path.join(root, "firmware", "web", "template.html"), "utf8"), logic: fs.readFileSync(path.join(root, "shared", "logic.mjs"), "utf8") };
+let html = assemble({ ...sources, mode: "demo", demo, variant: "full" });
+// anglická verze na /en/ — překlad podle shared/i18n/en.json
+let htmlEn = assemble({ ...sources, mode: "demo", demo, variant: "full", lang: "en" });
 
 // Ochrana autorství: skript stránky na webu zhustit a zamaskovat (terser). Terser není součást
 // projektu — cestu k jeho node_modules dá proměnná ESPOS_TERSER (bez ní se stránka nezamaskuje).
@@ -84,9 +87,12 @@ async function protect(page) {
   return page.slice(0, open + 8) + code + page.slice(close);
 }
 html = await protect(html);
+htmlEn = await protect(htmlEn);
 
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, "index.html"), html, "utf8");
+fs.mkdirSync(path.join(outDir, "en"), { recursive: true });
+fs.writeFileSync(path.join(outDir, "en", "index.html"), htmlEn, "utf8");
 fs.writeFileSync(
   path.join(root, "Hosting", "README.txt"),
   [
@@ -103,4 +109,4 @@ fs.writeFileSync(
   "utf8"
 );
 
-console.log("Hosting/plugo/index.html", html.length, "bytes,", (demo.blocks || []).length, "blocks");
+console.log("Hosting/plugo/index.html", html.length, "bytes,", (demo.blocks || []).length, "blocks; en/index.html", htmlEn.length, "bytes");
