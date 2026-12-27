@@ -1,4 +1,5 @@
 #include "datalog.h"
+#include "lang.h"
 
 #include <LittleFS.h>
 #include <math.h>
@@ -116,7 +117,7 @@ void datalogRebind() {
     }
     if (!ok) ok = createFile(path, every, cap);
     if (!ok) {
-      String m = "Záznam „" + b.name + "“ se do paměti nevejde — zkrať dobu uchování.";
+      String m = L("Záznam „", "The log “") + b.name + L("“ se do paměti nevejde — zkrať dobu uchování.", "” doesn't fit in memory — shorten how long it is kept.");
       journalPush("log", m.c_str());
       continue;
     }

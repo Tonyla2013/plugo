@@ -142,10 +142,10 @@ function scanHtml(html) {
 
 /** Rozdělí sestavenou stránku na HTML (před a za skriptem) a JS. */
 function splitPage(page) {
-  const a = page.indexOf("<script>");
+  const m = /<script(?:\s[^>]*)?>/.exec(page);
   const b = page.lastIndexOf("</script>");
-  if (a < 0 || b < a) throw new Error("stránka bez <script>");
-  return { a: a + 8, b };
+  if (!m || b < m.index) throw new Error("stránka bez <script>");
+  return { a: m.index + m[0].length, b };
 }
 
 /** Všechny řetězce stránky s polohou (HTML hlavička, JS, HTML za skriptem). */

@@ -54,6 +54,28 @@ export function assemble({ template, logic, mode = "device", demo = null, varian
   return page;
 }
 
+/** Stránka pro připojení k Wi‑Fi (firmware/web/portal.html), přeložená do jazyka lang. */
+export function portalPage(lang = "cs", dict = null) {
+  let page = toLF(fs.readFileSync(path.join(repo, "firmware", "web", "portal.html"), "utf8"));
+  if (lang !== "cs") page = translatePage(page, dict || readDict(lang));
+  return page;
+}
+
+/** Stránka nahrání přes USB (Hosting/plugo/install.html). Anglická leží v en/ a bere anglický
+ *  firmware z ../firmware/en/ (make-release.ps1). */
+export function installPage(lang = "cs", dict = null) {
+  let page = toLF(fs.readFileSync(path.join(repo, "Hosting", "plugo", "install.html"), "utf8"));
+  if (lang === "cs") return page;
+  page = translatePage(page, dict || readDict(lang));
+  const swap = (from, to) => {
+    if (!page.includes(from)) throw new Error("install.html: chybí " + from);
+    page = page.replace(from, to);
+  };
+  swap('from "./esptool.js"', 'from "../esptool.js"');
+  swap('const FW = "firmware/";', 'const FW = "../firmware/' + lang + '/";');
+  return page;
+}
+
 export function readSources() {
   return {
     template: fs.readFileSync(path.join(repo, "firmware", "web", "template.html"), "utf8"),
@@ -130,7 +152,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     return i > 0 ? process.argv[i + 1] : def;
   };
   const { template, logic } = readSources();
-  const page = assemble({ template, logic, mode: arg("mode", "device"), variant: arg("variant", "full"), lang: arg("lang", "cs") });
+  const page = process.argv.includes("--portal") ? portalPage(arg("lang", "cs")) : assemble({ template, logic, mode: arg("mode", "device"), variant: arg("variant", "full"), lang: arg("lang", "cs") });
   const out = arg("out", "");
   if (out) fs.writeFileSync(out, page, "utf8");
   else process.stdout.write(page);

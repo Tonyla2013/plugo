@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "lang.h"
 #include "notify.h"
 
 #include "app.h"
@@ -1760,7 +1761,7 @@ void engineTick() {
             if (u == "C") u = "°C";
             valueText += " " + u;
           }
-        } else if (sl->flags & HasOutput) valueText = sl->output ? "zapnuto" : "vypnuto";
+        } else if (sl->flags & HasOutput) valueText = sl->output ? L("zapnuto", "on") : L("vypnuto", "off");
       }
     }
     int sodNow = engineSecondOfDay();
@@ -1854,11 +1855,11 @@ void engineTick() {
         if (block->kind != Kind::Temperature && block->kind != Kind::Sensor) continue;
         pushOled(*block);
       }
-      if (count == 1 && oled) lines[count++] = "Vyberte radky";
+      if (count == 1 && oled) lines[count++] = L("Vyberte radky", "Pick rows");
     }
     if (!count) {
       lines[count++] = "Plugo";
-      lines[count++] = "Bez OLED";
+      lines[count++] = L("Bez OLED", "No OLED");
     }
     bool designed = false;
     if (oled && oled->source == "ssd1306" && oled->layoutJson.indexOf("\"items\"") >= 0) {
@@ -2109,21 +2110,21 @@ static void eventsTick(uint32_t now) {
     if (sw) {
       int8_t on = lives[i].output ? 1 : 0;
       if (b->kind == Kind::Buzzer) {
-        if (m->on == 0 && on && settled) evPush("out", b->name, "pípá.");
+        if (m->on == 0 && on && settled) evPush("out", b->name, L("pípá.", "beeps."));
       } else if (b->kind == Kind::DigitalOut && b->pulseMs > 0) {
-        if (m->on == 0 && on && settled) evPush("out", b->name, "cvaknuto.");
-      } else if (m->on >= 0 && on != m->on && settled) evPush("out", b->name, on ? "zapnuto." : "vypnuto.");
+        if (m->on == 0 && on && settled) evPush("out", b->name, L("cvaknuto.", "clicked."));
+      } else if (m->on >= 0 && on != m->on && settled) evPush("out", b->name, on ? L("zapnuto.", "on.") : L("vypnuto.", "off."));
       m->on = on;
     } else {
       bool ok = lives[i].valid;
       if (ok) {
-        if (m->valid == 0 && settled) evPush("ok", b->name, "zase měří.");
+        if (m->valid == 0 && settled) evPush("ok", b->name, L("zase měří.", "is measuring again."));
         m->valid = 1;
         m->badSince = 0;
       } else {
         if (!m->badSince) m->badSince = now ? now : 1;
         if (m->valid != 0 && now - m->badSince > 30000UL && settled) {
-          if (m->valid == 1) evPush("sensor", b->name, "přestalo odpovídat.");
+          if (m->valid == 1) evPush("sensor", b->name, L("přestalo odpovídat.", "stopped responding."));
           m->valid = 0;
         } else if (m->valid < 0 && now - m->badSince > 30000UL) {
           m->valid = 0;  // od startu nikdy neměřilo — nehlásíme, ukáže to kontrola zdraví

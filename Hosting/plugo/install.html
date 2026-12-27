@@ -138,6 +138,8 @@
 
 <script type="module">
 import { ESPLoader, Transport } from "./esptool.js";
+// kde je firmware (anglická verze stránky: ../firmware/en/ — viz scripts/bake-hosting.mjs)
+const FW = "firmware/";
 
 const STORAGE_KEY = "esp-os-demo-config";   // stejný klíč jako editor (template.html)
 const BOARDS = {
@@ -280,7 +282,7 @@ async function flashFirmware() {
     if (!ok) { await transport.disconnect(); throw new Error("Zrušeno — v editoru vyber správnou desku (Systém → Jakou máš desku)."); }
   }
 
-  const manifest = await (await fetch("firmware/manifest.json", { cache: "no-cache" })).json();
+  const manifest = await (await fetch(FW + "manifest.json", { cache: "no-cache" })).json();
   const build = manifest.builds.find((b) => b.chipFamily === chipName);
   if (!build) {
     await transport.disconnect();
@@ -311,7 +313,7 @@ async function flashFirmware() {
     if (/partitions\.bin$/.test(p.path) && (noota || ble)) part = ble ? build.ble.partitions : build.noOta;
     if (ble && /firmware\.bin$/.test(p.path)) part = build.ble.firmware;
     const off = typeof part.offset === "string" ? parseInt(part.offset, 16) : part.offset;
-    fileArray.push({ data: await fetchBin("firmware/" + part.path), address: off });
+    fileArray.push({ data: await fetchBin(FW + part.path), address: off });
   }
   step("st-flash", "run");
   const total = fileArray.reduce((s, f) => s + f.data.length, 0);

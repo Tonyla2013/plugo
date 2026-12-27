@@ -1,4 +1,5 @@
 #include "config.h"
+#include "lang.h"
 
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -334,7 +335,7 @@ static bool readConds(JsonVariant list, std::vector<Cond> &out, const String &na
   int count = 0;
   for (JsonObject row : list.as<JsonArray>()) {
     if (count++ >= 8) {
-      err = "„" + name + "“ má příliš mnoho řádků.";
+      err = L("„", "“") + name + L("“ má příliš mnoho řádků.", "” has too many rows.");
       return false;
     }
     Cond c;
@@ -344,7 +345,7 @@ static bool readConds(JsonVariant list, std::vector<Cond> &out, const String &na
     c.value = clampRange(row["value"] | 0.0f, -100000, 100000);  // lux až 65535, časy v s až ~27 h
     c.neg = row["not"] | false;
     if (c.id.length() && !validId(c.id)) {
-      err = "„" + name + "“ odkazuje na neznámou kartu.";
+      err = L("„", "“") + name + L("“ odkazuje na neznámou kartu.", "” refers to an unknown card.");
       return false;
     }
     out.push_back(c);
@@ -356,7 +357,7 @@ static bool readActs(JsonVariant list, std::vector<Act> &out, const String &name
   int count = 0;
   for (JsonObject row : list.as<JsonArray>()) {
     if (count++ >= 8) {
-      err = "„" + name + "“ má příliš mnoho řádků.";
+      err = L("„", "“") + name + L("“ má příliš mnoho řádků.", "” has too many rows.");
       return false;
     }
     Act a;
@@ -374,7 +375,7 @@ static bool readActs(JsonVariant list, std::vector<Act> &out, const String &name
     a.rgbBlinkMs = (int)clampRange(row["rgbBlinkMs"] | 500.0f, 100, 10000);
     a.rgbAll = row["rgbAll"] | false;
     if (a.id.length() && !validId(a.id)) {
-      err = "„" + name + "“ odkazuje na neznámou kartu.";
+      err = L("„", "“") + name + L("“ odkazuje na neznámou kartu.", "” refers to an unknown card.");
       return false;
     }
     out.push_back(a);
@@ -401,7 +402,7 @@ void loadDefaults(AppConfig &cfg) {
   cfg.bakeId = "default";
   Block pwm;
   pwm.id = "pwm1";
-  pwm.name = "Denní křivka";
+  pwm.name = L("Denní křivka", "Daily curve");
   pwm.kind = Kind::PwmCurve;
   pwm.appearance = "graf";
   pwm.pin = 4;
@@ -452,11 +453,11 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   JsonDocument doc;
   DeserializationError derr = deserializeJson(doc, json);
   if (derr) {
-    err = "JSON nejde přečíst.";
+    err = L("JSON nejde přečíst.", "Can't read the JSON.");
     return false;
   }
   if (!doc["blocks"].is<JsonArray>()) {
-    err = "Chybí seznam prvků.";
+    err = L("Chybí seznam prvků.", "The list of parts is missing.");
     return false;
   }
 
@@ -493,33 +494,33 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   next.blocks.reserve(doc["blocks"].as<JsonArray>().size());
   for (JsonObject item : doc["blocks"].as<JsonArray>()) {
     if (next.blocks.size() >= 32) {
-      err = "Nejvýše 32 prvků.";
+      err = L("Nejvýše 32 prvků.", "At most 32 parts.");
       return false;
     }
     if (item.isNull()) {
-      err = "Prvek nejde přečíst.";
+      err = L("Prvek nejde přečíst.", "Can't read a part.");
       return false;
     }
     Block b;
     b.id = cleanText(item["id"] | "", 16);
     if (!validId(b.id)) {
-      err = "Neplatný identifikátor prvku.";
+      err = L("Neplatný identifikátor prvku.", "Invalid part identifier.");
       return false;
     }
     for (auto &have : next.blocks) {
       if (have.id == b.id) {
-        err = "Duplicitní prvek.";
+        err = L("Duplicitní prvek.", "Duplicate part.");
         return false;
       }
     }
     const char *kname = item["kind"] | "";
     if (!kindFrom(kname, b.kind)) {
-      err = "Neznámý typ prvku.";
+      err = L("Neznámý typ prvku.", "Unknown part type.");
       return false;
     }
     b.name = cleanText(item["name"] | "", 48);
     if (b.name.length() == 0) {
-      err = "Prvek nemá název.";
+      err = L("Prvek nemá název.", "A part has no name.");
       return false;
     }
     String look = cleanText(item["appearance"] | "", 16);
@@ -577,7 +578,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       for (const char *d : disp) if (source && !strcmp(source, d)) { b.source = d; break; }
     } else if (b.kind == Kind::Sensor) {
       if (!knownSensor(source)) {
-        err = "Neznámé čidlo u „" + b.name + "“.";
+        err = L("Neznámé čidlo u „", "Unknown sensor in “") + b.name + L("“.", "”.");
         return false;
       }
       b.source = source;
@@ -698,7 +699,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       int count = 0;
       for (JsonObject p : item["points"].as<JsonArray>()) {
         if (count++ >= 48) {
-          err = "Příliš mnoho bodů křivky.";
+          err = L("Příliš mnoho bodů křivky.", "Too many curve points.");
           return false;
         }
         addPoint(b, (int)clampRange(p["t"] | 0, 0, 1439), clampRange(p["v"] | 0.0f, 0, 100));
@@ -716,7 +717,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       int count = 0;
       for (JsonObject w : item["windows"].as<JsonArray>()) {
         if (count++ >= 24) {
-          err = "Příliš mnoho intervalů.";
+          err = L("Příliš mnoho intervalů.", "Too many intervals.");
           return false;
         }
         addWindow(b, (int)clampRange(w["start"] | 0, 0, 1439), (int)clampRange(w["end"] | 0, 0, 1439));
@@ -831,14 +832,14 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       for (JsonVariant mid : item["members"].as<JsonArray>()) {
         if (count++ >= maxMembers) {
           err = b.kind == Kind::Display
-            ? "Displej má nejvýše 12 řádků."
-            : ("„" + b.name + "“ má příliš mnoho kanálů.");
+            ? L("Displej má nejvýše 12 řádků.", "A display has at most 12 rows.")
+            : (L("„", "“") + b.name + L("“ má příliš mnoho kanálů.", "” has too many channels."));
           return false;
         }
         String id = cleanText(mid.as<const char *>(), 16);
         if (!id.length()) id = cleanText(String(mid.as<String>()).c_str(), 16);
         if (!validId(id)) {
-          err = "„" + b.name + "“ má neplatný odkaz.";
+          err = L("„", "“") + b.name + L("“ má neplatný odkaz.", "” has an invalid link.");
           return false;
         }
         b.members.push_back(id);
@@ -855,7 +856,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       int stepCount = 0;
       for (JsonObject st : item["steps"].as<JsonArray>()) {
         if (stepCount++ >= 8) {
-          err = "„" + b.name + "“ má příliš dlouhý řetěz.";
+          err = L("„", "“") + b.name + L("“ má příliš dlouhý řetěz.", "” has too long a chain.");
           return false;
         }
         Step step;
@@ -891,7 +892,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       int nodeCount = 0;
       for (JsonObject n : item["graph"]["nodes"].as<JsonArray>()) {
         if (nodeCount++ >= 24) {
-          err = "„" + b.name + "“ má příliš mnoho bloků.";
+          err = L("„", "“") + b.name + L("“ má příliš mnoho bloků.", "” has too many blocks.");
           return false;
         }
         GNode gn;
@@ -922,7 +923,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       int edgeCount = 0;
       for (JsonObject e : item["graph"]["edges"].as<JsonArray>()) {
         if (edgeCount++ >= 40) {
-          err = "„" + b.name + "“ má příliš mnoho propojek.";
+          err = L("„", "“") + b.name + L("“ má příliš mnoho propojek.", "” has too many links.");
           return false;
         }
         GEdge ge;
@@ -944,14 +945,14 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pin = item["pin"] | -1;
       b.pin2 = (use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source)) || b.kind == Kind::Cover || b.kind == Kind::Motor || b.kind == Kind::Stepper) ? (item["pin2"] | -1) : -1;
       if (b.kind == Kind::Sensor && sensorIsDual(b.source) && (b.pin2 < 0 || b.pin2 == b.pin)) {
-        err = "„" + b.name + "“ potřebuje dva různé piny.";
+        err = L("„", "“") + b.name + L("“ potřebuje dva různé piny.", "” needs two different pins.");
         return false;
       }
     }
     if (b.kind == Kind::BoardRgb && !boardRgbPinOk(b.pin)) b.pin = boardRgbDefault();
 
     if (b.kind == Kind::PwmMap && !(b.inMax > b.inMin)) {
-      err = "„" + b.name + "“ má horní teplotu nižší než spodní.";
+      err = L("„", "“") + b.name + L("“ má horní teplotu nižší než spodní.", "” has the upper temperature lower than the lower one.");
       return false;
     }
     next.blocks.push_back(b);
@@ -1014,44 +1015,44 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   for (auto &b : next.blocks) {
     if (b.kind == Kind::BoardRgb) {
       if (boardRgbDefault() < 0) {
-        err = String("Deska ") + boardChipName() + " nemá barevnou LED — použij LED pásek na volném pinu.";
+        err = String("Deska ") + boardChipName() + L(" nemá barevnou LED — použij LED pásek na volném pinu.", " has no colour LED — use an LED strip on a free pin.");
         return false;
       }
       continue;
     }
     if ((b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) && boardRgbPinOk(b.pin)) {
-      err = "GPIO " + String(b.pin) + " je jen pro signalní LED desky (board_rgb).";
+      err = "GPIO " + String(b.pin) + L(" je jen pro signalní LED desky (board_rgb).", " is only for the board's signal LED (board_rgb).");
       return false;
     }
     PinUse use = pinUse(b);
     if (use == PinUse::None) continue;
     if (!pinOk(b.pin)) {
-      err = "GPIO " + String(b.pin) + " u „" + b.name + "“ na desce " + boardChipName() + " nelze použít. Volné jsou: " + boardPinsText() + ".";
+      err = "GPIO " + String(b.pin) + L(" u „", " in “") + b.name + L("“ na desce ", "” on the board ") + boardChipName() + L(" nelze použít. Volné jsou: ", " can't be used. Free ones are: ") + boardPinsText() + ".";
       return false;
     }
     if (boardPinInputOnly(b.pin) && !pinMayBeInputOnly(b, 1)) {
-      err = "GPIO " + String(b.pin) + " umí jen vstup — „" + b.name + "“ potřebuje pin, který umí i výstup.";
+      err = "GPIO " + String(b.pin) + L(" umí jen vstup — „", " is input only — “") + b.name + L("“ potřebuje pin, který umí i výstup.", "” needs a pin that can also output.");
       return false;
     }
     if (b.pin2 >= 0 && boardPinInputOnly(b.pin2) && !pinMayBeInputOnly(b, 2)) {
-      err = "GPIO " + String(b.pin2) + " umí jen vstup — u „" + b.name + "“ nejde.";
+      err = "GPIO " + String(b.pin2) + L(" umí jen vstup — u „", " is input only — in “") + b.name + L("“ nejde.", "” it won't work.");
       return false;
     }
     if (needsAnalog(b) && !boardPinAnalog(b.pin)) {
-      err = String("„") + b.name + "“ měří napětí — na desce " + boardChipName() + " to jde jen na analogových pinech.";
+      err = String(L("„", "“")) + b.name + L("“ měří napětí — na desce ", "” measures voltage — on the board ") + boardChipName() + L(" to jde jen na analogových pinech.", " that only works on analog pins.");
       return false;
     }
     if (use == PinUse::I2c) {
       if (!pinOk(b.pin2)) {
-        err = "SCL u „" + b.name + "“ nelze použít.";
+        err = L("SCL u „", "SCL in “") + b.name + L("“ nelze použít.", "” can't be used.");
         return false;
       }
       if (b.pin2 == b.pin) {
-        err = "SDA a SCL u „" + b.name + "“ musí být různé.";
+        err = L("SDA a SCL u „", "SDA and SCL in “") + b.name + L("“ musí být různé.", "” must be different.");
         return false;
       }
       if (busSda != -2 && (busSda != b.pin || busScl != b.pin2)) {
-        err = "I2C může být jen jedna sběrnice. „" + busName + "“ a „" + b.name + "“ se liší.";
+        err = L("I2C může být jen jedna sběrnice. „", "There can be only one I2C bus. “") + busName + L("“ a „", "” and “") + b.name + L("“ se liší.", "” differ.");
         return false;
       }
       busSda = b.pin;
@@ -1069,7 +1070,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       bool sameData = other.pin == b.pin || (otherUse == PinUse::I2c && (other.pin == b.pin || other.pin2 == b.pin));
       if (!sameData) continue;
       if (use == PinUse::SharedDht && otherUse == PinUse::SharedDht && other.source == b.source && other.pin == b.pin) continue;
-      err = "GPIO " + String(b.pin) + " je u „" + other.name + "“ i u „" + b.name + "“.";
+      err = "GPIO " + String(b.pin) + L(" je u „", " is used by “") + other.name + L("“ i u „", "” and also by “") + b.name + L("“.", "”.");
       return false;
     }
   }
@@ -1081,7 +1082,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       bool hit = other.pin == b.pin2 || (pinUse(other) == PinUse::I2c && other.pin2 == b.pin2) ||
                  (other.kind == Kind::Sensor && sensorIsDual(other.source) && (other.pin2 == b.pin2 || other.pin2 == b.pin));
       if (!hit) continue;
-      err = "GPIO " + String(b.pin2) + " je u „" + other.name + "“ i u „" + b.name + "“.";
+      err = "GPIO " + String(b.pin2) + L(" je u „", " is used by “") + other.name + L("“ i u „", "” and also by “") + b.name + L("“.", "”.");
       return false;
     }
   }
@@ -1092,16 +1093,16 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     for (int i = 0; i < n; i++) {
       int p = ex[i];
       if (!pinOk(p) || boardRgbPinOk(p)) {
-        err = "GPIO " + String(p) + " u „" + b.name + "“ na desce " + boardChipName() + " nelze použít.";
+        err = "GPIO " + String(p) + L(" u „", " in “") + b.name + L("“ na desce ", "” on the board ") + boardChipName() + L(" nelze použít.", " can't be used.");
         return false;
       }
       int which = (b.kind == Kind::Stepper && p == b.pin4) ? 4 : (p == b.pin3 ? 3 : 2);
       if (boardPinInputOnly(p) && !pinMayBeInputOnly(b, which)) {
-        err = "GPIO " + String(p) + " umí jen vstup — u „" + b.name + "“ nejde.";
+        err = "GPIO " + String(p) + L(" umí jen vstup — u „", " is input only — in “") + b.name + L("“ nejde.", "” it won't work.");
         return false;
       }
       if (p == b.pin) {
-        err = "„" + b.name + "“ potřebuje různé piny.";
+        err = L("„", "“") + b.name + L("“ potřebuje různé piny.", "” needs different pins.");
         return false;
       }
       for (auto &o : next.blocks) {
@@ -1114,7 +1115,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         int on = ownExtraPins(o, ox);
         for (int j = 0; j < on && !hit; j++) if (ox[j] == p && (o.id != b.id || j != i)) hit = true;
         if (!hit) continue;
-        err = "GPIO " + String(p) + " je u „" + o.name + "“ i u „" + b.name + "“.";
+        err = "GPIO " + String(p) + L(" je u „", " is used by “") + o.name + L("“ i u „", "” and also by “") + b.name + L("“.", "”.");
         return false;
       }
     }
@@ -1124,7 +1125,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       PinUse use = pinUse(b);
       if (use != PinUse::Exclusive && use != PinUse::SharedDht) continue;
       if (b.pin == busSda || b.pin == busScl) {
-        err = "GPIO sběrnice I2C je už použité jiným prvkem.";
+        err = L("GPIO sběrnice I2C je už použité jiným prvkem.", "A GPIO of the I2C bus is already used by another part.");
         return false;
       }
     }
@@ -1133,7 +1134,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     int rgbN = 0;
     for (auto &b : next.blocks) if (b.kind == Kind::BoardRgb) rgbN++;
     if (rgbN > 1) {
-      err = "Vestavěnou RGB LED lze mít jen jednou.";
+      err = L("Vestavěnou RGB LED lze mít jen jednou.", "The built-in RGB LED can be used only once.");
       return false;
     }
   }
@@ -1146,7 +1147,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       if (b.kind == Kind::PwmMap && isValueInput(other)) found = true;
     }
     if (!found) {
-      err = b.kind == Kind::Thermostat ? "„" + b.name + "“ nemá teploměr." : "„" + b.name + "“ nemá vstup.";
+      err = b.kind == Kind::Thermostat ? L("„", "“") + b.name + L("“ nemá teploměr.", "” has no thermometer.") : L("„", "“") + b.name + L("“ nemá vstup.", "” has no input.");
       return false;
     }
   }
@@ -1158,7 +1159,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (other.id == mid && (other.kind == Kind::PwmCurve || other.kind == Kind::PwmMap)) found = true;
       }
       if (!found) {
-        err = "„" + b.name + "“ má neplatný kanál.";
+        err = L("„", "“") + b.name + L("“ má neplatný kanál.", "” has an invalid channel.");
         return false;
       }
     }
@@ -1172,7 +1173,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         bool found = false;
         for (auto &other : next.blocks) if (other.id == c.id) found = true;
         if (!found) {
-          err = "„" + b.name + "“ odkazuje na neznámou kartu.";
+          err = L("„", "“") + b.name + L("“ odkazuje na neznámou kartu.", "” refers to an unknown card.");
           return false;
         }
       }
@@ -1184,7 +1185,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         bool found = false;
         for (auto &other : next.blocks) if (other.id == c.id) found = true;
         if (!found) {
-          err = "„" + b.name + "“ odkazuje na neznámou kartu.";
+          err = L("„", "“") + b.name + L("“ odkazuje na neznámou kartu.", "” refers to an unknown card.");
           return false;
         }
       }
@@ -1193,7 +1194,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         bool found = false;
         for (auto &other : next.blocks) if (other.id == c.id) found = true;
         if (!found) {
-          err = "„" + b.name + "“ odkazuje na neznámou kartu.";
+          err = L("„", "“") + b.name + L("“ odkazuje na neznámou kartu.", "” refers to an unknown card.");
           return false;
         }
       }
@@ -1205,7 +1206,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
           for (auto &other : next.blocks) if (other.id == a.id) target = &other;
           bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify || target->kind == Kind::Buzzer || isMotionKind(target->kind));
           if (!writable) {
-            err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
+            err = L("„", "“") + b.name + L("“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.", "” can only set a light, switch, doser, motor or signal LED.");
             return false;
           }
         }
@@ -1218,7 +1219,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         for (auto &other : next.blocks) if (other.id == a.id) target = &other;
         bool writable = target && (target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap || target->kind == Kind::DigitalOut || target->kind == Kind::DigitalSchedule || target->kind == Kind::BoardRgb || target->kind == Kind::PixelStrip || target->kind == Kind::Doser || target->kind == Kind::Notify || target->kind == Kind::Buzzer || isMotionKind(target->kind));
         if (!writable) {
-          err = "„" + b.name + "“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.";
+          err = L("„", "“") + b.name + L("“ může nastavit jen světlo, spínač, dávkovač, motor nebo signalní LED.", "” can only set a light, switch, doser, motor or signal LED.");
           return false;
         }
       }
@@ -1228,7 +1229,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   if (doc["panels"].is<JsonArray>()) {
     for (JsonObject p : doc["panels"].as<JsonArray>()) {
       if (next.panels.size() >= 8) {
-        err = "Nejvýše 8 panelů.";
+        err = L("Nejvýše 8 panelů.", "At most 8 panels.");
         return false;
       }
       Panel pan;
@@ -1251,7 +1252,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (hub.id == b.input && (hub.kind == Kind::Ads1115 || hub.kind == Kind::AnalogMux)) found = true;
       }
       if (!found) {
-        err = "„" + b.name + "“ nemá platný analogový vstup.";
+        err = L("„", "“") + b.name + L("“ nemá platný analogový vstup.", "” has no valid analog input.");
         return false;
       }
     }
@@ -1261,7 +1262,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (bus.id == b.busId && (bus.kind == Kind::I2cBus || bus.kind == Kind::OneWireBus || bus.kind == Kind::SpiBus)) found = true;
       }
       if (!found) {
-        err = "„" + b.name + "“ nemá platnou sběrnici.";
+        err = L("„", "“") + b.name + L("“ nemá platnou sběrnici.", "” has no valid bus.");
         return false;
       }
     }

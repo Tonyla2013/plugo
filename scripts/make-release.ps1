@@ -27,83 +27,91 @@ $boards = @(
   @{ env = "esp32c3"; chip = "ESP32-C3"; boot = "0x0";    noota = "partitions_4mb_noota.csv"; fsKB = 2112; ble = "esp32c3ble"; bleFsKB = 1472 }
 )
 
-$oldBake = $env:ESP_OS_BAKE
-$env:ESP_OS_BAKE = "default"
-Push-Location $firmware
-# varování kompilátoru jdou na stderr — ve Windows PowerShell 5.1 by je "Stop" bral jako chybu
-$ErrorActionPreference = "Continue"
-try {
-  foreach ($b in $boards) {
-    & $pio run -e $b.env
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    if ($b.ble) {
-      & $pio run -e $b.ble
+# v3.5: firmware v češtině (firmware/<čip>) i angličtině (firmware/en/<čip>, PLUGO_LANG=en):
+# jazyk stránky, portálu Wi‑Fi i hlášek se volí při sestavení — instalátor /en/ bere ten anglický.
+foreach ($lang in @("cs", "en")) {
+  $langDests = @($dests | ForEach-Object { if ($lang -eq "cs") { $_ } else { Join-Path $_ $lang } })
+  $oldBake = $env:ESP_OS_BAKE
+  $env:ESP_OS_BAKE = "default"
+  $env:PLUGO_LANG = $lang
+  Push-Location $firmware
+  # varování kompilátoru jdou na stderr — ve Windows PowerShell 5.1 by je "Stop" bral jako chybu
+  $ErrorActionPreference = "Continue"
+  try {
+    foreach ($b in $boards) {
+      & $pio run -e $b.env
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if ($b.ble) {
+        & $pio run -e $b.ble
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      }
     }
+  } finally {
+    Pop-Location
+    $env:ESP_OS_BAKE = $oldBake
+    Remove-Item Env:PLUGO_LANG -ErrorAction SilentlyContinue
+    $ErrorActionPreference = "Stop"
   }
-} finally {
-  Pop-Location
-  $env:ESP_OS_BAKE = $oldBake
-  $ErrorActionPreference = "Stop"
-}
-if (-not (Test-Path $bootApp)) { Write-Error "Chybí $bootApp" }
+  if (-not (Test-Path $bootApp)) { Write-Error "Chybí $bootApp" }
 
-$builds = @()
-foreach ($b in $boards) {
-  $build = Join-Path $firmware (".pio\build\" + $b.env)
-  foreach ($dest in $dests) {
-    $out = Join-Path $dest $b.env
-    New-Item -ItemType Directory -Force -Path $out | Out-Null
-    foreach ($name in @("bootloader.bin", "partitions.bin", "firmware.bin")) {
-      $src = Join-Path $build $name
-      if (-not (Test-Path $src)) { Write-Error "Chybí $src — sestavení $($b.env) selhalo." }
-      Copy-Item -Force $src (Join-Path $out $name)
+  $builds = @()
+  foreach ($b in $boards) {
+    $build = Join-Path $firmware (".pio\build\" + $b.env)
+    foreach ($dest in $langDests) {
+      $out = Join-Path $dest $b.env
+      New-Item -ItemType Directory -Force -Path $out | Out-Null
+      foreach ($name in @("bootloader.bin", "partitions.bin", "firmware.bin")) {
+        $src = Join-Path $build $name
+        if (-not (Test-Path $src)) { Write-Error "Chybí $src — sestavení $($b.env) selhalo." }
+        Copy-Item -Force $src (Join-Path $out $name)
+      }
+      Copy-Item -Force $bootApp (Join-Path $out "boot_app0.bin")
+      & py -3 $genPart -q (Join-Path $firmware $b.noota) (Join-Path $out "partitions_noota.bin")
+      if ($LASTEXITCODE -ne 0) { Write-Error "Rozdělení $($b.noota) nejde vytvořit." }
+      if ($b.ble) {
+        $bleBuild = Join-Path $firmware (".pio\build\" + $b.ble)
+        Copy-Item -Force (Join-Path $bleBuild "firmware.bin") (Join-Path $out "firmware_ble.bin")
+        Copy-Item -Force (Join-Path $bleBuild "partitions.bin") (Join-Path $out "partitions_ble.bin")
+      }
     }
-    Copy-Item -Force $bootApp (Join-Path $out "boot_app0.bin")
-    & py -3 $genPart -q (Join-Path $firmware $b.noota) (Join-Path $out "partitions_noota.bin")
-    if ($LASTEXITCODE -ne 0) { Write-Error "Rozdělení $($b.noota) nejde vytvořit." }
+    $builds += [ordered]@{
+      chipFamily = $b.chip
+      parts = @(
+        [ordered]@{ path = "$($b.env)/bootloader.bin"; offset = [Convert]::ToInt32($b.boot, 16) },
+        [ordered]@{ path = "$($b.env)/partitions.bin"; offset = 0x8000 },
+        [ordered]@{ path = "$($b.env)/boot_app0.bin"; offset = 0xe000 },
+        [ordered]@{ path = "$($b.env)/firmware.bin"; offset = 0x10000 }
+      )
+      # instalátor na nomix.cz: při volbě „víc místa“ nahraje místo partitions.bin tohle
+      noOta = [ordered]@{ path = "$($b.env)/partitions_noota.bin"; offset = 0x8000; fsKB = $b.fsKB }
+    }
+    # instalátor na nomix.cz: při volbě „S Bluetooth“ nahraje tenhle firmware a rozdělení
     if ($b.ble) {
-      $bleBuild = Join-Path $firmware (".pio\build\" + $b.ble)
-      Copy-Item -Force (Join-Path $bleBuild "firmware.bin") (Join-Path $out "firmware_ble.bin")
-      Copy-Item -Force (Join-Path $bleBuild "partitions.bin") (Join-Path $out "partitions_ble.bin")
+      $builds[-1].ble = [ordered]@{
+        firmware = [ordered]@{ path = "$($b.env)/firmware_ble.bin"; offset = 0x10000 }
+        partitions = [ordered]@{ path = "$($b.env)/partitions_ble.bin"; offset = 0x8000 }
+        fsKB = $b.bleFsKB
+      }
     }
   }
-  $builds += [ordered]@{
-    chipFamily = $b.chip
-    parts = @(
-      [ordered]@{ path = "$($b.env)/bootloader.bin"; offset = [Convert]::ToInt32($b.boot, 16) },
-      [ordered]@{ path = "$($b.env)/partitions.bin"; offset = 0x8000 },
-      [ordered]@{ path = "$($b.env)/boot_app0.bin"; offset = 0xe000 },
-      [ordered]@{ path = "$($b.env)/firmware.bin"; offset = 0x10000 }
-    )
-    # instalátor na nomix.cz: při volbě „víc místa“ nahraje místo partitions.bin tohle
-    noOta = [ordered]@{ path = "$($b.env)/partitions_noota.bin"; offset = 0x8000; fsKB = $b.fsKB }
-  }
-  # instalátor na nomix.cz: při volbě „S Bluetooth“ nahraje tenhle firmware a rozdělení
-  if ($b.ble) {
-    $builds[-1].ble = [ordered]@{
-      firmware = [ordered]@{ path = "$($b.env)/firmware_ble.bin"; offset = 0x10000 }
-      partitions = [ordered]@{ path = "$($b.env)/partitions_ble.bin"; offset = 0x8000 }
-      fsKB = $b.bleFsKB
-    }
-  }
-}
 
-$version = "1.0.0"
-$appH = Join-Path $firmware "src\app.h"
-if (Test-Path $appH) {
-  $txt = Get-Content -Raw $appH
-  if ($txt -match '#define ESP_OS_VERSION "([^"]+)"') { $version = $Matches[1] }
-}
+  $version = "1.0.0"
+  $appH = Join-Path $firmware "src\app.h"
+  if (Test-Path $appH) {
+    $txt = Get-Content -Raw $appH
+    if ($txt -match '#define ESP_OS_VERSION "([^"]+)"') { $version = $Matches[1] }
+  }
 
-$manifest = [ordered]@{
-  name = "Plugo"
-  version = $version
-  new_install_prompt_erase = $true
-  builds = $builds
+  $manifest = [ordered]@{
+    name = "Plugo"
+    version = $version
+    new_install_prompt_erase = $true
+    builds = $builds
+  }
+  $json = $manifest | ConvertTo-Json -Depth 6
+  foreach ($dest in $langDests) {
+    [IO.File]::WriteAllText((Join-Path $dest "manifest.json"), $json, (New-Object System.Text.UTF8Encoding($false)))
+  }
+  Write-Host "Release $version ($lang)"
 }
-$json = $manifest | ConvertTo-Json -Depth 6
-foreach ($dest in $dests) {
-  [IO.File]::WriteAllText((Join-Path $dest "manifest.json"), $json, (New-Object System.Text.UTF8Encoding($false)))
-}
-Write-Host "Release $version ($($boards.Count) čipy) -> $($dests -join ', ')"
+Write-Host "Release $version ($($boards.Count) čipy, cs + en) -> $($dests -join ', ')"

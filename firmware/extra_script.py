@@ -4,6 +4,14 @@ from pathlib import Path
 root = Path(env["PROJECT_DIR"])
 repo = root.parent
 
+import os
+# Jazyk firmwaru: PLUGO_LANG=en → anglická stránka, portál i hlášky (lang.h). Výchozí čeština.
+LANG = os.environ.get("PLUGO_LANG", "cs").strip().lower() or "cs"
+if LANG not in ("cs", "en"):
+    raise SystemExit("PLUGO_LANG musi byt cs nebo en")
+if LANG == "en":
+    env.Append(CPPDEFINES=["PLUGO_LANG_EN"])
+
 
 def strip_export(text):
     lines = []
@@ -30,7 +38,7 @@ def write_page():
     if node:
         try:
             page = subprocess.run(
-                [node, str(repo / "shared" / "page-build.mjs"), "--mode", "device", "--variant", variant],
+                [node, str(repo / "shared" / "page-build.mjs"), "--mode", "device", "--variant", variant, "--lang", LANG],
                 check=True, capture_output=True, cwd=str(repo),
             ).stdout.decode("utf-8")
         except Exception as e:
@@ -39,6 +47,8 @@ def write_page():
     else:
         print("ESP OS page: Node.js nenalezen, pouziji plnou verzi")
     if page is None:
+        if LANG != "cs":
+            raise SystemExit("Anglicky firmware potrebuje Node.js (preklad stranky)")
         variant = "full"
         page = html.replace("/*__LOGIC__*/", strip_export(logic), 1).replace("__ESP_OS_MODE__", "device", 1).replace("__PLUGO_LANG__", "cs", 1)
     if ")HTML" in page:
@@ -57,7 +67,31 @@ def write_page():
         "static const size_t INDEX_HTML_GZ_LEN = " + str(len(gz)) + ";\n",
         encoding="utf-8",
     )
-    print("ESP OS page (" + variant + ")", len(raw), "B, gzip", len(gz), "B")
+    print("ESP OS page (" + variant + ", " + LANG + ")", len(raw), "B, gzip", len(gz), "B")
+
+
+def write_portal():
+    import subprocess, shutil
+    html = None
+    node = shutil.which("node")
+    if node:
+        try:
+            html = subprocess.run(
+                [node, str(repo / "shared" / "page-build.mjs"), "--portal", "--lang", LANG],
+                check=True, capture_output=True, cwd=str(repo),
+            ).stdout.decode("utf-8")
+        except Exception as e:
+            print("ESP OS portal: page-build.mjs selhal (" + str(e) + ")")
+    if html is None:
+        if LANG != "cs":
+            raise SystemExit("Anglicky firmware potrebuje Node.js (preklad portalu)")
+        html = (root / "web" / "portal.html").read_text(encoding="utf-8")
+    if ")PORTAL" in html:
+        raise SystemExit("portal.html obsahuje oddelovac )PORTAL")
+    (root / "src" / "portal_page.h").write_text(
+        "#pragma once\n#include <pgmspace.h>\nstatic const char PORTAL_HTML[] PROGMEM = R\"PORTAL(" + html + ")PORTAL\";\n",
+        encoding="utf-8",
+    )
 
 
 def write_bake():
@@ -66,7 +100,6 @@ def write_bake():
     default = repo / "shared" / "default.json"
     # ESP_OS_BAKE=default: veřejné sestavení (make-release, instalace z webu) — jen výchozí
     # návrh, nikdy vlastní Wi‑Fi heslo z baked.json / project.json.
-    import os
     if os.environ.get("ESP_OS_BAKE") == "default":
         src = default
     else:
@@ -82,4 +115,5 @@ def write_bake():
 
 
 write_page()
+write_portal()
 write_bake()

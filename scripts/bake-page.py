@@ -27,3 +27,10 @@ out.write_text(
     encoding="utf-8",
 )
 print("web_page.h", len(raw), "bytes, gzip", len(gz))
+# stránka pro připojení k Wi‑Fi (česky; anglickou sestaví extra_script.py s PLUGO_LANG=en)
+portal = (root / "web" / "portal.html").read_text(encoding="utf-8")
+(root / "src" / "portal_page.h").write_text(
+    "#pragma once\n#include <pgmspace.h>\nstatic const char PORTAL_HTML[] PROGMEM = R\"PORTAL(" + portal + ")PORTAL\";\n",
+    encoding="utf-8",
+)
+print("portal_page.h", len(portal), "bytes")

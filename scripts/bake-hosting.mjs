@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { assemble } from "../shared/page-build.mjs";
+import { assemble, installPage } from "../shared/page-build.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = path.join(root, "Hosting", "plugo");
@@ -93,6 +93,7 @@ fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, "index.html"), html, "utf8");
 fs.mkdirSync(path.join(outDir, "en"), { recursive: true });
 fs.writeFileSync(path.join(outDir, "en", "index.html"), htmlEn, "utf8");
+fs.writeFileSync(path.join(outDir, "en", "install.html"), installPage("en"), "utf8");
 fs.writeFileSync(
   path.join(root, "Hosting", "README.txt"),
   [

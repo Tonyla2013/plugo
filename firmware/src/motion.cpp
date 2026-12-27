@@ -1,4 +1,5 @@
 #include "motion.h"
+#include "lang.h"
 
 #include "config.h"
 #include "board.h"
@@ -453,17 +454,17 @@ bool motionMoving(const String &id) {
 bool motionCommand(const String &id, const String &cmd, float value, String &err) {
   Block *b = blockMut(id);
   if (!b) {
-    err = "Neznámý prvek.";
+    err = L("Neznámý prvek.", "Unknown part.");
     return false;
   }
   if (b->kind == Kind::DigitalOut && cmd == "pulse") {
     if (b->pulseMs <= 0) {
-      err = "Spínač není nastavený na impulz.";
+      err = L("Spínač není nastavený na impulz.", "The switch isn't set to pulse.");
       return false;
     }
     PulseMem *p = pulseOf(b->id, true);
     if (!p) {
-      err = "Moc impulzních spínačů najednou.";
+      err = L("Moc impulzních spínačů najednou.", "Too many pulse switches at once.");
       return false;
     }
     pulseStart(*p, b->pulseMs, millis());
@@ -471,7 +472,7 @@ bool motionCommand(const String &id, const String &cmd, float value, String &err
   }
   if (b->kind == Kind::Buzzer && (cmd == "beep" || cmd == "pulse")) {
     if (!buzzTest(b->id)) {
-      err = "Moc bzučáků najednou.";
+      err = L("Moc bzučáků najednou.", "Too many buzzers at once.");
       return false;
     }
     return true;
@@ -479,7 +480,7 @@ bool motionCommand(const String &id, const String &cmd, float value, String &err
   if (isMotionKind(b->kind)) {
     MotionMem *m = memOf(b->id, true);
     if (!m) {
-      err = "Moc pohyblivých prvků.";
+      err = L("Moc pohyblivých prvků.", "Too many moving parts.");
       return false;
     }
     if (cmd == "goto" || cmd == "open" || cmd == "close") {
@@ -516,7 +517,7 @@ bool motionCommand(const String &id, const String &cmd, float value, String &err
       return true;
     }
   }
-  err = "Tenhle prvek příkaz nezná.";
+  err = L("Tenhle prvek příkaz nezná.", "This part doesn't know that command.");
   return false;
 }
 
@@ -947,14 +948,14 @@ bool stepMoving(const String &id) {
 bool stepCommand(Block &b, MotionMem &m, const String &cmd, String &err) {
   StepMem *s = stepOf(b.id);
   if (!s || s->slot < 0) {
-    err = "Krokový motor není připojený (STEP a DIR).";
+    err = L("Krokový motor není připojený (STEP a DIR).", "The stepper motor isn't connected (STEP and DIR).");
     return false;
   }
   StepIsr &q = sisr[s->slot];
   int32_t total = b.stepCount > 0 ? b.stepCount : 1;
   if (cmd == "home") {
     if (b.pin4 < 0) {
-      err = "Bez koncového spínače nejde najet na nulu — použij „Tady je nula“.";
+      err = L("Bez koncového spínače nejde najet na nulu — použij „Tady je nula“.", "Without a limit switch it can't home to zero — use “Zero is here”.");
       return false;
     }
     s->homing = 1;
@@ -987,6 +988,6 @@ bool stepCommand(Block &b, MotionMem &m, const String &cmd, String &err) {
     requestSave();
     return true;
   }
-  err = "Tenhle prvek příkaz nezná.";
+  err = L("Tenhle prvek příkaz nezná.", "This part doesn't know that command.");
   return false;
 }

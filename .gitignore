@@ -17,6 +17,7 @@ firmware/.pio/
 # Generated / baked firmware assets (source is firmware/web + shared)
 firmware/src/web_page.h
 firmware/src/baked_config.h
+firmware/src/portal_page.h
 firmware/baked.json
 shared/.page-check.js
 shared/_bake-check.js

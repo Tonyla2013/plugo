@@ -7081,7 +7081,7 @@ async function runDiscover() {
   try {
     const res = await fetch("/api/i2c-scan?sda=" + sda + "&scl=" + scl, { cache: "no-store" });
     const data = await res.json();
-    ui.discover = data.error ? { error: data.error === "Piny jsou obsazené jiným prvkem." ? "GPIO " + sda + " / " + scl + " už používá jiný prvek. Přidej nejdřív I²C čidlo ručně, pak hledej znovu." : data.error } : { result: data };
+    ui.discover = data.error ? { error: data.code === "pins_busy" || data.error === "Piny jsou obsazené jiným prvkem." ? "GPIO " + sda + " / " + scl + " už používá jiný prvek. Přidej nejdřív I²C čidlo ručně, pak hledej znovu." : data.error } : { result: data };
   } catch (e) {
     ui.discover = { error: "Deska neodpovídá. Je zapnutá a jsi s ní na stejné Wi-Fi?" };
   }

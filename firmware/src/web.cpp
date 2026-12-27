@@ -18,6 +18,8 @@
 #include "mqtt.h"
 #include "net.h"
 #include "web_page.h"
+#include "portal_page.h"
+#include "lang.h"
 #include "journal.h"
 #include "sensors.h"
 #include "notify.h"
@@ -47,143 +49,7 @@ static void redirectHome() {
   server.send(302, "text/plain", "");
 }
 
-static const char PORTAL_HTML[] PROGMEM = R"PORTAL(<!DOCTYPE html>
-<html lang="cs">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>Plugo — Wi-Fi</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;font-family:"Barlow","Segoe UI",system-ui,sans-serif;font-size:15px;background:#141414;color:#E8E6E1;line-height:1.45}
-header{background:#0C0C0C;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
-.brand{font-family:"Barlow Condensed","Roboto Condensed","Arial Narrow",sans-serif;font-weight:600;font-size:20px;letter-spacing:.08em;text-transform:uppercase}
-header a{color:#A3A19B;font-size:13px;text-transform:uppercase;letter-spacing:.1em;text-decoration:none;font-weight:600}
-main{max-width:460px;margin:0 auto;padding:16px 16px 48px}
-h1{font-size:20px;margin:6px 0}
-h2{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:#A3A19B;font-weight:600;margin:18px 0 8px}
-p,.muted{color:#A3A19B;margin:0 0 10px}
-.panel{background:#1C1C1B;border:1px solid #262625;border-radius:4px;padding:14px;margin:12px 0}
-label{display:block;margin:10px 0;color:#A3A19B;font-size:13px}
-input,button{width:100%;font:inherit;color:inherit;background:#1E1E1D;border:1px solid #3A3A38;border-radius:3px;padding:12px;min-height:46px}
-input:focus,button:focus-visible{outline:2px solid #FFB547;outline-offset:1px}
-button{background:#2A2A28;border-color:#2A2A28;font-weight:600;cursor:pointer}
-button.primary{background:#FFB547;border-color:#FFB547;color:#1c1408;margin-top:6px}
-button:disabled{opacity:.5}
-.pw{display:flex;gap:6px}.pw input{flex:1}.pw button{width:auto;flex:none;padding:0 14px}
-.nets{display:flex;flex-direction:column;gap:6px}
-.net{display:flex;align-items:center;gap:10px;text-align:left;font-weight:500}
-.net.on{box-shadow:inset 3px 0 0 #FFB547;color:#FFB547}
-.net .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px}
-.bars i{width:4px;background:#3A3A38;display:block}
-.bars i.f{background:#7DD3A0}
-.st{padding:10px 12px;border-radius:3px;border-left:3px solid #FFB547;background:rgba(255,181,71,.08);margin:10px 0}
-.st.ok{border-color:#7DD3A0;background:rgba(125,211,160,.1)}
-.st.bad{border-color:#d9534f;background:#3a1717;color:#ffc9c7}
-.st a{color:#FFB547;font-weight:600}
-details summary{cursor:pointer;color:#A3A19B;margin:12px 0 4px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
-</style>
-</head>
-<body>
-<header><span class="brand">Plugo</span><a href="/">Plocha</a></header>
-<main>
-<h1>Připojit k Wi-Fi</h1>
-<p>Vyber domácí síť a zadej heslo. Deska si nastavení zapamatuje.</p>
-<div id="now"></div>
-<h2>Sítě v okolí</h2>
-<div class="nets" id="nets"><p class="muted">Hledám sítě…</p></div>
-<button type="button" id="scan" style="margin-top:8px">Hledat znovu</button>
-<div class="panel">
-<label>Název sítě<input id="ssid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-<label>Heslo<span class="pw"><input id="pass" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" id="eye" aria-label="Ukázat heslo">👁</button></span></label>
-<details id="adv"><summary>Pevná IP adresa (nepovinné)</summary>
-<p class="muted">Bez ní dostane deska adresu od routeru sama.</p>
-<div class="grid">
-<label>IP desky<input id="ip" inputmode="decimal" placeholder="192.168.1.50" maxlength="15" autocomplete="off"></label>
-<label>Brána<input id="gw" inputmode="decimal" placeholder="192.168.1.1" maxlength="15" autocomplete="off"></label>
-<label>Maska<input id="mask" inputmode="decimal" placeholder="255.255.255.0" maxlength="15" autocomplete="off"></label>
-<label>DNS<input id="dns" inputmode="decimal" placeholder="192.168.1.1" maxlength="15" autocomplete="off"></label>
-</div></details>
-<button class="primary" type="button" id="go">Připojit</button>
-</div>
-<div id="msg"></div>
-</main>
-<script>
-const $ = (id) => document.getElementById(id);
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const ipOk = (v) => /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(v) && v.split(".").every((n) => +n <= 255);
-function say(cls, html) { $("msg").innerHTML = html ? '<div class="st ' + cls + '">' + html + "</div>" : ""; }
-function bars(rssi) { const n = rssi > -55 ? 4 : rssi > -67 ? 3 : rssi > -78 ? 2 : 1; let h = ""; for (let i = 1; i <= 4; i++) h += '<i class="' + (i <= n ? "f" : "") + '" style="height:' + (i * 3 + 2) + 'px"></i>'; return '<span class="bars">' + h + "</span>"; }
-function links(ip) { return '<a href="http://' + ip + '/">http://' + ip + '</a> nebo <a href="http://plugo.local/">plugo.local</a>'; }
-async function state() { try { return await fetch("/api/state", { cache: "no-store" }).then((r) => r.json()); } catch (e) { return null; } }
-async function showNow() {
-  const s = await state();
-  if (!s) return;
-  if (s.sta) $("now").innerHTML = '<div class="st ok">Deska je připojená k síti <b>' + esc(s.wifiSsid || "") + "</b>. Ve stejné síti ji najdeš na " + links(s.staIp) + ".</div>";
-  else if (s.wifiSsid) $("now").innerHTML = '<div class="st">Deska se zkouší připojit k síti <b>' + esc(s.wifiSsid) + "</b>, zatím se to nedaří.</div>";
-  if (s.wifiSsid && !$("ssid").value) $("ssid").value = s.wifiSsid;
-}
-async function loadNets() {
-  $("scan").disabled = true;
-  $("nets").innerHTML = '<p class="muted">Hledám sítě… (spojení s deskou může na pár sekund vypadnout)</p>';
-  let data = { scanning: true, networks: [] };
-  for (let i = 0; i < 15; i++) {
-    try { data = await fetch("/api/scan", { cache: "no-store" }).then((r) => r.json()); } catch (e) {}
-    if (!data.scanning) break;
-    await new Promise((r) => setTimeout(r, 800));
-  }
-  const best = {};
-  for (const n of data.networks || []) if (n.ssid && (!best[n.ssid] || best[n.ssid].rssi < n.rssi)) best[n.ssid] = n;
-  const list = Object.values(best).sort((a, b) => b.rssi - a.rssi);
-  $("nets").innerHTML = list.length ? "" : '<p class="muted">Žádná síť se nenašla. Zkus Hledat znovu, nebo napiš název ručně.</p>';
-  for (const n of list) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "net" + (n.ssid === $("ssid").value ? " on" : "");
-    b.innerHTML = '<span class="n">' + esc(n.ssid) + "</span>" + (n.open ? "" : "🔒") + bars(n.rssi);
-    b.onclick = () => {
-      $("ssid").value = n.ssid;
-      document.querySelectorAll(".net").forEach((x) => x.classList.toggle("on", x === b));
-      if (n.open) $("pass").value = ""; else $("pass").focus();
-    };
-    $("nets").appendChild(b);
-  }
-  $("scan").disabled = false;
-}
-$("scan").onclick = loadNets;
-$("eye").onclick = () => { const p = $("pass"); p.type = p.type === "password" ? "text" : "password"; };
-$("go").onclick = async () => {
-  const name = $("ssid").value.trim();
-  if (!name) { say("bad", "Vyber síť nebo napiš její název."); return; }
-  const body = { ssid: name, password: $("pass").value, static: false };
-  if ($("adv").open && $("ip").value.trim()) {
-    for (const id of ["ip", "gw", "mask"]) if (!ipOk($(id).value.trim())) { say("bad", "Adresa v poli „" + $(id).parentNode.firstChild.textContent + "“ není ve tvaru 192.168.1.50."); $(id).focus(); return; }
-    if ($("dns").value.trim() && !ipOk($("dns").value.trim())) { say("bad", "DNS není ve tvaru 192.168.1.1."); return; }
-    Object.assign(body, { static: true, ip: $("ip").value.trim(), gateway: $("gw").value.trim(), mask: $("mask").value.trim(), dns: $("dns").value.trim() });
-  }
-  $("go").disabled = true;
-  say("", "Připojuji k síti <b>" + esc(name) + "</b>…");
-  try { await fetch("/api/wifi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch (e) {}
-  for (let i = 0; i < 25; i++) {
-    await new Promise((r) => setTimeout(r, 1000));
-    const s = await state();
-    if (s && s.sta) {
-      say("ok", "Připojeno ✔ Deska má v síti <b>" + esc(name) + "</b> adresu <b>" + esc(s.staIp) + "</b>.<br>Přepni telefon zpátky na domácí Wi-Fi a otevři " + links(s.staIp) + ".");
-      $("go").disabled = false;
-      showNow();
-      return;
-    }
-  }
-  say("bad", "K síti <b>" + esc(name) + "</b> se deska nepřipojila. Zkontroluj heslo (záleží na velkých a malých písmenech) a že je to síť 2,4 GHz — ESP32 5 GHz neumí.");
-  $("go").disabled = false;
-};
-showNow().then(loadNets);
-</script>
-</body>
-</html>)PORTAL";
+// stránka pro připojení k Wi‑Fi: firmware/web/portal.html → portal_page.h (extra_script.py)
 
 static void handlePortal() {
   server.sendHeader("Cache-Control", "no-store");
@@ -200,15 +66,15 @@ static void redirectPortal() {
 static bool readBody(JsonDocument &doc, String &err) {
   String body = server.arg("plain");
   if (body.length() == 0) {
-    err = "Prázdný požadavek.";
+    err = L("Prázdný požadavek.", "Empty request.");
     return false;
   }
   if (body.length() > 65536) {
-    err = "Požadavek je příliš velký.";
+    err = L("Požadavek je příliš velký.", "The request is too large.");
     return false;
   }
   if (deserializeJson(doc, body)) {
-    err = "JSON nejde přečíst.";
+    err = L("JSON nejde přečíst.", "Can't read the JSON.");
     return false;
   }
   return true;
@@ -232,7 +98,7 @@ static void handleConfigPost() {
   String body = server.arg("plain");
   Serial.printf("config %u B\n", (unsigned)body.length());
   if (body.length() == 0 || body.length() > 65536) {
-    sendJson(400, "{\"ok\":false,\"error\":\"Prázdné nebo velké nastavení.\"}");
+    sendJson(400, L("{\"ok\":false,\"error\":\"Prázdné nebo velké nastavení.\"}", "{\"ok\":false,\"error\":\"The settings are empty or too large.\"}"));
     return;
   }
   // Málo RAM (Bluetooth zabírá ~50 kB)? Uvolni ho; bleSensorsLoop ho za sekundu zase zapne.
@@ -253,7 +119,7 @@ static void handleConfigPost() {
   engineNoteConfig();
   mqttOnConfig();
   requestSave();
-  journalPush("config", "Ulozeno");
+  journalPush("config", L("Ulozeno", "Saved"));
   wsBroadcastJournal();
   sendJson(200, "{\"ok\":true}");
 }
@@ -319,7 +185,7 @@ static void handleLogCsv() {
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/csv; charset=utf-8", "");
   CsvCtx ctx;
-  ctx.buf = String("\xEF\xBB\xBF") + "čas;" + b->name + "\r\n";
+  ctx.buf = String("\xEF\xBB\xBF") + L("čas;", "time;") + b->name + "\r\n";
   datalogEach(id, csvRow, &ctx);
   if (ctx.buf.length()) server.sendContent(ctx.buf);
   server.sendContent("");
@@ -378,13 +244,13 @@ static void handleTime() {
   JsonDocument doc;
   String err;
   if (!readBody(doc, err)) {
-    sendJson(400, "{\"ok\":false,\"error\":\"Cas nejde precist.\"}");
+    sendJson(400, L("{\"ok\":false,\"error\":\"Cas nejde precist.\"}", "{\"ok\":false,\"error\":\"Can't read the time.\"}"));
     return;
   }
   const char *source = doc["source"] | "";
   if (!strcmp(source, "ntp")) {
     if (!engineUseNetworkTime()) {
-      sendJson(400, "{\"ok\":false,\"error\":\"Čas ze sítě ještě není.\"}");
+      sendJson(400, L("{\"ok\":false,\"error\":\"Čas ze sítě ještě není.\"}", "{\"ok\":false,\"error\":\"No network time yet.\"}"));
       return;
     }
   } else {
@@ -414,7 +280,7 @@ static void handlePwmSim() {
   JsonDocument doc;
   String err;
   if (!readBody(doc, err)) {
-    sendJson(400, "{\"ok\":false,\"error\":\"Pozadavek nejde precist.\"}");
+    sendJson(400, L("{\"ok\":false,\"error\":\"Pozadavek nejde precist.\"}", "{\"ok\":false,\"error\":\"Can't read the request.\"}"));
     return;
   }
   if (doc["stop"] | false) {
@@ -436,7 +302,7 @@ static void handlePwmSim() {
     }
   }
   if (!idCount) {
-    sendJson(400, "{\"ok\":false,\"error\":\"Vyberte alespon jeden kanal.\"}");
+    sendJson(400, L("{\"ok\":false,\"error\":\"Vyberte alespon jeden kanal.\"}", "{\"ok\":false,\"error\":\"Pick at least one channel.\"}"));
     return;
   }
   engineStartPwmSim(ids, idCount, seconds * 1000UL);
@@ -459,7 +325,7 @@ static void handleI2cScan() {
     if ((b.kind == Kind::Sensor && sensorIsI2c(b.source)) || b.kind == Kind::Display || b.kind == Kind::I2cExpander || b.kind == Kind::I2cBus || b.kind == Kind::Ads1115) busSet = true;
   }
   if (!busSet && (!pinFree(sda) || !pinFree(scl))) {
-    sendJson(409, "{\"error\":\"Piny jsou obsazené jiným prvkem.\"}");
+    sendJson(409, L("{\"error\":\"Piny jsou obsazené jiným prvkem.\"}", "{\"code\":\"pins_busy\",\"error\":\"The pins are used by another part.\"}"));
     return;
   }
   uint8_t found[32];
@@ -470,7 +336,7 @@ static void handleI2cScan() {
   doc["scl"] = usedScl;
   JsonArray arr = doc["found"].to<JsonArray>();
   for (int i = 0; i < n; i++) arr.add(found[i]);
-  if (n < 0) doc["error"] = "Neplatné piny.";
+  if (n < 0) doc["error"] = L("Neplatné piny.", "Invalid pins.");
   String out;
   serializeJson(doc, out);
   sendJson(200, out);
@@ -482,14 +348,14 @@ static void handleNotifyTest() {
   for (auto &b : gCfg.blocks) {
     if (b.id != id || b.kind != Kind::Notify) continue;
     if (!netConnected()) {
-      sendJson(409, "{\"error\":\"Deska není připojená k internetu (Wi-Fi).\"}");
+      sendJson(409, L("{\"error\":\"Deska není připojená k internetu (Wi-Fi).\"}", "{\"error\":\"The board isn't connected to the internet (Wi-Fi).\"}"));
       return;
     }
-    bool ok = notifySendNow(b, "Zkušební zpráva z Plugo — funguje to! 🎉");
-    sendJson(ok ? 200 : 400, ok ? "{\"ok\":true}" : "{\"error\":\"Chybí téma / chat id / token.\"}");
+    bool ok = notifySendNow(b, L("Zkušební zpráva z Plugo — funguje to! 🎉", "Test message from Plugo — it works! 🎉"));
+    sendJson(ok ? 200 : 400, ok ? "{\"ok\":true}" : L("{\"error\":\"Chybí téma / chat id / token.\"}", "{\"error\":\"Topic / chat id / token is missing.\"}"));
     return;
   }
-  sendJson(404, "{\"error\":\"Neznámá karta.\"}");
+  sendJson(404, L("{\"error\":\"Neznámá karta.\"}", "{\"error\":\"Unknown card.\"}"));
 }
 
 // v3.1: příkaz pro výstup — cvaknutí, najetí na nulu, stop… (?id=&cmd=&value=)
@@ -563,7 +429,7 @@ static void handleReset() {
 
 static void handleOtaDone() {
   if (!boardHasOtaSlot()) {
-    sendJson(409, "{\"ok\":false,\"error\":\"Deska je nahraná s rozdělením „víc místa“ (bez zálohy programu), takže aktualizace přes Wi‑Fi nejde. Nahraj nový firmware přes USB na stránce Nahrát do desky.\"}");
+    sendJson(409, L("{\"ok\":false,\"error\":\"Deska je nahraná s rozdělením „víc místa“ (bez zálohy programu), takže aktualizace přes Wi‑Fi nejde. Nahraj nový firmware přes USB na stránce Nahrát do desky.\"}", "{\"ok\":false,\"error\":\"The board was uploaded with the “more space” layout (no program backup), so updating over Wi‑Fi isn't possible. Upload new firmware over USB on the Upload to the board page.\"}"));
     return;
   }
   bool ok = !Update.hasError();
@@ -632,7 +498,7 @@ void webBegin() {
       return;
     }
     if (server.uri().startsWith("/api")) {
-      sendJson(404, "{\"ok\":false,\"error\":\"Nenalezeno.\"}");
+      sendJson(404, L("{\"ok\":false,\"error\":\"Nenalezeno.\"}", "{\"ok\":false,\"error\":\"Not found.\"}"));
       return;
     }
     redirectHome();
