@@ -384,4 +384,25 @@ assert.equal(applyPwmGroupSchedulePreset(aqua, "g", "poledne"), "");
 assert.ok(aqua.blocks[0].points.some((p) => p.v === 100));
 assert.equal(validate(aqua), "");
 
+// běžící časovač automatizace: karta automatizace i karta, kterou nastavuje, vidí, kolik zbývá
+{
+  const cfg = { blocks: [
+    { id: "sw", kind: "digital_out", name: "Tlačítko", pin: 4, on: true, manual: true },
+    { id: "lamp", kind: "digital_out", name: "Lampa", pin: 5, on: false },
+    { id: "r1", kind: "rule", name: "Zpožděné světlo", graph: { nodes: [
+      { id: "c", kind: "cond", cardId: "sw", op: "on" },
+      { id: "g", kind: "gate", join: "ton", value: 10 },
+      { id: "a", kind: "act", cardId: "lamp", act: "on" }],
+    edges: [{ from: "c", to: "g" }, { from: "g", to: "a" }] } }] };
+  const mem = {};
+  let out = evaluate(cfg, 36000, 0, mem);
+  out = evaluate(cfg, 36003, 3, mem);
+  assert.deepEqual(out.r1.timer, { left: 7, total: 10, on: false, kind: "ton" });
+  assert.deepEqual(out.lamp.timer, { left: 7, total: 10, on: false, kind: "ton", rule: "r1" });
+  assert.equal(out.lamp.output, false);
+  out = evaluate(cfg, 36011, 11, mem);
+  assert.equal(out.r1.timer, undefined);
+  assert.equal(out.lamp.output, true);
+}
+
 console.log("logic ok");

@@ -2723,7 +2723,48 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
   motionSim(config, out, memory, simSeconds);
   pulseSim(config, out, memory, simSeconds);
   buzzSim(config, out, memory, simSeconds);
+  timerSim(config, out, memory, simSeconds);
   return out;
+}
+
+/** Běžící časovače (jako blockTimer v engine.cpp): automatizace dostane svůj nejkratší
+ *  zbývající, karta, kterou automatizace nastavuje, ten samý (s rule), spínač se samovypnutím
+ *  svůj odpočet. timer = { left, total, on, kind, rule? } v sekundách. */
+function timerSim(config, out, memory, simSeconds) {
+  if (!memory) return;
+  const now = Number(simSeconds) || 0;
+  const ruleTimers = {};
+  for (const key of Object.keys(memory)) {
+    const st = memory[key];
+    if (!st || typeof st !== "object" || !st.run || !(now - (st.runAt || 0) <= 3)) continue;
+    const parts = key.split(":");
+    if (parts.length < 3) continue;
+    const ruleId = parts[1];
+    const left = Math.max(0, st.run.end - now);
+    const cur = ruleTimers[ruleId];
+    if (cur && cur.left <= left) continue;
+    ruleTimers[ruleId] = { left: Math.ceil(left), total: Math.ceil(st.run.total), on: st.run.on, kind: parts[0] };
+  }
+  for (const b of config.blocks) {
+    const lv = out[b.id];
+    if (!lv) continue;
+    if (b.kind === "rule") {
+      if (ruleTimers[b.id]) lv.timer = { ...ruleTimers[b.id] };
+      continue;
+    }
+    if (lv.offIn != null && lv.output) {
+      lv.timer = { left: lv.offIn, total: clampAutoOffSec(b.autoOffSec), on: true, kind: "autooff" };
+      continue;
+    }
+    for (const r of config.blocks) {
+      if (r.kind !== "rule" || !ruleTimers[r.id]) continue;
+      const nodes = (r.graph && r.graph.nodes) || [];
+      if (!nodes.some((n) => n.kind === "act" && n.cardId === b.id)) continue;
+      const t = ruleTimers[r.id];
+      if (lv.timer && lv.timer.left <= t.left) continue;
+      lv.timer = { ...t, rule: r.id };
+    }
+  }
 }
 
 /** Náhled bzučáku: jednorázová melodie na náběžné hraně, poplach/trvale dokud automatizace platí. */
@@ -2869,6 +2910,10 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
   const key = join + ":" + rule.id + ":" + g.id;
   const st = memState(memory, key);
   const inp = bits.length ? bits[0] : null;
+  // běžící časovač (jako engine.cpp): kolik zbývá — ukáže se na kartě i displeji
+  st.run = null;
+  st.runAt = nowSec;
+  const run = (t0, s, on) => { st.run = { end: t0 + s, total: s, on: !!on }; };
 
   if (join === "toggle") {
     if (inp === null) return null;
@@ -2894,6 +2939,7 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
     if (!inp) { st.t0 = null; st.q = false; return false; }
     if (st.t0 == null) st.t0 = nowSec;
     st.q = (nowSec - st.t0) >= sec;
+    if (!st.q) run(st.t0, sec, false);
     return !!st.q;
   }
   if (join === "tof") {
@@ -2902,6 +2948,7 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
     if (st.q) {
       if (st.t0 == null) st.t0 = nowSec;
       if ((nowSec - st.t0) >= sec) { st.q = false; st.t0 = null; return false; }
+      run(st.t0, sec, true);
       return true;
     }
     return false;
@@ -2916,6 +2963,7 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
       st.q = true;
     }
     st.prev = !!inp;
+    if (st.t0 != null && st.q) run(st.t0, sec, true);
     return !!st.q;
   }
   if (join === "cycle") {
@@ -2927,6 +2975,7 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
       st.t0 = nowSec;
       st.phase = st.phase ? 0 : 1;
     }
+    run(st.t0, st.phase ? sec : sec2, !!st.phase);
     return !!st.phase;
   }
   if (join === "sched") {
@@ -2949,6 +2998,7 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
     if (inp === null) return null;
     if (!inp) { st.t0 = null; return false; }
     if (st.t0 == null) st.t0 = nowSec;
+    if ((nowSec - st.t0) < sec) run(st.t0, sec, false);
     return (nowSec - st.t0) >= sec;
   }
   if (join === "window" || join === "hyst") {
@@ -2973,6 +3023,7 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
     if (inp === null) return null;
     if (!inp) { st.t0 = null; return false; }
     if (st.t0 == null) st.t0 = nowSec;
+    if ((nowSec - st.t0) < sec) run(st.t0, sec, false);
     return (nowSec - st.t0) >= sec;
   }
   if (join === "ctu") {

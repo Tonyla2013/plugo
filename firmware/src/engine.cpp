@@ -1010,6 +1010,11 @@ struct Latch {
   uint8_t phase;
   float acc;
   uint32_t last;
+  // běžící časovač (ton/tof/tp/cycle/timeout) — kolik zbývá, ať to jde ukázat na kartě i displeji
+  uint32_t runEnd;    // millis(), kdy časovač doběhne (0 = neběží)
+  uint32_t runTotal;  // celá délka v ms
+  uint32_t runAt;     // kdy se uzel naposledy vyhodnotil (pravidlo, které už neběží, se neukazuje)
+  bool runOn;         // stav výstupu uzlu, dokud časovač běží (true = drží zapnuto, false = zapne až po doběhu)
 };
 // Na haldě, ne ve statické RAM — viz poznámka u ring v journal.cpp (ESP32-S2, jádro 3.x).
 static Latch (&latches)[48] = *new Latch[1][48]();
@@ -1026,12 +1031,91 @@ static Latch *latchState(const String &id) {
   latches[latchCount].phase = 0;
   latches[latchCount].acc = 0;
   latches[latchCount].last = 0;
+  latches[latchCount].runEnd = 0;
+  latches[latchCount].runTotal = 0;
+  latches[latchCount].runAt = 0;
+  latches[latchCount].runOn = false;
   return &latches[latchCount++];
 }
 
 static bool *latchOf(const String &id) {
   Latch *s = latchState(id);
   return s ? &s->q : nullptr;
+}
+
+/* Běžící časovač automatizace (nejkratší zbývající, když jich běží víc).
+ * kind = ton/tof/tp/cycle/timeout/ramp, on = co uzel drží, dokud časovač běží. */
+struct RunTimer {
+  uint32_t leftMs;
+  uint32_t totalMs;
+  bool on;
+  String kind;
+};
+static bool ruleTimer(const String &ruleId, RunTimer &out) {
+  uint32_t now = millis();
+  String mid = ":" + ruleId + ":";
+  bool found = false;
+  for (int i = 0; i < latchCount; i++) {
+    const Latch &l = latches[i];
+    if (!l.runEnd || now - l.runAt > 3000) continue;
+    int at = l.id.indexOf(mid);
+    if (at <= 0) continue;
+    int32_t left = (int32_t)(l.runEnd - now);
+    if (left < 0) left = 0;
+    if (found && (uint32_t)left >= out.leftMs) continue;
+    out.leftMs = (uint32_t)left;
+    out.totalMs = l.runTotal;
+    out.on = l.runOn;
+    out.kind = l.id.substring(0, at);
+    found = true;
+  }
+  return found;
+}
+
+/* Časovač, který právě řídí kartu: samovypnutí spínače, nebo časovač automatizace,
+ * která kartu nastavuje (u karty automatizace její vlastní). ruleId = která automatizace. */
+static bool blockTimer(const Block &b, RunTimer &out, String *ruleId = nullptr) {
+  if (b.kind == Kind::Rule) {
+    if (ruleId) *ruleId = b.id;
+    return ruleTimer(b.id, out);
+  }
+  if (b.kind == Kind::DigitalOut && b.autoOffSec > 0 && b.pulseMs <= 0) {
+    AutoOffMem *am = autoOffOf(b.id, false);
+    Live *lv = liveById(b.id);
+    if (am && lv && lv->output && !am->expired) {
+      uint32_t gone = millis() - am->at;
+      uint32_t total = (uint32_t)b.autoOffSec * 1000UL;
+      out.leftMs = gone >= total ? 0 : total - gone;
+      out.totalMs = total;
+      out.on = true;
+      out.kind = "autooff";
+      if (ruleId) *ruleId = "";
+      return true;
+    }
+  }
+  bool found = false;
+  for (auto &r : gCfg.blocks) {
+    if (r.kind != Kind::Rule) continue;
+    bool drives = false;
+    for (auto &gn : r.gNodes) if (gn.kind == "act" && gn.cardId == b.id) { drives = true; break; }
+    if (!drives) continue;
+    RunTimer t;
+    if (!ruleTimer(r.id, t)) continue;
+    if (found && t.leftMs >= out.leftMs) continue;
+    out = t;
+    if (ruleId) *ruleId = r.id;
+    found = true;
+  }
+  return found;
+}
+
+/* Zbývající čas pro displej: 0:45, 12:05, 1:30h */
+static String timerText(uint32_t ms) {
+  uint32_t s = (ms + 999) / 1000;
+  char buf[12];
+  if (s >= 3600) snprintf(buf, sizeof buf, "%u:%02uh", (unsigned)(s / 3600), (unsigned)((s / 60) % 60));
+  else snprintf(buf, sizeof buf, "%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
+  return String(buf);
 }
 
 static int collectConds(const std::vector<Cond> &list, int *bits) {
@@ -1103,6 +1187,14 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
   Latch *st = latchState(join + ":" + ruleId + ":" + gn.id);
   if (!st) return -1;
   int inp = n > 0 ? bits[0] : -1;
+  st->runEnd = 0;
+  st->runAt = nowMs;
+  auto run = [&](uint32_t start, float s, bool on) {
+    st->runTotal = (uint32_t)(s * 1000.0f);
+    st->runEnd = start + st->runTotal;
+    if (!st->runEnd) st->runEnd = 1;
+    st->runOn = on;
+  };
 
   if (join == "interlock") return gateLevel("interlock", bits, n);
   if (join == "toggle") {
@@ -1134,6 +1226,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     if (!inp) { st->t0 = 0; st->q = false; return 0; }
     if (!st->t0) st->t0 = nowMs;
     st->q = (nowSec - (st->t0 / 1000.0f)) >= sec;
+    if (!st->q) run(st->t0, sec, false);
     return st->q ? 1 : 0;
   }
   if (join == "tof") {
@@ -1142,6 +1235,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     if (st->q) {
       if (!st->t0) st->t0 = nowMs;
       if ((nowSec - (st->t0 / 1000.0f)) >= sec) { st->q = false; st->t0 = 0; return 0; }
+      run(st->t0, sec, true);
       return 1;
     }
     return 0;
@@ -1158,6 +1252,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     }
     st->prev = in;
     st->hasPrev = true;
+    if (st->t0 && st->q) run(st->t0, sec, true);
     return st->q ? 1 : 0;
   }
   if (join == "cycle") {
@@ -1169,6 +1264,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
       st->t0 = nowMs;
       st->phase = st->phase ? 0 : 1;
     }
+    run(st->t0, st->phase ? sec : sec2, st->phase != 0);
     return st->phase ? 1 : 0;
   }
   if (join == "sched") {
@@ -1198,7 +1294,9 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     if (inp < 0) return -1;
     if (!inp) { st->t0 = 0; return 0; }
     if (!st->t0) st->t0 = nowMs;
-    return ((nowSec - (st->t0 / 1000.0f)) >= sec) ? 1 : 0;
+    bool done = (nowSec - (st->t0 / 1000.0f)) >= sec;
+    if (!done) run(st->t0, sec, false);
+    return done ? 1 : 0;
   }
   if (join == "ctu") {
     if (inp < 0) return -1;
@@ -1828,8 +1926,19 @@ void engineTick() {
         lines[count++] = row;
         return;
       }
+      if (block.kind == Kind::Rule) {
+        RunTimer t;
+        row += blockTimer(block, t) ? timerText(t.leftMs) : String(lv && lv->valid && lv->output ? "ON" : "OFF");
+        lines[count++] = row;
+        return;
+      }
       if (block.kind == Kind::DigitalOut || block.kind == Kind::DigitalSchedule || block.kind == Kind::Thermostat) {
         row += (lv && lv->output) ? "ON" : "OFF";
+        RunTimer t;
+        if (blockTimer(block, t)) {
+          row += " ";
+          row += timerText(t.leftMs);
+        }
         if (block.kind == Kind::Thermostat && lv && lv->valid) {
           row += " ";
           row += String(lv->temp, 1);
@@ -1907,8 +2016,13 @@ void engineTick() {
                 t = String(lv->out, 0) + "%";
               } else if (src->kind == Kind::Thermostat) {
                 t = lv->valid ? String(lv->temp, 1) + "C" : String("--");
+              } else if (src->kind == Kind::Rule) {
+                RunTimer rt;
+                t = blockTimer(*src, rt) ? timerText(rt.leftMs) : String(lv->valid && lv->output ? "ON" : "OFF");
               } else {
                 t = lv->output ? "ON" : "OFF";
+                RunTimer rt;
+                if (blockTimer(*src, rt)) t += " " + timerText(rt.leftMs);
               }
             } else {
               t = w["text"] | "";
@@ -2158,6 +2272,18 @@ void engineWriteState(JsonObject blocks) {
       }
     }
     if (src && src->kind == Kind::Rule) o["valid"] = lv.valid;
+    if (src) {
+      RunTimer t;
+      String rid;
+      if (blockTimer(*src, t, &rid)) {
+        JsonObject tj = o["timer"].to<JsonObject>();
+        tj["left"] = (t.leftMs + 999) / 1000;
+        tj["total"] = (t.totalMs + 999) / 1000;
+        tj["on"] = t.on;
+        tj["kind"] = t.kind;
+        if (rid.length() && rid != lv.id) tj["rule"] = rid;
+      }
+    }
     if (src && src->kind == Kind::Notify) {
       o["sent"] = notifySentCount(lv.id);
       o["code"] = notifyLastCode(lv.id);

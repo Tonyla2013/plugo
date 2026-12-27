@@ -491,6 +491,10 @@ main { overflow-x: auto; }
 .f-box b::after { content: " "; }
 .board .card .card-body:has(.formula) { justify-content: flex-start; overflow: auto; }
 .f-box span, .f-glue, .f-math, .f-state { color: #A3A19B; }
+.run-timer { position: relative; margin-top: 6px; padding: 3px 8px 5px; border-radius: 3px; background: rgba(255,181,71,.10); color: #FFB547; font-size: 13px; font-variant-numeric: tabular-nums; overflow: hidden; }
+.run-timer.on { background: rgba(125,211,160,.10); color: #7DD3A0; }
+.run-timer i { position: absolute; left: 0; bottom: 0; height: 2px; background: currentColor; transition: width .8s linear; }
+.run-timer[hidden] { display: none; }
 .f-arrow { color: #FFB547; font-weight: 700; font-size: 22px; flex: 0 0 auto; }
 .f-glue { font-size: 12px; text-align: center; color: #FFB547; }
 .f-math { line-height: 1.35; word-break: break-word; }
@@ -1717,6 +1721,7 @@ function cardHtml(block, free) {
   if (block.kind === "digital_out" && !isPulseOut(block) && clampAutoOffSec(block.autoOffSec)) {
     body += '<div class="muted">⏱ Vypne se samo po ' + fmtDur(block.autoOffSec) + ' <span data-live="aoff:' + id + '"></span></div>';
   }
+  body += timerSlot(block.id);
   return '<article class="card" data-id="' + id + '"><div class="card-head"><h3>' + esc(block.name) + "</h3>" +
     (canExplainWhy(block) ? '<button type="button" class="why-btn" data-act="why" data-id="' + id + '" title="Proč je to zapnuté / vypnuté?">Proč?</button>' : "") +
     '<button type="button" data-act="pin" data-id="' + id + '" title="Skrýt z plochy — v návrhu zůstane">Skrýt</button></div>' +
@@ -2058,7 +2063,13 @@ const OLED_MAP = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.:-/%";
 const OLED_GLYPHS = [0x00,0x00,0x00,0x00,0x00,0x3E,0x51,0x49,0x45,0x3E,0x00,0x42,0x7F,0x40,0x00,0x42,0x61,0x51,0x49,0x46,0x21,0x41,0x45,0x4B,0x31,0x18,0x14,0x12,0x7F,0x10,0x27,0x45,0x45,0x45,0x39,0x3C,0x4A,0x49,0x49,0x30,0x01,0x71,0x09,0x05,0x03,0x36,0x49,0x49,0x49,0x36,0x06,0x49,0x49,0x29,0x1E,0x7E,0x11,0x11,0x11,0x7E,0x7F,0x49,0x49,0x49,0x36,0x3E,0x41,0x41,0x41,0x22,0x7F,0x41,0x41,0x22,0x1C,0x7F,0x49,0x49,0x49,0x41,0x7F,0x09,0x09,0x09,0x01,0x3E,0x41,0x49,0x49,0x7A,0x7F,0x08,0x08,0x08,0x7F,0x00,0x41,0x7F,0x41,0x00,0x20,0x40,0x41,0x3F,0x01,0x7F,0x08,0x14,0x22,0x41,0x7F,0x40,0x40,0x40,0x40,0x7F,0x02,0x0C,0x02,0x7F,0x7F,0x04,0x08,0x10,0x7F,0x3E,0x41,0x41,0x41,0x3E,0x7F,0x09,0x09,0x09,0x06,0x3E,0x41,0x51,0x21,0x5E,0x7F,0x09,0x19,0x29,0x46,0x46,0x49,0x49,0x49,0x31,0x01,0x01,0x7F,0x01,0x01,0x3F,0x40,0x40,0x40,0x3F,0x1F,0x20,0x40,0x20,0x1F,0x3F,0x40,0x38,0x40,0x3F,0x63,0x14,0x08,0x14,0x63,0x07,0x08,0x70,0x08,0x07,0x61,0x51,0x49,0x45,0x43,0x00,0x60,0x60,0x00,0x00,0x00,0x36,0x36,0x00,0x00,0x08,0x08,0x08,0x08,0x08,0x20,0x10,0x08,0x04,0x02,0x23,0x13,0x08,0x64,0x62];
 const OLED_TYPES = { time: "Čas", date: "Datum", value: "Hodnota karty", name: "Název karty", text: "Vlastní text" };
 const OLED_SIZES = ["", "Malé", "Střední", "Velké", "Obří"];
-const OLED_VALUE_KINDS = new Set(["temperature", "sensor", "analog_channel", "pwm_curve", "pwm_map", "pwm_group", "digital_out", "digital_schedule", "thermostat", "binary_sensor", "schedule"]);
+const OLED_VALUE_KINDS = new Set(["temperature", "sensor", "analog_channel", "pwm_curve", "pwm_map", "pwm_group", "digital_out", "digital_schedule", "thermostat", "binary_sensor", "schedule", "rule"]);
+/** Zbývající čas na displeji (jako timerText v engine.cpp): 0:45, 12:05, 1:30h */
+function oledTimer(sec) {
+  const s = Math.max(0, Math.ceil(Number(sec) || 0));
+  const p = (n) => String(n).padStart(2, "0");
+  return s >= 3600 ? Math.floor(s / 3600) + ":" + p(Math.floor(s / 60) % 60) + "h" : Math.floor(s / 60) + ":" + p(s % 60);
+}
 let oledDrag = null;
 function oledItems(block) {
   return block && block.layout && !Array.isArray(block.layout) && Array.isArray(block.layout.items) ? block.layout.items : null;
@@ -2091,7 +2102,8 @@ function oledItemText(it) {
   }
   if (b.kind === "pwm_curve" || b.kind === "pwm_map" || b.kind === "pwm_group") return Math.round(Number(live.out) || 0) + "%";
   if (b.kind === "thermostat") return live.valid ? Number(live.temp).toFixed(1) + "C" : "--";
-  return live.output ? "ON" : "OFF";
+  if (b.kind === "rule") return live.timer ? oledTimer(live.timer.left) : live.valid && live.output ? "ON" : "OFF";
+  return (live.output ? "ON" : "OFF") + (live.timer ? " " + oledTimer(live.timer.left) : "");
 }
 function oledItemBox(it) {
   const n = oledFold(oledItemText(it)).length;
@@ -3258,7 +3270,8 @@ function editHtml() {
       pwm_group: "skupina světel",
       digital_out: "spínač",
       digital_schedule: "časový spínač",
-      thermostat: "Termostat"
+      thermostat: "Termostat",
+      rule: "automatizace (časovač)"
     };
     const candidates = config.blocks.filter((b) => b.id !== block.id && showKinds[b.kind]);
     const picked = block.members.map((mid) => blockById(mid)).filter(Boolean);
@@ -3558,6 +3571,27 @@ function fmtLeft(sec) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   const p2 = (n) => String(n).padStart(2, "0");
   return h ? h + ":" + p2(m) + ":" + p2(r) : m + ":" + p2(r);
+}
+/** Místo pro běžící časovač na kartě (vyplní ho paintTimer). */
+function timerSlot(id) { return '<div class="run-timer" data-live="timer:' + esc(id) + '" hidden></div>'; }
+/** Běžící časovač: „⏱ Doběh · vypne za 2:35“ + ubývající proužek. timer = { left, total, on, kind, rule? } */
+function timerText(t) {
+  const kinds = { ton: "Zpoždění", tof: "Doběh", tp: "Impulz", cycle: "Cyklus", timeout: "Hlídání", ramp: "Náběh", autooff: "Samovypnutí" };
+  const what = t.on ? "vypne za " : t.kind === "timeout" ? "spustí za " : "zapne za ";
+  const rule = t.rule ? blockById(t.rule) : null;
+  return "⏱ " + (kinds[t.kind] || "Časovač") + " · " + what + fmtLeft(t.left) + (rule ? " (" + rule.name + ")" : "");
+}
+function paintTimer(block, live) {
+  const t = live && live.timer;
+  // samovypnutí má na kartě spínače vlastní řádek „Vypne se samo po … · zbývá“
+  const show = t && !(t.kind === "autooff" && block.kind === "digital_out");
+  document.querySelectorAll('[data-live="timer:' + block.id + '"]').forEach((el) => {
+    el.hidden = !show;
+    if (!show) return;
+    const pct = t.total > 0 ? clamp(t.left / t.total * 100, 0, 100) : 0;
+    el.innerHTML = '<span>' + esc(timerText(t)) + '</span><i style="width:' + pct.toFixed(1) + '%"></i>';
+    el.classList.toggle("on", !!t.on);
+  });
 }
 /** Jednotka, ve které je doba hezky celá: hodiny, minuty, nebo sekundy. */
 function autoOffUnit(sec) { return sec % 3600 === 0 ? 3600 : sec % 60 === 0 ? 60 : 1; }
@@ -4113,7 +4147,7 @@ function rulesHtml() {
     const live = (state.blocks && state.blocks[b.id]) || {};
     const status = !live.valid ? "Čekám" : live.output ? "Platí" : "Neplatí";
     return '<button type="button" class="rule-card" data-act="open" data-id="' + esc(b.id) + '">' +
-      '<div class="rule-card-top"><strong>' + esc(b.name) + '</strong><span class="meta">' + status + " · " + n + " bloků · " + e + " čar</span></div>" +
+      '<div class="rule-card-top"><strong>' + esc(b.name) + '</strong><span class="meta">' + status + " · " + n + " bloků · " + e + " čar</span></div>" + timerSlot(b.id) +
       '<div class="preview">' + esc(sentenceOf(b) ? "📖 " + sentenceText(sentenceOf(b), config) : (ruleListLine(b) || "Prázdná tabule — otevři a poskládej Vstup → funkce → Tak.")) + "</div></button>";
   }).join("");
   return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Automatizace</h2><button type="button" data-act="dash">Plocha</button></div>' +
@@ -4364,6 +4398,7 @@ function paintLive() {
     document.querySelectorAll('[data-live="rule:' + id + '"]').forEach((el) => {
       el.textContent = !live.valid ? "Čekám" : live.output ? "Platí" : "Neplatí";
     });
+    paintTimer(block, live);
     document.querySelectorAll('[data-formula="' + id + '"]').forEach((el) => {
       el.classList.toggle("yes", !!live.valid && !!live.output);
       el.classList.toggle("no", !!live.valid && !live.output);

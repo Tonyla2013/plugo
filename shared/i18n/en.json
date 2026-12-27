@@ -2818,5 +2818,16 @@
  " Za chvíli se přihlásí do sítě <b>": " In a moment it joins the network <b>",
  "</b>. Její adresu najdeš v routeru, nebo se připoj k síti <b>Plugo-…</b> a otevři <b>http://192.168.4.1</b>.": "</b>. You'll find its address in the router, or connect to the network <b>Plugo-…</b> and open <b>http://192.168.4.1</b>.",
  " Připoj se k její Wi‑Fi <b>Plugo-…</b> a otevři <b>http://192.168.4.1</b>.": " Connect to its Wi‑Fi <b>Plugo-…</b> and open <b>http://192.168.4.1</b>.",
- "CHYBA: ": "ERROR: "
+ "CHYBA: ": "ERROR: ",
+ "automatizace (časovač)": "automation (timer)",
+ "Zpoždění": "Delay",
+ "Doběh": "Run-on",
+ "Cyklus": "Cycle",
+ "Hlídání": "Watchdog",
+ "Náběh": "Ramp",
+ "Samovypnutí": "Auto-off",
+ "vypne za ": "off in ",
+ "spustí za ": "fires in ",
+ "zapne za ": "on in ",
+ "Časovač": "Timer"
 }
