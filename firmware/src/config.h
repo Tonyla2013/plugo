@@ -124,7 +124,8 @@ struct Block {
   bool pinned;
   bool bootOff = false;
   bool feedPause = false;  // při „Krmení“ zastavit (filtr, proudové čerpadlo…)
-  int dayMaxMin = 0;       // spínač: nejvýš N minut chodu za den (0 = bez limitu)  // po zapnutí/restartu desky začni vypnuto (ruční zapnutí se nepamatuje)
+  int dayMaxMin = 0;       // spínač: nejvýš N minut chodu za den (0 = bez limitu)
+  String calAt;            // čidlo: datum poslední kalibrace „RRRR-MM-DD“ (jen pro stránku)  // po zapnutí/restartu desky začni vypnuto (ruční zapnutí se nepamatuje)
   int order;
   int x;
   int y;
@@ -215,6 +216,14 @@ struct Block {
   String uxJson;  // v3: data jen pro UI (věta automatizace…), deska je jen uloží a vrátí
 };
 
+// Připomínka údržby („vyměnit filtr každých 30 dní“) — hlídá ji stránka, deska ji jen uloží.
+struct Reminder {
+  String id;
+  String text;
+  int days = 30;
+  String last;  // „RRRR-MM-DD“, kdy bylo naposledy hotovo
+};
+
 struct AppConfig {
   String bakeId;
   String ssid;
@@ -235,6 +244,7 @@ struct AppConfig {
   String espnowName;   // jméno desky pro ostatní (prázdné = Plugo-XXXX)
   String espnowGroup;  // skupina: desky s jinou skupinou se navzájem ignorují
   int feedMin = 10;    // jak dlouho trvá „Krmení“ (min)
+  std::vector<Reminder> reminders;
   std::vector<Block> blocks;
   std::vector<Panel> panels;
   String activePanel;

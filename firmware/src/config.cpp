@@ -491,6 +491,18 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   next.storage = String(doc["storage"] | "") == "noota" ? "noota" : "";
   next.espnowShare = false;
   next.feedMin = (int)clampRange(doc["feedMin"] | 10.0f, 1, 120);
+  next.reminders.clear();
+  if (doc["reminders"].is<JsonArray>()) {
+    for (JsonObject r : doc["reminders"].as<JsonArray>()) {
+      if (next.reminders.size() >= 20) break;
+      Reminder m;
+      m.id = cleanText(r["id"] | "", 12);
+      m.text = cleanText(r["text"] | "", 60);
+      m.days = (int)clampRange(r["days"] | 30.0f, 1, 3650);
+      m.last = cleanText(r["last"] | "", 10);
+      if (m.text.length()) next.reminders.push_back(m);
+    }
+  }
   next.espnowName = "";
   next.espnowGroup = "";
   if (!doc["espnow"].isNull()) {
@@ -538,6 +550,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     b.pinned = item["pinned"] | true;
     b.bootOff = item["bootOff"] | false;
     b.feedPause = item["feedPause"] | false;
+    b.calAt = cleanText(item["calAt"] | "", 10);
     b.dayMaxMin = (int)clampRange(item["dayMaxMin"] | 0.0f, 0, 1440);
     b.order = item["order"] | index;
     b.x = readLay(item, "x", 0, 3000);
@@ -1341,6 +1354,16 @@ String configToJson(const AppConfig &cfg) {
   JsonObject en = doc["espnow"].to<JsonObject>();
   en["share"] = cfg.espnowShare;
   doc["feedMin"] = cfg.feedMin;
+  if (!cfg.reminders.empty()) {
+    JsonArray rs = doc["reminders"].to<JsonArray>();
+    for (auto &m : cfg.reminders) {
+      JsonObject r = rs.add<JsonObject>();
+      r["id"] = m.id;
+      r["text"] = m.text;
+      r["days"] = m.days;
+      if (m.last.length()) r["last"] = m.last;
+    }
+  }
   en["name"] = cfg.espnowName;
   en["group"] = cfg.espnowGroup;
   JsonArray blocks = doc["blocks"].to<JsonArray>();
@@ -1353,6 +1376,7 @@ String configToJson(const AppConfig &cfg) {
     o["pinned"] = b.pinned;
     if (b.bootOff) o["bootOff"] = true;
     if (b.feedPause) o["feedPause"] = true;
+    if (b.calAt.length()) o["calAt"] = b.calAt;
     if (b.dayMaxMin > 0) o["dayMaxMin"] = b.dayMaxMin;
     o["order"] = b.order;
     o["x"] = b.x;

@@ -2372,7 +2372,8 @@ void engineWriteState(JsonObject blocks) {
     if (lv.flags & HasTemp) {
       o["valid"] = lv.valid;
       if (lv.valid) o["temp"] = roundf(lv.temp * 10.0f) / 10.0f;
-      if (lv.hasExtra) o["extra"] = roundf(lv.extra * 10.0f) / 10.0f;
+      // malá čísla (napětí pro kalibraci) na tisíciny, velká (litry, surová váha) na desetiny
+      if (lv.hasExtra) o["extra"] = fabsf(lv.extra) < 100.0f ? roundf(lv.extra * 1000.0f) / 1000.0f : roundf(lv.extra * 10.0f) / 10.0f;
     }
     if (lv.flags & HasOutput) o["output"] = lv.output;
     const Block *src = findBlock(lv.id);

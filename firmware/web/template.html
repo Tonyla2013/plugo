@@ -1041,6 +1041,10 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #FFB547; ou
 .deck-btns button.on { border-bottom-color: #FFB547; }
 .deck-btns button:hover { background: #333331; }
 .deck-log { display: flex; flex-direction: column; gap: 8px; font-size: 15px; }
+.due { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: rgba(255, 181, 71, .12); }
+.due button { flex: none; }
+.cal-box { border: 1px solid var(--line, #3a3f47); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.rem-row { display: grid; grid-template-columns: 1fr 90px auto auto; gap: 6px; align-items: center; margin: 4px 0; }
 .deck-log div { display: flex; gap: 14px; }
 .deck-log time { color: #A3A19B; width: 44px; flex: none; }
 .deck-log .bad { color: #FF8A7A; } .deck-log .good { color: #7DD3A0; }
@@ -1245,6 +1249,137 @@ function pctText(live) {
   if (!live || live.out == null || Number.isNaN(Number(live.out))) return "—";
   return Math.round(live.out) + " %";
 }
+/* ---------- Průvodce kalibrací ---------- */
+// read: "volt" = napětí na pinu, "value" = měřená hodnota. days = za kolik dní připomenout novou kalibraci (0 = nepřipomínat).
+const CAL = {
+  ph: { days: 30, read: "volt", steps: [
+    { text: "Opláchni sondu destilovanou vodou a ponoř ji do pufru <b>pH 7,00</b>. Počkej, až se hodnota ustálí (1–2 minuty).", save: (b, v) => { b.v7 = clamp(v, 0.05, 3.3); } },
+    { text: "Znovu opláchni a ponoř sondu do pufru <b>pH 4,00</b>. Počkej, až se hodnota ustálí.", save: (b, v) => { b.v4 = clamp(v, 0.05, 3.3); } }] },
+  orp: { days: 60, read: "value", ref: { label: "Hodnota kalibračního roztoku (mV)", def: 256 }, steps: [
+    { text: "Ponoř sondu do kalibračního roztoku ORP a počkej asi 2 minuty, až se hodnota ustálí.", save: (b, v, val, ref) => { b.offset = clamp(Math.round((Number(b.offset) || 0) + ref - val), -500, 500); } }] },
+  ec: { days: 60, read: "value", ref: { label: "Hodnota kalibračního roztoku (µS/cm)", def: 1413 }, steps: [
+    { text: "Opláchni sondu a ponoř ji do kalibračního roztoku (nejčastěji <b>1413 µS/cm</b>). Teploměr dej do stejné vody.", save: (b, v, val, ref) => { if (val > 0) b.scale = clamp(Math.round((Number(b.scale) || 1) * ref / val * 1000) / 1000, 0.5, 2); } }] },
+  tds: { days: 90, read: "value", ref: { label: "Hodnota kalibračního roztoku (ppm)", def: 707 }, steps: [
+    { text: "Ponoř sondu do kalibračního roztoku TDS (často <b>707 ppm</b>) a počkej, až se hodnota ustálí.", save: (b, v, val, ref) => { if (val > 0) b.scale = clamp(Math.round((Number(b.scale) || 1) * ref / val * 1000) / 1000, 0.5, 2); } }] },
+  do: { days: 30, read: "volt", ref: { label: "Teplota vzduchu / vody teď (°C)", def: 25 }, steps: [
+    { text: "Vytáhni sondu z vody, osuš ji papírovým ubrouskem a nech ji na vzduchu, až se napětí ustálí (asi 2 minuty).", save: (b, v, val, ref) => { b.v4 = clamp(v, 0.05, 3.3); b.kh = clamp(ref, 0, 40); } }] },
+  soil: { days: 0, read: "volt", steps: [
+    { text: "Vytáhni čidlo ze země, otři ho do sucha a drž ho na vzduchu.", save: (b, v) => { b.v4 = clamp(v, 0.05, 3.3); } },
+    { text: "Ponoř čidlo do sklenice vody — jen po vyznačenou čáru, elektronika musí zůstat suchá.", save: (b, v) => { b.v7 = clamp(v, 0.05, 3.3); } }] },
+  level: { days: 0, read: "volt", ref: { label: "Výška plné hladiny (cm)", def: 100 }, steps: [
+    { text: "Nádrž je <b>prázdná</b> (nebo sonda leží na dně bez vody).", save: (b, v) => { b.v7 = clamp(v, 0, 3.3); } },
+    { text: "Nádrž je <b>plná</b> — sonda je na dně pod vodou.", save: (b, v, val, ref) => { b.v4 = clamp(v, 0, 3.3); b.kh = clamp(ref, 1, 5000); } }] }
+};
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function daysSince(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || "");
+  if (!m) return null;
+  const then = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const now = new Date();
+  return Math.floor((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - then) / 86400000);
+}
+function dateCz(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || "");
+  return m ? Number(m[3]) + ". " + Number(m[2]) + ". " + m[1] : "—";
+}
+function agoText(n) { return n <= 0 ? "dnes" : n === 1 ? "včera" : LANG === "en" ? n + " days ago" : "před " + n + " dny"; }
+/** Co čidlo teď měří: { volt, val } — napětí pro kalibraci a hodnota. */
+function calReading(block) {
+  const live = liveOf(block.id);
+  if (!live || !live.valid || live.temp == null) return null;
+  const val = Number(live.temp);
+  let volt = live.extra != null ? Number(live.extra) : null;
+  if (block.source === "ph") {
+    // napětí zpětně z pH (stejný vzorec jako v desce)
+    const dv = Number(block.v7) - Number(block.v4);
+    const slope = Math.abs(dv) < 0.15 ? -5.5 : 3 / dv;
+    volt = Number(block.v7) + (val - 7) / slope;
+  }
+  return { val, volt };
+}
+function calHtml(block) {
+  const c = CAL[block.source];
+  if (!c) return "";
+  const id = esc(block.id);
+  if (ui.cal && ui.cal.id === block.id) {
+    const st = c.steps[ui.cal.step];
+    const ref = c.ref && (ui.cal.step === c.steps.length - 1 || block.source !== "level")
+      ? '<label>' + c.ref.label + '<input type="number" step="any" data-field="cal-ref" data-id="' + id + '" value="' + esc(ui.cal.ref) + '"></label>' : "";
+    return '<div class="cal-box"><h3>🧪 Kalibrace — krok ' + (ui.cal.step + 1) + " z " + c.steps.length + "</h3><p>" + st.text + "</p>" + ref +
+      '<p>Čidlo teď ukazuje: <b data-live="cal:' + id + '">—</b> <span data-live="calst:' + id + '"></span></p>' +
+      '<div class="actions"><button type="button" class="primary" data-act="cal-save" data-id="' + id + '">' + (ui.cal.step === c.steps.length - 1 ? "Uložit a dokončit" : "Uložit a další krok") + "</button>" +
+      '<button type="button" data-act="cal-cancel" data-id="' + id + '">Zrušit</button></div></div>';
+  }
+  const n = daysSince(block.calAt);
+  const when = n == null ? "Ještě nekalibrováno." : "Naposledy kalibrováno " + dateCz(block.calAt) + " (" + agoText(n) + ")." +
+    (c.days && n > c.days ? " ⚠️ Doporučeno kalibrovat každých " + c.days + " dní." : "");
+  return "<h3>Kalibrace " + helpDot("cal") + "</h3><p class=\"muted\">" + when + "</p>" +
+    '<button type="button" data-act="cal-start" data-id="' + id + '">🧪 Kalibrovat krok za krokem</button>';
+}
+/** Živý údaj v průvodci + jestli se hodnota už ustálila (posledních ~15 s). */
+function paintCal(block) {
+  if (!ui.cal || ui.cal.id !== block.id) return;
+  const c = CAL[block.source];
+  const r = calReading(block);
+  const els = document.querySelectorAll('[data-live="cal:' + block.id + '"]');
+  const sts = document.querySelectorAll('[data-live="calst:' + block.id + '"]');
+  if (!r) {
+    els.forEach((el) => { el.textContent = HOST || DEMO ? "— (v ukázce čidlo neměří)" : "— čekám na čidlo"; });
+    sts.forEach((el) => { el.textContent = ""; });
+    return;
+  }
+  const now = Date.now();
+  const x = c.read === "volt" ? r.volt : r.val;
+  ui.calHist = (ui.calHist || []).filter((h) => now - h.t < 15000);
+  ui.calHist.push({ t: now, x });
+  const xs = ui.calHist.map((h) => h.x);
+  const span = Math.max(...xs) - Math.min(...xs);
+  const tol = c.read === "volt" ? 0.01 : Math.max(2, Math.abs(x) * 0.02);
+  const stable = ui.calHist.length >= 4 && now - ui.calHist[0].t > 8000 && span <= tol;
+  const unit = unitOf(block);
+  els.forEach((el) => { el.textContent = (Math.round(r.val * 100) / 100).toString().replace(".", ",") + (unit ? " " + unit : "") + (r.volt != null ? " · " + r.volt.toFixed(3).replace(".", ",") + " V" : ""); });
+  sts.forEach((el) => { el.textContent = stable ? "✓ ustálené — můžeš uložit" : "⏳ ještě se mění, chvíli počkej"; el.className = stable ? "good" : "muted"; });
+}
+
+/* ---------- Připomínky údržby ---------- */
+const REM_IDEAS = [["Vyměnit nebo vyprat filtr", 30], ["Částečná výměna vody", 7], ["Vyčistit sondu pH", 14], ["Doplnit hnojivo / roztok", 14], ["Vyměnit UV zářivku", 180], ["Zkontrolovat čerpadlo a hadice", 90]];
+/** Co je po termínu: připomínky a kalibrace. */
+function dueList() {
+  const out = [];
+  for (const r of config.reminders || []) {
+    const n = daysSince(r.last);
+    const over = n == null ? 0 : n - (Number(r.days) || 30);
+    if (n == null || over >= 0) out.push({ kind: "rem", id: r.id, text: "🔧 " + r.text + (n == null ? "" : over > 0 ? " — po termínu " + over + (over === 1 ? " den" : over < 5 ? " dny" : " dní") : " — dnes"), btn: "Hotovo" });
+  }
+  for (const b of config.blocks) {
+    const c = b.kind === "sensor" && CAL[b.source];
+    const n = c && c.days ? daysSince(b.calAt) : null;
+    if (n != null && n > c.days) out.push({ kind: "cal", id: b.id, text: "🧪 Kalibrace „" + b.name + "“ — naposledy " + agoText(n), btn: "Kalibrovat" });
+  }
+  return out;
+}
+function dueHtml() {
+  return dueList().map((d) => '<div class="due"><span>' + esc(d.text) + '</span><button type="button" data-act="' + (d.kind === "rem" ? "rem-done" : "cal-open") + '" data-id="' + esc(d.id) + '">' + d.btn + "</button></div>").join("");
+}
+function remindersHtml() {
+  const rows = (config.reminders || []).map((r) => {
+    const n = daysSince(r.last);
+    return '<div class="rem-row"><input type="text" maxlength="60" data-field="rem-text" data-rid="' + esc(r.id) + '" value="' + esc(r.text) + '">' +
+      '<label class="inline">každých <input type="number" min="1" max="3650" step="1" style="width:64px" data-field="rem-days" data-rid="' + esc(r.id) + '" value="' + (Number(r.days) || 30) + '"> dní</label>' +
+      '<button type="button" data-act="rem-done" data-id="' + esc(r.id) + '" title="' + (n == null ? "Ještě nikdy" : "Naposledy " + dateCz(r.last)) + '">Hotovo</button>' +
+      '<button type="button" data-act="rem-del" data-id="' + esc(r.id) + '">Smazat</button></div>' +
+      '<p class="muted" style="margin:0 0 6px">' + (n == null ? "Ještě nebylo hotovo — připomínka se ukáže hned." : "Naposledy " + dateCz(r.last) + " (" + agoText(n) + "), příště za " + Math.max(0, (Number(r.days) || 30) - n) + " dní.") + "</p>";
+  }).join("");
+  const ideas = REM_IDEAS.filter(([t]) => !(config.reminders || []).some((r) => r.text === t))
+    .map(([t, d]) => '<button type="button" data-act="rem-add" data-text="' + esc(t) + '" data-days="' + d + '">+ ' + esc(t) + " (" + d + " dní)</button>").join("");
+  return "<h2>Připomínky údržby " + helpDot("reminders") + "</h2>" +
+    (rows || '<p class="muted">Zatím žádné. Připomínka se ukáže na přehledu v Hlášení, když je čas na údržbu.</p>') +
+    '<div class="actions">' + ideas + '<button type="button" data-act="rem-add">+ Vlastní připomínka</button></div>';
+}
+
 /** Čidlo, které jsme zatím neměli na stole — ať to začátečníka nepřekvapí. */
 function untestedNote(block) {
   const spec = block.kind === "binary_sensor" ? BINARY_KINDS[block.source] : sensorSpec(block);
@@ -3353,7 +3488,7 @@ function editHtml() {
       (!HOST && block.source !== "ds18b20" ? '<p class="muted">Na desce se nic nepředstírá. Přidej opravdové čidlo, třeba DS18B20, DHT nebo SHT31.</p>' : "") +
       pinSelect(block) + numField(block, "offset", "Posun čidla (°C)", "0.1", "-30", "30") + helpDot("offset") + placeSelect(block);
   } else if (block.kind === "sensor") {
-    extra = untestedNote(block) + sclSelect(block) + metricSelect(block) + placeSelect(block) + sensorFields(block);
+    extra = untestedNote(block) + sclSelect(block) + metricSelect(block) + placeSelect(block) + sensorFields(block) + calHtml(block);
   } else if (block.kind === "display") {
     if (!Array.isArray(block.members)) block.members = [];
     const src = block.source || "ssd1306";
@@ -4322,7 +4457,7 @@ function systemHtml() {
     (HOST ? boardPickHtml() : "") +
     '<div id="cap-box">' + capacityHtml() + "</div>" +
     '<div id="storage-box">' + storageHtml() + "</div>" +
-    logsOverviewHtml() +
+    logsOverviewHtml() + remindersHtml() +
     "<h2>Připojená čidla</h2>" + discoverHtml() +
     "<h2>Čas</h2>" +
     (HOST ? "<p class=\"muted\">V náhledu se používá čas tohoto počítače. Na desce se čas vezme sám ze sítě, jakmile je deska přihlášená k Wi-Fi.</p>" :
@@ -4614,6 +4749,7 @@ function paintLive() {
       el.style.display = v ? "" : "none";
     });
     if (block.kind === "servo") paintServo(block, live);
+    if (ui.cal && ui.cal.id === id) paintCal(block);
     if (block.kind === "cover") paintCover(block, live);
     if (block.kind === "motor") paintMotor(block, live);
     if (block.kind === "stepper") paintStepper(block, live);
@@ -4676,6 +4812,8 @@ function paintLive() {
       const x = live.extra;
       const s = block.source;
       if (s === "soil" || s === "mq") el.textContent = x == null ? "Napětí —" : "Napětí teď " + Number(x).toFixed(2) + " V";
+      else if (["orp", "ec", "level", "do", "winddir"].includes(s)) el.textContent = x == null ? "—" : Number(x).toFixed(3).replace(".", ",");
+      else if (s === "max31855" || s === "max31865") el.textContent = x == null ? "—" : String(Math.round(x));
       else if (s === "flow") el.textContent = x == null ? "—" : (Math.round(x * 10) / 10).toFixed(1);
       else if (s === "hx711") el.textContent = x == null ? "" : "surová hodnota " + Math.round(x);
       else if (isDistanceSensor(block)) el.textContent = x == null ? "—" : (Math.round(x * 10) / 10).toFixed(1).replace(".", ",");
@@ -4927,6 +5065,19 @@ function onField(ev) {
     if (!el.checked && field === "feedPause") delete block.feedPause;
     scheduleSave();
     if (field === "bootOff" || field === "feedPause") render();
+    return;
+  }
+  if (field === "cal-ref") {
+    if (ui.cal) ui.cal.ref = Number(el.value);
+    return;
+  }
+  if (field === "rem-text" || field === "rem-days") {
+    const r = (config.reminders || []).find((x) => x.id === el.dataset.rid);
+    if (!r) return;
+    if (field === "rem-text") r.text = el.value.slice(0, 60);
+    else r.days = clamp(Math.round(Number(el.value) || 30), 1, 3650);
+    scheduleSave();
+    if (ev.type === "change" && field === "rem-days") render();
     return;
   }
   if (field === "rtd-wires") {
@@ -6282,6 +6433,57 @@ async function onClick(ev) {
     firePulse(blockById(el.dataset.id));
     return;
   }
+  if (act === "cal-start" || act === "cal-open") {
+    const b = blockById(el.dataset.id);
+    if (!b || !CAL[b.source]) return;
+    const c = CAL[b.source];
+    ui.cal = { id: b.id, step: 0, ref: c.ref ? (b.source === "level" ? Number(b.kh) || c.ref.def : b.source === "do" ? Number(b.kh) || c.ref.def : c.ref.def) : 0 };
+    ui.calHist = [];
+    if (act === "cal-open") { ui.view = "edit"; ui.editId = b.id; }
+    render();
+    return;
+  }
+  if (act === "cal-cancel") { ui.cal = null; render(); return; }
+  if (act === "cal-save") {
+    const b = blockById(el.dataset.id);
+    if (!b || !ui.cal || ui.cal.id !== b.id) return;
+    const c = CAL[b.source];
+    const r = calReading(b);
+    if (!r || (c.read === "volt" && r.volt == null)) { toast(HOST || DEMO ? "V ukázce čidlo neměří — kalibrace jde jen na desce." : "Čidlo ještě neposlalo hodnotu. Je zapojené? Počkej pár sekund."); return; }
+    c.steps[ui.cal.step].save(b, r.volt == null ? null : Math.round(r.volt * 1000) / 1000, r.val, Number(ui.cal.ref) || (c.ref ? c.ref.def : 0));
+    ui.calHist = [];
+    if (ui.cal.step < c.steps.length - 1) { ui.cal.step++; scheduleSave(); render(); return; }
+    b.calAt = todayStr();
+    ui.cal = null;
+    scheduleSave();
+    render();
+    toast("Kalibrace uložená ✓ Za chvíli uvidíš novou hodnotu.");
+    return;
+  }
+  if (act === "rem-add") {
+    config.reminders = config.reminders || [];
+    if (config.reminders.length >= 20) { toast("Víc než 20 připomínek deska neuloží."); return; }
+    config.reminders.push({ id: "r" + Date.now().toString(36).slice(-6), text: el.dataset.text || "Nová připomínka", days: Number(el.dataset.days) || 30, last: todayStr() });
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "rem-del") {
+    config.reminders = (config.reminders || []).filter((r) => r.id !== el.dataset.id);
+    if (!config.reminders.length) delete config.reminders;
+    scheduleSave();
+    render();
+    return;
+  }
+  if (act === "rem-done") {
+    const r = (config.reminders || []).find((x) => x.id === el.dataset.id);
+    if (!r) return;
+    r.last = todayStr();
+    scheduleSave();
+    render();
+    toast("Hotovo ✓ Příště za " + r.days + " dní.");
+    return;
+  }
   if (act === "feed") {
     const on = feedLeftSec() > 0;
     const min = on ? 0 : clamp(Math.round(Number(config.feedMin) || 10), 1, 120);
@@ -7002,6 +7204,8 @@ const HELP = {
   "cover.what": { t: "Roleta / žaluzie", b: "<p>Motor rolety má dva směry. Deska ho ovládá <b>dvěma relé</b> — jedno pouští nahoru, druhé dolů. Obě nikdy nesepnou současně (to by motor zničilo) a mezi změnou směru je půlvteřinová pauza.</p>" },
   "pulse": { t: "Trvale nebo impulz?", b: "<p><b>Trvale</b> — relé zůstane sepnuté, dokud ho nevypneš (lampa, čerpadlo, topení).</p><p><b>Impulz</b> — relé sepne jen na chvilku a samo pustí, <b>jako když zmáčkneš tlačítko</b>. Hodí se pro garážová vrata, bránu, zvonek nebo bistabilní (impulzní) relé.</p><p>Automatizace pak cvakne jen jednou, když podmínka začne platit — ne pořád dokola.</p>", ex: "Ovladač vrat potřebuje stisk na půl sekundy → impulz 0,5 s." },
   "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
+  "cal": { t: "Kalibrace", b: "<p>Sondy (pH, ORP, EC, kyslík) časem stárnou a začnou ukazovat trochu jinak. Kalibrace je porovná se známým roztokem a deska si spočítá opravu.</p><p>Průvodce tě provede krok za krokem: ponoříš sondu, počkáš, až se hodnota <b>ustálí</b> (ukáže se ✓), a klikneš Uložit. Datum se zapíše a na přehledu ti připomene, až bude čas zase.</p><p>Kalibrační roztoky kupuj čerstvé — otevřený pufr vydrží jen pár týdnů.</p>", ex: "pH sonda: pufr 7,00 → uložit, pufr 4,00 → uložit. Hotovo za 5 minut." },
+  "reminders": { t: "Připomínky údržby", b: "<p>Věci, na které se snadno zapomene: vyprat filtr, vyměnit vodu, UV zářivku… Zadáš, jak často, a když přijde čas, ukáže se připomínka na přehledu v Hlášení.</p><p>Klikneš <b>Hotovo</b> a odpočet začne znovu.</p><p>Připomínky se ukládají do desky, takže je uvidíš z mobilu i z počítače.</p>" },
   "spi.cs": { t: "Piny SPI", b: "<p>Modul s MAX31855/MAX31865 komunikuje po sběrnici SPI: <b>SO/SDO</b> posílá data do desky, <b>CLK</b> je takt, <b>CS</b> vybírá čidlo a <b>SDI</b> (jen MAX31865) posílá data do čidla.</p><p>Můžeš použít libovolné volné piny — deska je ovládá programově. Každé čidlo potřebuje vlastní CS.</p>" },
   "feed": { t: "Krmení / údržba", b: "<p>Při krmení ryb nebo čištění akvária je potřeba na chvíli zastavit filtr a proudová čerpadla — jinak krmení odplave do filtru.</p><p>U karet, které mají zastavit, zaškrtni <b>Při krmení zastavit</b>. Na přehledu se objeví tlačítko <b>🐟 Krmení</b>: jedno klepnutí vše zastaví, po nastavené době (výchozí 10 min) se vše samo rozjede. Druhé klepnutí krmení ukončí hned.</p><p>Když deska mezitím restartuje, krmení se zruší a vše jede normálně.</p>", ex: "Filtr + proudové čerpadlo stop na 10 min, světlo svítí dál." },
   "daymax": { t: "Denní limit chodu", b: "<p>Pojistka: výstup smí za jeden den běžet nejvýš tolik minut, kolik zadáš. Pak se do půlnoci vypne — ani automatizace ani tlačítko ho nezapnou — a v Hlášení se objeví upozornění.</p><p>Chrání před zaplavením nebo vyčerpáním nádrže, když se pokazí plovák nebo čidlo a automatizace by čerpadlo nechala běžet.</p><p>Jak zvolit číslo: změř, kolik minut čerpadlo běží v normální den, a dej asi dvojnásobek.</p><p>Minuty se počítají od půlnoci (podle hodin desky). Po restartu desky se počítá znovu od nuly.</p>", ex: "Dolévání vody běží běžně 3 min denně → limit 6 min." },
@@ -8677,7 +8881,8 @@ function deckLogHtml() {
       msg: e.type === "config" ? words.config : (words[e.type] || "") + (e.msg || "")
     }));
   }
-  if (!items.length) return '<div class="muted">Zatím klid. Tady se objeví, když se něco zapne, vypne nebo čidlo přestane měřit.</div>';
+  const due = dueHtml();
+  if (!items.length) return due || '<div class="muted">Zatím klid. Tady se objeví, když se něco zapne, vypne nebo čidlo přestane měřit.</div>';
   return items.map((e) => {
     const t = e.ts ? new Date(e.ts) : null;
     const time = t ? String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0") : "—";
