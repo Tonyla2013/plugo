@@ -4283,6 +4283,8 @@ export function aiPrompt(config, request, opts) {
     "- cycle: onSec, offSec, start/end (equal = all day).",
     "- lost: src sensor stops measuring for delaySec.",
     "Common: act \"on\"|\"off\"|\"pwm\" (with level 0–100), maxMin = safety: target stays on at most N minutes (ALWAYS set it for pumps, valves and heaters, e.g. 5–15), delaySec = condition must last N s first.",
+    "ONE AUTOMATION, SEVERAL ACTIONS: when one condition should do several things, write ONE rule and put the other actions in \"also\" next to \"sentence\": \"also\":[{\"target\":\"n4\",\"act\":\"on\"},{\"target\":\"n7\",\"act\":\"pwm\",\"level\":60},{\"target\":\"n2\",\"act\":\"on\",\"maxMin\":10}]. Never split one condition into many rules. The user thinks of it as one automation.",
+    "Actions only apply while the condition holds; when it stops, the card goes back to its normal state (schedule/curve/manual). So \"act\":\"off\" means \"keep it off while the condition holds\".",
     "",
     "LIMITS: at most 32 cards in total. Never touch Wi-Fi. One card per physical device. Lights with several colour channels = one pwm_curve card per channel.",
     "",
@@ -4317,6 +4319,70 @@ export function aiParse(answer) {
   return { plan };
 }
 
+/** Automatizace se stejnou podmínkou (liší se jen v tom, co ovládají) → jedna automatizace s víc akcemi. */
+function aiGroupRules(rules) {
+  const cond = (s) => JSON.stringify(["type", "src", "op", "value", "value2", "dir", "state", "start", "end", "delaySec", "holdMin", "pulseSec", "onSec", "offSec"].map((k) => s && s[k] != null ? String(s[k]) : ""));
+  const out = [];
+  const byKey = new Map();
+  for (const r of rules) {
+    const s = r && r.sentence;
+    if (!s || !s.target) { out.push(r); continue; }
+    const key = cond(s);
+    const first = byKey.get(key);
+    if (!first) {
+      const copy = Object.assign({}, r, { also: Array.isArray(r.also) ? r.also.slice() : [], names: [String(r.name || "")] });
+      byKey.set(key, copy);
+      out.push(copy);
+      continue;
+    }
+    first.also.push({ target: s.target, act: s.act, level: s.level, maxMin: s.maxMin }, ...(Array.isArray(r.also) ? r.also : []));
+    first.names.push(String(r.name || ""));
+  }
+  for (const r of out) {
+    if (!r.names) continue;
+    if (r.names.length > 1) {
+      const heads = r.names.map((n) => n.split(/\s[–—-]\s/)[0].trim());
+      if (heads[0] && heads.every((h) => h === heads[0])) r.name = heads[0];
+    }
+    delete r.names;
+  }
+  return out;
+}
+/** Další akce na stejný signál jako hlavní akce věty (před její pojistkou „nejdéle N min“; každá akce může mít vlastní). */
+function aiAddActions(graph, s, also) {
+  const node = (id) => graph.nodes.find((n) => n.id === id);
+  const into = (id) => graph.edges.filter((e) => e.to === id);
+  const mains = graph.nodes.filter((n) => n.kind === "act" && n.cardId === s.target);
+  let y = Math.max(0, ...graph.nodes.map((n) => Number(n.y) || 0)) + 130;
+  for (const main of mains) {
+    let base = into(main.id)[0];
+    if (!base) continue;
+    const g = node(base.from);
+    if (g && g.kind === "gate" && g.join === "and") {
+      const tmEdge = into(g.id).find((e) => { const t = node(e.from); return t && t.join === "timeout"; });
+      if (tmEdge) base = into(tmEdge.from)[0] || base;
+    }
+    const x0 = Number(main.x) || 0;
+    for (const a of also) {
+      const act = { id: sid("a"), kind: "act", cardId: a.target, act: a.act, value: a.act === "pwm" ? a.level : 0, x: x0, y };
+      const sec = Math.round(a.maxMin * 60);
+      if (sec > 0) {
+        const tm = { id: sid("g"), kind: "gate", join: "timeout", value: sec, x: x0 - 480, y: y + 60 };
+        const and = { id: sid("g"), kind: "gate", join: "and", x: x0 - 240, y };
+        graph.nodes.push(tm, and, act);
+        graph.edges.push({ id: sid("e"), from: base.from, fromPort: base.fromPort, to: tm.id, toPort: "in" },
+          { id: sid("e"), from: base.from, fromPort: base.fromPort, to: and.id, toPort: "in" },
+          { id: sid("e"), from: tm.id, fromPort: "no", to: and.id, toPort: "in" },
+          { id: sid("e"), from: and.id, fromPort: "yes", to: act.id, toPort: "in" });
+        y += 200;
+      } else {
+        graph.nodes.push(act);
+        graph.edges.push({ id: sid("e"), from: base.from, fromPort: base.fromPort, to: act.id, toPort: "in" });
+        y += 110;
+      }
+    }
+  }
+}
 function aiSet(block, set) {
   for (const k of AI_SET_KEYS) {
     if (!set || !(k in set)) continue;
@@ -4379,7 +4445,7 @@ export function aiApply(config, plan, helpers) {
     const b = cfg.blocks.find((x) => x.id === refs[a && a.ref]);
     if (b && b.kind === "pwm_curve" && a.set && a.set.points) lines.push("💡 „" + b.name + "“: " + b.points.map((p) => hhmm(p.t) + " " + p.v + " %").join(" → "));
   }
-  for (const r of plan.rules || []) {
+  for (const r of aiGroupRules(plan.rules || [])) {
     const src = (r && r.sentence) || {};
     const s = defaultSentence(SENTENCE_TYPES.some((t) => t.id === src.type) ? src.type : "threshold");
     for (const k of AI_SENT_KEYS) if (k in src && k !== "type") s[k] = src[k];
@@ -4393,8 +4459,23 @@ export function aiApply(config, plan, helpers) {
     if (problem) return { error: "Automatizace „" + String(r.name || "") + "“: " + problem };
     const rule = { id: newId(), kind: "rule", name: String(r.name || "Automatizace").trim().slice(0, 40) || "Automatizace", appearance: "veta", pin: -1, pinned: true, order: ++order };
     applySentence(rule, s);
+    // víc akcí na stejnou podmínku = pořád jedna automatizace (věta + další akce → tabule s bloky)
+    const also = [];
+    for (const x of Array.isArray(r.also) ? r.also : []) {
+      const target = resolve(x && x.target);
+      if (!target) return { error: "Automatizace „" + rule.name + "“: další akce míří na kartu, která v návrhu není." };
+      also.push({ target, act: x.act === "off" ? "off" : x.act === "pwm" ? "pwm" : "on", level: clamp(Number(x.level) || 0, 0, 100), maxMin: Math.max(0, Number(x.maxMin) || 0) });
+    }
+    let extra = "";
+    if (also.length) {
+      aiAddActions(rule.graph, s, also);
+      sentenceToBlocks(rule);
+      const byId = (id) => cfg.blocks.find((b) => b.id === id);
+      extra = " A také: " + also.map((x) => (x.act === "off" ? "vypni " : x.act === "pwm" ? "nastav " : "zapni ") + ((byId(x.target) || {}).name || x.target) +
+        (x.act === "pwm" ? " na " + x.level + " %" : "") + (x.maxMin > 0 ? " (nejdéle " + fmtNum(x.maxMin) + " min)" : "")).join(", ") + ".";
+    }
     cfg.blocks.push(rule);
-    lines.push("📖 " + rule.name + ": " + sentenceText(s, cfg));
+    lines.push("📖 " + rule.name + ": " + sentenceText(s, cfg) + extra);
   }
   const err = validate(cfg);
   if (err) return { error: err };

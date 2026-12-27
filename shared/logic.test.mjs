@@ -445,3 +445,38 @@ console.log("logic ok");
   const prompt = L.aiPrompt(base, "drž hladinu 45–50 cm", { board: "ESP32-S3", freePins: [4, 5] });
   assert.ok(prompt.includes("dist | sensor/vl53l0x | Vzdálenost") && prompt.includes("drž hladinu 45–50 cm") && prompt.includes("free pins: 4, 5"));
 }
+
+// AI: jedna podmínka, víc akcí = jedna automatizace
+{
+  const L = await import("./logic.mjs");
+  const base = { blocks: [
+    { id: "ph", kind: "sensor", source: "ph", name: "pH", pin: 4, metric: "value" },
+    { id: "co2", kind: "digital_out", name: "CO2", pin: 5, on: true, manual: true },
+    { id: "fan", kind: "digital_out", name: "Větrák", pin: 6, on: false, manual: true },
+    { id: "led", kind: "pwm_curve", name: "LED", pin: 7, points: [{ t: 0, v: 90 }, { t: 1439, v: 90 }] }
+  ] };
+  const r = L.aiApply(base, { rules: [{ name: "Ochrana pH", sentence: { type: "threshold", src: "ph", op: "gt", value: 7.2, target: "co2", act: "off" },
+    also: [{ target: "fan", act: "on", maxMin: 10 }, { target: "led", act: "pwm", level: 60 }] }] }, {});
+  assert.ok(r.config, r.error);
+  const rules = r.config.blocks.filter((b) => b.kind === "rule");
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].graph.nodes.filter((n) => n.kind === "act").length, 3);
+  assert.ok(rules[0].ux.sentenceBak && !rules[0].ux.sentence);
+  assert.ok(r.lines[0].includes("A také") && r.lines[0].includes("Větrák"));
+  assert.equal(L.validate(r.config), "");
+  const run = (phv) => L.evaluate(r.config, 720 * 60, 0, {}, { simValues: { ph: phv } });
+  const hi = run(7.6), lo = run(7.0);
+  assert.deepEqual([hi.co2.output, hi.fan.output, hi.led.out], [false, true, 60]);
+  assert.deepEqual([lo.co2.output, lo.fan.output, lo.led.out], [true, false, 90], "po skončení podmínky se karty vrátí do normálu");
+  // AI poslala stejnou podmínku jako víc automatizací → sloučí se do jedné
+  const split = L.aiApply(base, { rules: [
+    { name: "Ochrana pH – vypnout CO₂", sentence: { type: "threshold", src: "ph", op: "gt", value: 7.2, target: "co2", act: "off" } },
+    { name: "Ochrana pH – zapnout větrák", sentence: { type: "threshold", src: "ph", op: "gt", value: 7.2, target: "fan", act: "on" } },
+    { name: "Ochrana pH – světlo 60 %", sentence: { type: "threshold", src: "ph", op: "gt", value: 7.2, target: "led", act: "pwm", level: 60 } },
+    { name: "Jiná", sentence: { type: "threshold", src: "ph", op: "lt", value: 6, target: "fan", act: "on" } }] }, {});
+  assert.ok(split.config, split.error);
+  const rs = split.config.blocks.filter((b) => b.kind === "rule");
+  assert.deepEqual(rs.map((b) => b.name), ["Ochrana pH", "Jiná"]);
+  assert.equal(rs[0].graph.nodes.filter((n) => n.kind === "act").length, 3);
+  assert.ok(L.aiApply(base, { rules: [{ name: "x", sentence: { type: "threshold", src: "ph", target: "co2" }, also: [{ target: "nic" }] }] }, {}).error);
+}
