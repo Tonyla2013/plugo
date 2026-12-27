@@ -49,3 +49,4 @@ Hosting/.ftp-pass.tmp
 
 # binárky pro instalaci z webu (scripts/make-release.ps1)
 Hosting/plugo/firmware/
+host/public/firmware/en/
