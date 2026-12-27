@@ -3243,5 +3243,8 @@
  "pH sonda: pufr 7,00 → uložit, pufr 4,00 → uložit. Hotovo za 5 minut.": "pH probe: buffer 7.00 → save, buffer 4.00 → save. Done in 5 minutes.",
  "Připomínky údržby": "Maintenance reminders",
  "<p>Věci, na které se snadno zapomene: vyprat filtr, vyměnit vodu, UV zářivku… Zadáš, jak často, a když přijde čas, ukáže se připomínka na přehledu v Hlášení.</p><p>Klikneš <b>Hotovo</b> a odpočet začne znovu.</p><p>Připomínky se ukládají do desky, takže je uvidíš z mobilu i z počítače.</p>": "<p>Things that are easy to forget: wash the filter, change the water, the UV tube… Set how often, and when it's time a reminder shows on the overview in Reports.</p><p>Click <b>Done</b> and the countdown starts again.</p><p>Reminders are stored in the board, so you see them from your phone and computer.</p>",
- " days ago": null
+ " days ago": null,
+ " <button type=\"button\" class=\"banner-btn\" data-act=\"demo-restore\">Vrátit ukázku</button>": " <button type=\"button\" class=\"banner-btn\" data-act=\"demo-restore\">Restore the demo</button>",
+ "Vrátit původní ukázku?\nTvoje karty a automatizace v této ukázce se nahradí. Vrátíš to tlačítkem ↶.": "Restore the original demo?\nYour cards and automations in this demo will be replaced. Undo with the ↶ button.",
+ "Ukázka je zpátky.": "The demo is back."
 }

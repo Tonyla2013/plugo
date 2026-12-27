@@ -1432,6 +1432,12 @@ function toast(msg) {
 function cloneDemoDefault() {
   return JSON.parse(JSON.stringify(DEMO_DEFAULT || { version: 1, wifi: { ssid: "", password: "" }, blocks: [] }));
 }
+/** Liší se návrh v ukázce od původní ukázky? (karty nebo plochy) */
+function demoChanged() {
+  if (!DEMO || !DEMO_DEFAULT) return false;
+  const def = DEMO_DEFAULT;
+  return JSON.stringify(config.blocks) !== JSON.stringify(def.blocks || []) || JSON.stringify(config.panels || []) !== JSON.stringify(def.panels || []);
+}
 function loadDemoConfig() {
   try {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
@@ -4588,7 +4594,8 @@ function navBtn(act, label, extra) {
 function shell() {
   const banner = DEMO
     ? '<div class="banner">Ukázka Plugo v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky. <a href="https://github.com/Tonyla2013/plugo" target="_blank" rel="noopener">Zdrojový kód na GitHubu</a>' +
-      (config.blocks.length ? ' <button type="button" class="banner-btn" data-act="clear-design">Začít s prázdným návrhem</button>' : "") + "</div>"
+      (config.blocks.length ? ' <button type="button" class="banner-btn" data-act="clear-design">Začít s prázdným návrhem</button>' : "") +
+      (demoChanged() ? ' <button type="button" class="banner-btn" data-act="demo-restore">Vrátit ukázku</button>' : "") + "</div>"
     : HOST
     ? '<div class="banner">Náhled návrhu. Po nahrání bude stejná plocha v prohlížeči na ESP32. <a href="/">Sestavit a nahrát</a></div>'
     : (state.sta === false ? '<div class="banner">Deska není v domácí síti, hodiny ze sítě ještě nejdou. <a href="/portal">Přihlásit Wi-Fi</a></div>' : "");
@@ -6723,6 +6730,21 @@ async function onClick(ev) {
     await fetch("/api/reboot", { method: "POST" });
     toast("Restart…");
     setTimeout(() => location.reload(), 4000);
+    return;
+  }
+  if (act === "demo-restore") {
+    if (!confirm("Vrátit původní ukázku?\nTvoje karty a automatizace v této ukázce se nahradí. Vrátíš to tlačítkem ↶.")) return;
+    const def = cloneDemoDefault();
+    config.blocks = def.blocks || [];
+    config.panels = def.panels || [];
+    if (def.activePanel) config.activePanel = def.activePanel; else delete config.activePanel;
+    ui.view = "dash";
+    ui.editId = null;
+    ui.rulePick = null;
+    ui.cal = null;
+    save(true);
+    render();
+    toast("Ukázka je zpátky.");
     return;
   }
   if (act === "clear-design") {
