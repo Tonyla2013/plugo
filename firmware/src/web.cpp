@@ -1,6 +1,7 @@
 #include "web.h"
 
 #include <DNSServer.h>
+#include <functional>
 #include "ble_sensors.h"
 #include "espnow_link.h"
 #include <LittleFS.h>
@@ -31,17 +32,57 @@ static DNSServer dnsServer;
 static bool scanning = false;
 
 static void sendJson(int code, const String &body) {
-  server.sendHeader("Access-Control-Allow-Origin", "*");
+  // Bez Access-Control-Allow-Origin: stránka běží přímo z desky, cizí weby odpovědi číst nesmí.
   server.sendHeader("Cache-Control", "no-store");
   server.send(code, "application/json; charset=utf-8", body);
 }
 
 static void sendOptions() {
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+  // Dotaz cizího webu „smím?“ — odpověď bez povolení, prohlížeč požadavek nepošle.
   server.send(204);
 }
+
+/* ---------- Ochrana před cizími weby (v3.3) ----------
+   Host: jen adresa desky (IP, plugo.local, jméno v domácí síti) — jinak by šel trik
+   „DNS rebinding“, kdy cizí doména ukazuje na desku. Origin: změny (POST) jen ze stránky
+   desky; prohlížeč ho u cizího webu pošle vždy, nástroje bez prohlížeče (host, curl) ho neposílají. */
+static String hostOnly(String h) {
+  h.toLowerCase();
+  if (h.startsWith("[")) return h;  // IPv6 v závorkách
+  int c = h.indexOf(':');
+  return c >= 0 ? h.substring(0, c) : h;
+}
+static bool hostAllowed(const String &hostHeader) {
+  String h = hostOnly(hostHeader);
+  if (h.length() == 0) return true;  // HTTP/1.0 bez Host
+  bool ip = true;
+  for (size_t i = 0; i < h.length(); i++) if (!isdigit((unsigned char)h[i]) && h[i] != '.') { ip = false; break; }
+  if (ip) return true;
+  if (h.indexOf('.') < 0) return true;  // jedno slovo, např. „plugo“
+  static const char *localEnds[] = {".local", ".lan", ".home", ".localdomain", ".home.arpa", ".internal", ".fritz.box", ".intranet"};
+  for (const char *e : localEnds) if (h.endsWith(e)) return true;
+  return false;
+}
+static bool requestAllowed() {
+  if (!hostAllowed(server.hostHeader())) return false;
+  if (server.method() == HTTP_GET) return true;
+  String o = server.header("Origin");
+  if (o.length() == 0 || o == "null") return o.length() == 0;  // „null“ = sandbox / soubor → ne
+  int s = o.indexOf("://");
+  if (s >= 0) o = o.substring(s + 3);
+  return hostOnly(o) == hostOnly(server.hostHeader());
+}
+static void sendForbidden() {
+  sendJson(403, L("{\"ok\":false,\"error\":\"Požadavek z cizí stránky — deska ho odmítla.\"}", "{\"ok\":false,\"error\":\"Request from another site — the board refused it.\"}"));
+}
+/** Obal obsluhy: nejdřív kontrola, kdo se ptá. */
+static std::function<void()> guarded(void (*fn)()) {
+  return [fn]() {
+    if (!requestAllowed()) { sendForbidden(); return; }
+    fn();
+  };
+}
+static bool otaRefused = false;
 
 static void redirectHome() {
   server.sendHeader("Location", "/");
@@ -91,7 +132,7 @@ static void handleIndex() {
 }
 
 static void handleConfigGet() {
-  sendJson(200, configToJson(gCfg));
+  sendJson(200, configToJson(gCfg, true));
 }
 
 static void handleConfigPost() {
@@ -115,6 +156,9 @@ static void handleConfigPost() {
     return;
   }
   if (next.bakeId.length() == 0) next.bakeId = gCfg.bakeId;
+  // Hesla stránka nedostává (configToJson(…, true)) — prázdné heslo u stejné sítě = beze změny.
+  if (next.pass.length() == 0 && next.ssid == gCfg.ssid) next.pass = gCfg.pass;
+  if (next.mqttPass.length() == 0 && next.mqttUser == gCfg.mqttUser && next.mqttHost == gCfg.mqttHost) next.mqttPass = gCfg.mqttPass;
   gCfg = next;
   engineNoteConfig();
   mqttOnConfig();
@@ -264,8 +308,13 @@ static void handleWifi() {
   JsonDocument doc;
   String err;
   if (readBody(doc, err)) {
+    String oldSsid = gCfg.ssid;
     if (!doc["ssid"].isNull()) gCfg.ssid = doc["ssid"].as<String>().substring(0, 32);
-    if (!doc["password"].isNull()) gCfg.pass = doc["password"].as<String>().substring(0, 64);
+    if (!doc["password"].isNull()) {
+      String p = doc["password"].as<String>().substring(0, 64);
+      // prázdné heslo u stejné sítě = stránka ho jen nezná (deska ho neposílá) → ponechat
+      if (p.length() || gCfg.ssid != oldSsid) gCfg.pass = p;
+    }
     if (!doc["static"].isNull()) gCfg.wifiStatic = !!doc["static"];
     if (!doc["ip"].isNull()) gCfg.wifiIp = doc["ip"].as<String>().substring(0, 15);
     if (!doc["gateway"].isNull()) gCfg.wifiGateway = doc["gateway"].as<String>().substring(0, 15);
@@ -451,6 +500,8 @@ static void handleOtaDone() {
 
 static void handleOtaUpload() {
   HTTPUpload &up = server.upload();
+  if (up.status == UPLOAD_FILE_START) otaRefused = !requestAllowed();
+  if (otaRefused) return;  // nahrání z cizí stránky se nezapíše
   if (up.status == UPLOAD_FILE_START) {
     Serial.println("OTA zacatek");
     if (!boardHasOtaSlot()) { Serial.println("OTA: neni druhe misto na program"); return; }
@@ -476,29 +527,31 @@ void webBegin() {
     server.send_P(200, "image/svg+xml", APP_ICON_SVG);
   });
   server.on("/manifest.webmanifest", HTTP_GET, []() { server.send_P(200, "application/manifest+json", APP_MANIFEST); });
-  server.on("/api/config", HTTP_GET, handleConfigGet);
-  server.on("/api/config", HTTP_POST, handleConfigPost);
-  server.on("/api/dose-history", HTTP_GET, handleDoseHistory);
-  server.on("/api/journal", HTTP_GET, handleJournal);
-  server.on("/api/history", HTTP_GET, handleHistory);
-  server.on("/api/log", HTTP_GET, handleLog);
-  server.on("/api/log.csv", HTTP_GET, handleLogCsv);
-  server.on("/api/log-clear", HTTP_POST, handleLogClear);
-  server.on("/api/fs", HTTP_GET, handleFs);
-  server.on("/api/state", HTTP_GET, handleState);
-  server.on("/api/time", HTTP_POST, handleTime);
-  server.on("/api/wifi", HTTP_POST, handleWifi);
-  server.on("/api/pwm-sim", HTTP_POST, handlePwmSim);
-  server.on("/api/scan", HTTP_GET, handleScan);
-  server.on("/api/ble", HTTP_GET, handleBle);
-  server.on("/api/espnow", HTTP_GET, handleEspnow);
-  server.on("/api/i2c-scan", HTTP_GET, handleI2cScan);
-  server.on("/api/notify-test", HTTP_POST, handleNotifyTest);
-  server.on("/api/cmd", HTTP_POST, handleCmd);
-  server.on("/api/feed", HTTP_POST, handleFeed);
-  server.on("/api/reboot", HTTP_POST, handleReboot);
-  server.on("/api/reset", HTTP_POST, handleReset);
-  server.on("/api/ota", HTTP_POST, handleOtaDone, handleOtaUpload);
+  server.on("/api/config", HTTP_GET, guarded(handleConfigGet));
+  server.on("/api/config", HTTP_POST, guarded(handleConfigPost));
+  server.on("/api/dose-history", HTTP_GET, guarded(handleDoseHistory));
+  server.on("/api/journal", HTTP_GET, guarded(handleJournal));
+  server.on("/api/history", HTTP_GET, guarded(handleHistory));
+  server.on("/api/log", HTTP_GET, guarded(handleLog));
+  server.on("/api/log.csv", HTTP_GET, guarded(handleLogCsv));
+  server.on("/api/log-clear", HTTP_POST, guarded(handleLogClear));
+  server.on("/api/fs", HTTP_GET, guarded(handleFs));
+  server.on("/api/state", HTTP_GET, guarded(handleState));
+  server.on("/api/time", HTTP_POST, guarded(handleTime));
+  server.on("/api/wifi", HTTP_POST, guarded(handleWifi));
+  server.on("/api/pwm-sim", HTTP_POST, guarded(handlePwmSim));
+  server.on("/api/scan", HTTP_GET, guarded(handleScan));
+  server.on("/api/ble", HTTP_GET, guarded(handleBle));
+  server.on("/api/espnow", HTTP_GET, guarded(handleEspnow));
+  server.on("/api/i2c-scan", HTTP_GET, guarded(handleI2cScan));
+  server.on("/api/notify-test", HTTP_POST, guarded(handleNotifyTest));
+  server.on("/api/cmd", HTTP_POST, guarded(handleCmd));
+  server.on("/api/feed", HTTP_POST, guarded(handleFeed));
+  server.on("/api/reboot", HTTP_POST, guarded(handleReboot));
+  server.on("/api/reset", HTTP_POST, guarded(handleReset));
+  server.on("/api/ota", HTTP_POST, guarded(handleOtaDone), handleOtaUpload);
+  static const char *hdrs[] = {"Origin"};
+  server.collectHeaders(hdrs, 1);
   const char *captive[] = {"/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt", "/fwlink"};
   for (const char *path : captive) server.on(path, HTTP_ANY, redirectPortal);
   server.onNotFound([]() {

@@ -1331,13 +1331,14 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   return true;
 }
 
-String configToJson(const AppConfig &cfg) {
+String configToJson(const AppConfig &cfg, bool hideSecrets) {
   JsonDocument doc;
   doc["version"] = 1;
   doc["bakeId"] = cfg.bakeId;
   JsonObject wifi = doc["wifi"].to<JsonObject>();
   wifi["ssid"] = cfg.ssid;
-  wifi["password"] = cfg.pass;
+  wifi["password"] = hideSecrets ? "" : cfg.pass;
+  if (hideSecrets && cfg.pass.length()) wifi["passSet"] = true;
   wifi["static"] = cfg.wifiStatic;
   wifi["ip"] = cfg.wifiIp;
   wifi["gateway"] = cfg.wifiGateway;
@@ -1348,7 +1349,8 @@ String configToJson(const AppConfig &cfg) {
   mqtt["host"] = cfg.mqttHost;
   mqtt["port"] = cfg.mqttPort;
   mqtt["user"] = cfg.mqttUser;
-  mqtt["password"] = cfg.mqttPass;
+  mqtt["password"] = hideSecrets ? "" : cfg.mqttPass;
+  if (hideSecrets && cfg.mqttPass.length()) mqtt["passSet"] = true;
   mqtt["prefix"] = cfg.mqttPrefix.length() ? cfg.mqttPrefix : "esp_os";
   if (cfg.storage.length()) doc["storage"] = cfg.storage;
   JsonObject en = doc["espnow"].to<JsonObject>();

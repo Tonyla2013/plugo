@@ -258,7 +258,8 @@ void cancelSave();
 void saveNow();
 void storeLoop();
 bool parseConfig(const String &json, AppConfig &cfg, String &err);
-String configToJson(const AppConfig &cfg);
+/** hideSecrets: bez hesel Wi‑Fi a MQTT (pro stránku); do souboru se ukládají celá. */
+String configToJson(const AppConfig &cfg, bool hideSecrets = false);
 const char *kindName(Kind kind);
 
 // v3: pomocníci pro druhy čidel (config.cpp).

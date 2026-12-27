@@ -4371,6 +4371,7 @@ export function shareableConfig(cfg) {
 export function importConfig(current, incoming) {
   if (!incoming || typeof incoming !== "object" || !Array.isArray(incoming.blocks)) return { config: null, error: "Tohle není návrh Plugo (chybí seznam prvků)." };
   if (incoming.blocks.length > 32) return { config: null, error: "Návrh má víc než 32 prvků." };
+  if (incoming.blocks.some((b) => !b || typeof b !== "object" || Array.isArray(b))) return { config: null, error: "Tohle není návrh Plugo (poškozený seznam prvků)." };
   const next = JSON.parse(JSON.stringify(incoming));
   next.version = current.version || next.version || 1;
   if (current.wifi) next.wifi = JSON.parse(JSON.stringify(current.wifi)); else delete next.wifi;

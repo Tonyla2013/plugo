@@ -1270,6 +1270,8 @@ const CAL = {
     { text: "Nádrž je <b>prázdná</b> (nebo sonda leží na dně bez vody).", save: (b, v) => { b.v7 = clamp(v, 0, 3.3); } },
     { text: "Nádrž je <b>plná</b> — sonda je na dně pod vodou.", save: (b, v, val, ref) => { b.v4 = clamp(v, 0, 3.3); b.kh = clamp(ref, 1, 5000); } }] }
 };
+/** Číslo do HTML — cokoli jiného než číslo (např. z importovaného souboru) se nevloží jako text. */
+function numTxt(v) { const n = Number(v); return Number.isFinite(n) ? String(n) : "0"; }
 function todayStr() {
   const d = new Date();
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -1852,7 +1854,7 @@ function cardHtml(block, free) {
         : '<div class="muted">128×64 — v nastavení vyber řádky</div>');
   } else if (block.kind === "thermostat" && look === "termostat") {
     body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><div class="num" data-live="temp:' + id + '">—</div></div>' +
-      '<div class="meta">cíl ' + block.target + ' °C · ±' + block.hysteresis + ' · <span data-live="mode:' + id + '">Vypnuto</span></div>';
+      '<div class="meta">cíl ' + numTxt(block.target) + ' °C · ±' + numTxt(block.hysteresis) + ' · <span data-live="mode:' + id + '">Vypnuto</span></div>';
   } else if (block.kind === "thermostat") {
     body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><span data-live="temp:' + id + '">—</span><span data-live="mode:' + id + '"></span></div>';
   } else if (block.kind === "buzzer") {
@@ -2194,7 +2196,7 @@ function distanceFieldsHtml(block, note) {
   return html;
 }
 function numField(block, field, label, step, min, max) {
-  return '<label>' + label + '<input type="number" data-field="' + field + '" data-id="' + esc(block.id) + '" step="' + step + '" min="' + min + '" max="' + max + '" value="' + block[field] + '"></label>';
+  return '<label>' + label + '<input type="number" data-field="' + field + '" data-id="' + esc(block.id) + '" step="' + step + '" min="' + min + '" max="' + max + '" value="' + esc(block[field]) + '"></label>';
 }
 function ruleName(id) {
   const block = blockById(id);
@@ -3584,7 +3586,7 @@ function editHtml() {
     extra = inputSelect(block, true) +
       '<div class="choices"><button type="button" data-act="heat" class="' + (block.mode !== "cool" ? "on" : "") + '">Topit</button>' +
       '<button type="button" data-act="cool" class="' + (block.mode === "cool" ? "on" : "") + '">Chladit</button></div>' +
-      '<label>Cíl °C<input type="range" data-field="target" data-id="' + id + '" min="' + block.tmin + '" max="' + block.tmax + '" step="0.1" value="' + block.target + '"><strong data-target-label>' + block.target + "</strong></label>" +
+      '<label>Cíl °C<input type="range" data-field="target" data-id="' + id + '" min="' + numTxt(block.tmin) + '" max="' + numTxt(block.tmax) + '" step="0.1" value="' + numTxt(block.target) + '"><strong data-target-label>' + numTxt(block.target) + "</strong></label>" +
       numField(block, "hysteresis", "Hystereze (°C). U cíle 24 a hodnoty 0,5 se topení sepne na 23,5 a vypne na 24,5.", "0.1", "0", "20") +
       numField(block, "tmin", "Minimum (°C), pod ním chlazení nesepne", "0.1", "-40", "125") +
       numField(block, "tmax", "Maximum (°C), nad ním topení vypne", "0.1", "-40", "125") +
@@ -4470,7 +4472,7 @@ function systemHtml() {
       "<p class=\"muted\">Po přihlášení k Wi-Fi se čas stáhne sám (NTP, středoevropský čas). Dokud není, křivky a časové plány stojí. Ruční čas platí, dokud nezvolíš čas ze sítě.</p>" +
       '<div class="actions"><input id="set-time" type="time" value="' + hhmm(state.timeSource === "none" ? 0 : Math.floor((Number(state.secondOfDay) || 0) / 60)) + '"><button type="button" data-act="set-time">Nastavit čas</button><button type="button" data-act="use-ntp">Čas ze sítě</button></div>') +
     "<h2>Wi-Fi</h2><label>Název sítě<input data-field=\"ssid\" value=\"" + esc(wifi.ssid || "") + "\" maxlength=\"32\"></label>" +
-    "<label>Heslo<input data-field=\"password\" type=\"password\" value=\"" + esc(wifi.password || "") + "\" maxlength=\"64\" autocomplete=\"off\"></label>" +
+    "<label>Heslo<input data-field=\"password\" type=\"password\" value=\"" + esc(wifi.password || "") + "\" maxlength=\"64\" autocomplete=\"off\"" + (wifi.passSet && !wifi.password ? " placeholder=\"•••••• uložené v desce — vyplň jen při změně\"" : "") + "></label>" +
     checkWifiStatic(wifi) +
     '<label>Pevná IP<input data-field="wifi-ip" inputmode="decimal" autocomplete="off" value="' + esc(wifi.ip || "") + '" placeholder="192.168.1.50" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
     '<label>Brána<input data-field="wifi-gateway" inputmode="decimal" autocomplete="off" value="' + esc(wifi.gateway || "") + '" placeholder="192.168.1.1" maxlength="15"' + (wifi.static ? "" : " disabled") + "></label>" +
@@ -4487,7 +4489,7 @@ function systemHtml() {
     '<label>Broker<input data-field="mqtt-host" value="' + esc(mqtt.host || "") + '" maxlength="64"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
     '<label>Port<input data-field="mqtt-port" type="number" value="' + (mqtt.port || 1883) + '" min="1" max="65535"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
     '<label>Uživatel<input data-field="mqtt-user" value="' + esc(mqtt.user || "") + '" maxlength="32"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
-    '<label>Heslo<input data-field="mqtt-password" type="password" value="' + esc(mqtt.password || "") + '" maxlength="64" autocomplete="off"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
+    '<label>Heslo<input data-field="mqtt-password" type="password" value="' + esc(mqtt.password || "") + '" maxlength="64" autocomplete="off"' + (mqtt.passSet && !mqtt.password ? ' placeholder="•••••• uložené v desce"' : "") + (mqtt.enabled ? "" : " disabled") + "></label>" +
     '<label>Předpona topic<input data-field="mqtt-prefix" value="' + esc(mqtt.prefix || "esp_os") + '" maxlength="32"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
     espnowSystemHtml() +
     "<h2>Záloha konfigurace</h2>" +

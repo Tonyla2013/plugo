@@ -3246,5 +3246,8 @@
  " days ago": null,
  " <button type=\"button\" class=\"banner-btn\" data-act=\"demo-restore\">Vrátit ukázku</button>": " <button type=\"button\" class=\"banner-btn\" data-act=\"demo-restore\">Restore the demo</button>",
  "Vrátit původní ukázku?\nTvoje karty a automatizace v této ukázce se nahradí. Vrátíš to tlačítkem ↶.": "Restore the original demo?\nYour cards and automations in this demo will be replaced. Undo with the ↶ button.",
- "Ukázka je zpátky.": "The demo is back."
+ "Ukázka je zpátky.": "The demo is back.",
+ "Tohle není návrh Plugo (poškozený seznam prvků).": "This is not a Plugo design (damaged list of items).",
+ " placeholder=\"•••••• uložené v desce — vyplň jen při změně\"": " placeholder=\"•••••• stored in the board — fill in only to change\"",
+ " placeholder=\"•••••• uložené v desce\"": " placeholder=\"•••••• stored in the board\""
 }
