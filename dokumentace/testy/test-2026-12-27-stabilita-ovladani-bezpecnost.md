@@ -35,7 +35,7 @@ Ověřeno na desce: cizí Origin → 403, stránka desky → funguje (uložení 
 
 | Závažnost | Nález | Návrh |
 |---|---|---|
-| 🔴 vysoká | **Wi‑Fi síť desky „Plugo-XXXX“ je stále otevřená bez hesla**, i když je deska připojená doma. Kdokoli v dosahu (soused, ulice) se připojí a desku ovládá. | Vypnout vlastní síť desky po připojení k domácí Wi‑Fi (zapnout jen když domácí síť 5 min nejde), nebo jí dát heslo. |
+| ✅ opraveno v 3.3.2 | ~~Wi‑Fi síť desky „Plugo-XXXX“ byla otevřená bez hesla.~~ | Po nastavení domácí Wi‑Fi má heslo (vlastní, jinak heslo domácí Wi‑Fi). Když domácí síť 3 min nejde, otevře se kvůli novému nastavení. |
 | 🟠 střední | **Žádné přihlášení** — kdo je v domácí síti, může vše. | Volitelný PIN pro změny (prohlížení bez PINu). |
 | 🟠 střední | Pomalý / zlomyslný klient zdrží web i řízení (web a automatika běží v jedné smyčce). | Web do vlastní úlohy, nebo kratší časové limity. |
 | 🟡 nízká | Tokeny upozornění (Telegram, ntfy) jsou v `/api/config` čitelné ze sítě. | Skrýt jako hesla. |

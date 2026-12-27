@@ -4451,6 +4451,20 @@ function pinsDownload() {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
+/** v3.3.1 Heslo vlastní sítě desky (Plugo-XXXX). */
+function apPassHtml(wifi) {
+  const name = state.ap || "Plugo-XXXX";
+  const own = wifi.apPassSet || (wifi.apPass || "").length >= 8;
+  let status;
+  if (DEMO || HOST) status = "Jakmile je nastavená domácí Wi‑Fi, dostane síť desky heslo — nikdo cizí v dosahu se k desce nepřipojí.";
+  else if (state.apSecured) status = "🔒 Síť „" + name + "“ je chráněná heslem: " + (own ? "vlastním heslem níže." : "<b>stejným jako tvoje domácí Wi‑Fi</b>.");
+  else if (wifi.ssid) status = "🔓 Síť „" + name + "“ je teď otevřená — domácí Wi‑Fi se nepřipojila (po 3 minutách se síť desky otevře, abys ji mohl znovu nastavit). Až se deska připojí, zamkne se.";
+  else status = "🔓 Síť „" + name + "“ je otevřená, dokud nenastavíš domácí Wi‑Fi.";
+  return "<h2>Síť desky " + helpDot("appass") + "</h2><p class=\"muted\">" + status + "</p>" +
+    '<label>Vlastní heslo sítě desky (aspoň 8 znaků, nepovinné)<input data-field="ap-pass" type="password" maxlength="63" autocomplete="new-password" value="' + esc(wifi.apPass || "") + '"' +
+    (own && !wifi.apPass ? ' placeholder="•••••• uložené v desce"' : ' placeholder="prázdné = heslo domácí Wi‑Fi"') + "></label>" +
+    (own ? '<div class="actions"><button type="button" data-act="ap-pass-clear">Používat heslo domácí Wi‑Fi</button></div>' : "");
+}
 function systemHtml() {
   const wifi = config.wifi || { ssid: "", password: "", static: false, ip: "", gateway: "", mask: "", dns: "" };
   const mqtt = config.mqtt || { enabled: false, host: "", port: 1883, user: "", password: "", prefix: "esp_os" };
@@ -4483,6 +4497,7 @@ function systemHtml() {
     (HOST ? "" : '<button type="button" data-act="scan">Vyhledat sítě</button>') + "</div>" +
     (ui.scanning ? "<p class=\"muted\">Hledám sítě…</p>" : "") +
     '<div class="choices">' + nets + "</div>" +
+    apPassHtml(wifi) +
     "<h2>MQTT (volitelné)</h2>" +
     "<p class=\"muted\">Home Assistant discovery a stavy na brokeru. Vypnuto = jen lokální web.</p>" +
     checkMqtt(mqtt) +
@@ -4964,6 +4979,15 @@ function onField(ev) {
   }
   if (field === "board") { switchBoard(el.value); return; }
   if (field === "ssid") { config.wifi.ssid = el.value.slice(0, 32); scheduleSave(); return; }
+  if (field === "ap-pass") {
+    const v = el.value.slice(0, 63);
+    if (v.length && v.length < 8) { if (ev.type === "change") toast("Heslo sítě desky musí mít aspoň 8 znaků."); return; }
+    config.wifi = config.wifi || {};
+    config.wifi.apPass = v;
+    delete config.wifi.apPassClear;
+    if (v.length) scheduleSave();
+    return;
+  }
   if (field === "password") { config.wifi.password = el.value.slice(0, 64); scheduleSave(); return; }
   if (field === "wifi-static") {
     config.wifi.static = !!el.checked;
@@ -6469,6 +6493,16 @@ async function onClick(ev) {
     toast("Kalibrace uložená ✓ Za chvíli uvidíš novou hodnotu.");
     return;
   }
+  if (act === "ap-pass-clear") {
+    config.wifi = config.wifi || {};
+    config.wifi.apPass = "";
+    config.wifi.apPassClear = true;
+    config.wifi.apPassSet = false;
+    scheduleSave();
+    render();
+    toast("Síť desky bude mít heslo jako domácí Wi‑Fi.");
+    return;
+  }
   if (act === "rem-add") {
     config.reminders = config.reminders || [];
     if (config.reminders.length >= 20) { toast("Víc než 20 připomínek deska neuloží."); return; }
@@ -7229,6 +7263,7 @@ const HELP = {
   "pulse": { t: "Trvale nebo impulz?", b: "<p><b>Trvale</b> — relé zůstane sepnuté, dokud ho nevypneš (lampa, čerpadlo, topení).</p><p><b>Impulz</b> — relé sepne jen na chvilku a samo pustí, <b>jako když zmáčkneš tlačítko</b>. Hodí se pro garážová vrata, bránu, zvonek nebo bistabilní (impulzní) relé.</p><p>Automatizace pak cvakne jen jednou, když podmínka začne platit — ne pořád dokola.</p>", ex: "Ovladač vrat potřebuje stisk na půl sekundy → impulz 0,5 s." },
   "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
   "cal": { t: "Kalibrace", b: "<p>Sondy (pH, ORP, EC, kyslík) časem stárnou a začnou ukazovat trochu jinak. Kalibrace je porovná se známým roztokem a deska si spočítá opravu.</p><p>Průvodce tě provede krok za krokem: ponoříš sondu, počkáš, až se hodnota <b>ustálí</b> (ukáže se ✓), a klikneš Uložit. Datum se zapíše a na přehledu ti připomene, až bude čas zase.</p><p>Kalibrační roztoky kupuj čerstvé — otevřený pufr vydrží jen pár týdnů.</p>", ex: "pH sonda: pufr 7,00 → uložit, pufr 4,00 → uložit. Hotovo za 5 minut." },
+  "appass": { t: "Heslo sítě desky", b: "<p>Deska má vlastní Wi‑Fi síť <b>Plugo-XXXX</b> — přes ni se nastavuje poprvé. Dřív byla pořád otevřená, takže se k desce mohl připojit kdokoli v dosahu (soused, ulice) a ovládat ji.</p><p>Teď: jakmile je nastavená domácí Wi‑Fi, síť desky dostane heslo. Pokud nevyplníš vlastní, je to <b>heslo tvé domácí Wi‑Fi</b> — to znáš jen ty.</p><p>Když se deska k domácí síti 3 minuty nepřipojí (třeba po změně hesla routeru), síť desky se zase otevře, abys ji mohl nastavit znovu.</p>", ex: "Telefon v síti Plugo-1A2B → zadej heslo své domácí Wi‑Fi." },
   "reminders": { t: "Připomínky údržby", b: "<p>Věci, na které se snadno zapomene: vyprat filtr, vyměnit vodu, UV zářivku… Zadáš, jak často, a když přijde čas, ukáže se připomínka na přehledu v Hlášení.</p><p>Klikneš <b>Hotovo</b> a odpočet začne znovu.</p><p>Připomínky se ukládají do desky, takže je uvidíš z mobilu i z počítače.</p>" },
   "spi.cs": { t: "Piny SPI", b: "<p>Modul s MAX31855/MAX31865 komunikuje po sběrnici SPI: <b>SO/SDO</b> posílá data do desky, <b>CLK</b> je takt, <b>CS</b> vybírá čidlo a <b>SDI</b> (jen MAX31865) posílá data do čidla.</p><p>Můžeš použít libovolné volné piny — deska je ovládá programově. Každé čidlo potřebuje vlastní CS.</p>" },
   "feed": { t: "Krmení / údržba", b: "<p>Při krmení ryb nebo čištění akvária je potřeba na chvíli zastavit filtr a proudová čerpadla — jinak krmení odplave do filtru.</p><p>U karet, které mají zastavit, zaškrtni <b>Při krmení zastavit</b>. Na přehledu se objeví tlačítko <b>🐟 Krmení</b>: jedno klepnutí vše zastaví, po nastavené době (výchozí 10 min) se vše samo rozjede. Druhé klepnutí krmení ukončí hned.</p><p>Když deska mezitím restartuje, krmení se zruší a vše jede normálně.</p>", ex: "Filtr + proudové čerpadlo stop na 10 min, světlo svítí dál." },

@@ -479,6 +479,8 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   next.wifiGateway = cleanText(doc["wifi"]["gateway"] | "", 15);
   next.wifiMask = cleanText(doc["wifi"]["mask"] | "", 15);
   next.wifiDns = cleanText(doc["wifi"]["dns"] | "", 15);
+  next.apPass = cleanText(doc["wifi"]["apPass"] | "", 63);
+  if (next.apPass.length() && next.apPass.length() < 8) next.apPass = "";  // WPA2 chce aspoň 8 znaků
   if (!doc["mqtt"].isNull()) {
     next.mqttEnabled = doc["mqtt"]["enabled"] | false;
     next.mqttHost = cleanText(doc["mqtt"]["host"] | "", 64);
@@ -1339,6 +1341,8 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
   wifi["ssid"] = cfg.ssid;
   wifi["password"] = hideSecrets ? "" : cfg.pass;
   if (hideSecrets && cfg.pass.length()) wifi["passSet"] = true;
+  wifi["apPass"] = hideSecrets ? "" : cfg.apPass;
+  if (hideSecrets && cfg.apPass.length()) wifi["apPassSet"] = true;
   wifi["static"] = cfg.wifiStatic;
   wifi["ip"] = cfg.wifiIp;
   wifi["gateway"] = cfg.wifiGateway;

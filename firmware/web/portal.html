@@ -122,7 +122,7 @@ $("go").onclick = async () => {
     await new Promise((r) => setTimeout(r, 1000));
     const s = await state();
     if (s && s.sta) {
-      say("ok", "Připojeno ✔ Deska má v síti <b>" + esc(name) + "</b> adresu <b>" + esc(s.staIp) + "</b>.<br>Přepni telefon zpátky na domácí Wi-Fi a otevři " + links(s.staIp) + ".");
+      say("ok", "Připojeno ✔ Deska má v síti <b>" + esc(name) + "</b> adresu <b>" + esc(s.staIp) + "</b>.<br>Přepni telefon zpátky na domácí Wi-Fi a otevři " + links(s.staIp) + ".<br>🔒 Síť desky bude mít za chvíli heslo — <b>stejné jako tvoje domácí Wi-Fi</b>, aby se k desce nepřipojil nikdo cizí.");
       $("go").disabled = false;
       showNow();
       return;

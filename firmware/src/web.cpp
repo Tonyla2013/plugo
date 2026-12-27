@@ -156,9 +156,13 @@ static void handleConfigPost() {
     return;
   }
   if (next.bakeId.length() == 0) next.bakeId = gCfg.bakeId;
+  bool apChanged = false;
   // Hesla stránka nedostává (configToJson(…, true)) — prázdné heslo u stejné sítě = beze změny.
   if (next.pass.length() == 0 && next.ssid == gCfg.ssid) next.pass = gCfg.pass;
+  if (next.apPass.length() == 0) next.apPass = gCfg.apPass;  // zrušit jde jen pole „apPassClear“
+  if (body.indexOf("\"apPassClear\":true") >= 0) next.apPass = "";
   if (next.mqttPass.length() == 0 && next.mqttUser == gCfg.mqttUser && next.mqttHost == gCfg.mqttHost) next.mqttPass = gCfg.mqttPass;
+  apChanged = next.apPass != gCfg.apPass || next.pass != gCfg.pass;
   gCfg = next;
   engineNoteConfig();
   mqttOnConfig();
@@ -166,6 +170,7 @@ static void handleConfigPost() {
   journalPush("config", L("Ulozeno", "Saved"));
   wsBroadcastJournal();
   sendJson(200, "{\"ok\":true}");
+  if (apChanged) { delay(50); netApRefresh(); }  // až po odpovědi — nové heslo odpojí telefony na síti desky
 }
 
 static void handleJournal() {
@@ -266,6 +271,7 @@ static void handleState() {
   doc["staIp"] = netStaIp();
   doc["ap"] = netApName();
   doc["sta"] = netConnected();
+  doc["apSecured"] = netApSecured();
   doc["wifiSsid"] = gCfg.ssid;
   if (netConnected()) doc["wifiRssi"] = WiFi.RSSI();
   doc["version"] = ESP_OS_VERSION;
@@ -322,8 +328,9 @@ static void handleWifi() {
     if (!doc["dns"].isNull()) gCfg.wifiDns = doc["dns"].as<String>().substring(0, 15);
     saveNow();
   }
+  sendJson(200, "{\"ok\":true}");  // nejdřív odpověď — změna sítě může telefon odpojit
+  delay(50);
   netConnectSta();
-  sendJson(200, "{\"ok\":true}");
 }
 
 static void handlePwmSim() {

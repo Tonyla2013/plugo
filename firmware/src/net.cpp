@@ -11,6 +11,33 @@ static bool ntpStarted = false;
 static uint32_t lastTry = 0;
 static uint32_t ntpAt = 0;
 static bool announced = false;
+// v3.3.1: vlastní síť desky (Plugo-XXXX) má heslo, jakmile je nastavená domácí Wi‑Fi —
+// jinak by se k desce připojil kdokoli v dosahu. Heslo = „heslo sítě desky“, jinak heslo
+// domácí Wi‑Fi (to majitel zná). Když se domácí síť 3 minuty nedaří, síť se otevře,
+// aby šla deska znovu nastavit (třeba po změně hesla routeru).
+static bool apSecured = false;
+static uint32_t staOkAt = 0;
+static const uint32_t kOpenAfterMs = 180000;
+static uint32_t connectedAt = 0;
+
+static String apPassword() {
+  if (!gCfg.ssid.length()) return "";
+  if (gCfg.apPass.length() >= 8) return gCfg.apPass;
+  if (gCfg.pass.length() >= 8) return gCfg.pass;
+  return "";
+}
+static void startAp(bool secure) {
+  String pw = secure ? apPassword() : String();
+  WiFi.softAP(apName.c_str(), pw.length() ? pw.c_str() : nullptr, 6, 0, 4);
+  apSecured = pw.length() > 0;
+  Serial.printf("[wifi] AP %s %s\n", apName.c_str(), apSecured ? "s heslem" : "otevrena");
+}
+bool netApSecured() { return apSecured; }
+void netApRefresh() {
+  if (!apSecured && !netConnected()) return;  // otevřená kvůli nastavení — zamkne netLoop
+  staOkAt = millis();
+  startAp(true);
+}
 
 const String &netApName() { return apName; }
 
@@ -72,7 +99,8 @@ void netConnectSta() {
   }
   // AP_STA až při připojení k domácí síti — čisté WIFI_AP je stabilnější pro telefon.
   WiFi.mode(WIFI_AP_STA);
-  WiFi.softAP(apName.c_str(), nullptr, 6, 0, 4);
+  staOkAt = millis();
+  startAp(apSecured);  // zamyká až netLoop po připojení (telefon na síti desky musí vidět novou adresu)
   applyStaAddress();
   WiFi.begin(gCfg.ssid.c_str(), gCfg.pass.c_str());
   lastTry = millis();
@@ -91,8 +119,8 @@ void netBegin() {
   // Nejdřív jen AP (bez STA/scan) — telefony se jinak často odmítnou asociovat.
   WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  bool apOk = WiFi.softAP(apName.c_str(), nullptr, 6, 0, 4);
-  Serial.printf("[wifi] AP %s %s ip=%s\n", apName.c_str(), apOk ? "OK" : "FAIL", WiFi.softAPIP().toString().c_str());
+  startAp(true);
+  Serial.printf("[wifi] AP ip=%s\n", WiFi.softAPIP().toString().c_str());
   if (MDNS.begin("plugo")) MDNS.addService("http", "tcp", 80);
   if (gCfg.ssid.length()) {
     delay(300);
@@ -102,6 +130,10 @@ void netBegin() {
 
 void netLoop() {
   if (netConnected()) {
+    if (!connectedAt) connectedAt = millis();
+    staOkAt = millis();
+    // domácí síť jde → zamknout; když je na síti desky telefon (právě nastavuje), dát mu 90 s na přečtení nové adresy
+    if (!apSecured && apPassword().length() && (WiFi.softAPgetStationNum() == 0 || millis() - connectedAt > 90000)) startAp(true);
     if (!announced) {
       announced = true;
       Serial.print("sit ");
@@ -118,6 +150,8 @@ void netLoop() {
     return;
   }
   announced = false;
+  connectedAt = 0;
+  if (apSecured && millis() - staOkAt > kOpenAfterMs) startAp(false);  // záchrana: znovu nastavit
   if (gCfg.ssid.length() && millis() - lastTry > 30000) {
     lastTry = millis();
     applyStaAddress();

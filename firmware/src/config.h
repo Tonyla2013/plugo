@@ -233,6 +233,7 @@ struct AppConfig {
   String wifiGateway;
   String wifiMask;
   String wifiDns;
+  String apPass;  // v3.3.1 heslo vlastní sítě desky (8–63 znaků); prázdné = heslo domácí Wi‑Fi
   bool mqttEnabled;
   String mqttHost;
   int mqttPort;
