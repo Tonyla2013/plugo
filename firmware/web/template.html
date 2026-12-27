@@ -3564,7 +3564,7 @@ function addHtml() {
     }).join("");
     const hint = pinRole(draft) === "i2c"
       ? (bus ? "<p class=\"muted\">Sběrnice už je na SDA " + bus.pin + " a SCL " + bus.pin2 + ".</p>" : "<p class=\"muted\">Tohle je SDA. SCL se doladí v nastavení, na téhle desce je obvykle GPIO " + currentBoard().i2c[1] + ".</p>")
-      : (draft.source === "ph" || draft.source === "tds" || draft.source === "ntc" ? "<p class=\"muted\">Napětí jde měřit jen na " + analogPinsText() + " — ostatní piny jsou zašedlé.</p>" : "");
+      : (pinNeedsAnalog(draft) ? "<p class=\"muted\">Napětí jde měřit jen na " + analogPinsText() + " — ostatní piny jsou zašedlé.</p>" : "");
     const title = pinRole(draft) === "i2c" ? "Na který pin SDA?" : "Na který pin?";
     return '<section class="panel">' + wizardStepsHtml(1) + "<h2>" + title + helpDot(pinRole(draft) === "i2c" ? "i2c" : "wizard.pin") + "</h2>" +
       (preset ? '<p class="muted">' + esc(preset.name) + "</p>" : "") +
@@ -3935,10 +3935,22 @@ function encoderFieldsHtml(block) {
 function counterFieldsHtml(block) {
   const id = esc(block.id);
   const opt = (val, label) => '<button type="button" class="' + (block.metric === val ? "on" : "") + '" data-act="counter-metric" data-id="' + id + '" data-val="' + val + '">' + label + "</button>";
-  return "<h3>Co ukazovat</h3>" +
-    '<div class="choices">' + opt("min", "Za minutu") + opt("hour", "Za hodinu") + opt("total", "Celkem") + "</div>" +
-    '<label>Pulzů na jednotku ' + helpDot("cnt.scale") + ' <input type="number" data-field="cnt-scale" data-id="' + id + '" min="0.001" step="any" value="' + esc(block.scale) + '"></label>' +
-    '<p class="muted">Celkem od zapnutí: <b data-live="extra:' + id + '">—</b></p>';
+  const mode = block.mode === "rain" || block.mode === "wind" ? block.mode : "";
+  const useBtn = (val, label) => '<button type="button" class="' + (mode === val ? "on" : "") + '" data-act="counter-mode" data-id="' + id + '" data-val="' + val + '">' + label + "</button>";
+  const per = Number(block.scale) > 0 ? 1 / Number(block.scale) : 0;
+  const perTxt = String(Math.round(per * 1000) / 1000).replace(".", ",");
+  return "<h3>Co to počítá</h3>" +
+    '<div class="choices">' + useBtn("", "Obecné pulzy") + useBtn("rain", "Srážkoměr") + useBtn("wind", "Anemometr (vítr)") + "</div>" +
+    "<h3>Co ukazovat</h3>" +
+    (mode === "rain" ? '<div class="choices">' + opt("total", "Napršelo (mm)") + opt("hour", "Jak silně prší (mm/h)") + "</div>" +
+        '<label>Pulzů na 1 mm srážek ' + helpDot("cnt.rain") + ' <input type="number" data-field="cnt-scale" data-id="' + id + '" min="0.001" step="any" value="' + esc(block.scale) + '"></label>' +
+        '<p class="muted">Teď: 1 překlopení misky = ' + perTxt + " mm. Typický srážkoměr 0,33 mm → 3,03 pulzu na mm (podle návodu ke srážkoměru). Napršelo od zapnutí desky: <b data-live=\"extra:" + id + '\">—</b></p>'
+      : mode === "wind" ? '<div class="choices">' + opt("min", "Rychlost větru (m/s)") + opt("total", "Uběhnutý vítr (m)") + "</div>" +
+        '<label>Pulzů na 1 m větru ' + helpDot("cnt.wind") + ' <input type="number" data-field="cnt-scale" data-id="' + id + '" min="0.001" step="any" value="' + esc(block.scale) + '"></label>' +
+        '<p class="muted">Teď: 1 pulz = ' + perTxt + " m, takže 1 pulz za sekundu = " + perTxt + " m/s. Typický miskový anemometr: 0,33 m/s na 1 Hz → 3,03. Rychlost je průměr za poslední chvíli, ne okamžitý poryv.</p>"
+      : '<div class="choices">' + opt("min", "Za minutu") + opt("hour", "Za hodinu") + opt("total", "Celkem") + "</div>" +
+        '<label>Pulzů na jednotku ' + helpDot("cnt.scale") + ' <input type="number" data-field="cnt-scale" data-id="' + id + '" min="0.001" step="any" value="' + esc(block.scale) + '"></label>' +
+        '<p class="muted">Celkem od zapnutí: <b data-live="extra:' + id + '">—</b></p>');
 }
 function extraPinSelect(block, field, label, help) {
   const cur = Number(block[field]);
@@ -5306,13 +5318,15 @@ function onField(ev) {
     if (field === "scale" && (block.source === "hx711" || block.source === "flow")) {
       block.scale = clamp(block.scale, block.source === "flow" ? 1 : 0.001, 1000000);
     } else if (field === "scale") {
-      if (block.source === "tds" || block.source === "bh1750" || block.source === "veml7700") block.scale = clamp(block.scale, 0.5, 2);
+      if (block.source === "tds" || block.source === "ec" || block.source === "bh1750" || block.source === "veml7700") block.scale = clamp(block.scale, 0.5, 2);
       else if (block.source === "as7341") block.scale = clamp(block.scale, 0.1, 10);
       else block.scale = clamp(block.scale, 0.01, 20);
     }
     if (field === "kh") block.kh = block.source === "hx711" ? clamp(block.kh, -16777216, 16777216) : clamp(block.kh, 0, 30);
     if (field === "offset" && block.source === "hx711") {
       block.offset = clamp(block.offset, -100000, 100000);
+    } else if (field === "offset" && block.source === "orp") {
+      block.offset = clamp(block.offset, -500, 500);
     } else if (field === "offset") {
       const p = watchProfile(block);
       if (p.mode === "number") block.offset = clamp(block.offset, -Math.min(20, p.max - p.min), Math.min(20, p.max - p.min));
@@ -5744,6 +5758,16 @@ async function onClick(ev) {
     scheduleSave();
     render();
     if (el.dataset.key === "mode") buzzTest(b, true);
+    return;
+  }
+  if (act === "counter-mode") {
+    const b = blockById(el.dataset.id);
+    if (!b) return;
+    const m = COUNTER_MODES[el.dataset.val];
+    if (m) { b.mode = el.dataset.val; b.scale = m.scale; b.metric = m.metric; } else delete b.mode;
+    normalizeCounter(b);
+    scheduleSave();
+    render();
     return;
   }
   if (act === "counter-metric") {
@@ -6878,6 +6902,8 @@ const HELP = {
   oled: { t: "Návrh displeje", b: "<p>Displej má <b>128 × 64 bodů</b>. Každý prvek má levý horní roh (x, y v bodech) a <b>velikost</b>: 1× = písmeno 6 × 8 bodů (21 znaků na řádek), 2× dvojnásobné, 4× = obří čísla přes půl displeje.</p><p><b>Čas</b> bere deska z internetu nebo z modulu DS3231. <b>Datum</b> zná jen z internetu — bez Wi-Fi ukáže pomlčky.</p><p>Písmo umí velká písmena, čísla a <b>. : - / %</b>; háčky a čárky se vynechají (Č → C).</p>", ex: "Hodiny přes celý displej: Čas 4× nahoře, pod ním Datum 1×. Nebo vlevo Teplota 3×, vpravo Čas 2×." },
   "enc.what": { t: "Otočný knoflík", b: "<p>Knoflík nemá doraz — točí se dokola a cvaká. Každé cvaknutí přičte nebo odečte <b>krok</b>. Číslo se drží v rozsahu <b>od–do</b>.</p><p>Použij ho jako <b>vstup stmívače</b> (Přidat → Světlo podle čísla, vstup = Knoflík) nebo v automatizaci („Když Knoflík je nad 50…“).</p>" },
   "enc.btn": { t: "Tlačítko knoflíku (SW)", b: "<p>Když knoflík zmáčkneš, <b>přepne se zapnuto / vypnuto</b>. Vypnutý hlásí nejnižší hodnotu (stmívač zhasne), po dalším stisku nebo otočení se vrátí na posledně nastavené číslo.</p><p>Nepoužité tlačítko nech nezapojené.</p>" },
+  "cnt.rain": { t: "Srážkoměr", b: "<p>Srážkoměr má uvnitř malou kolébku se dvěma miskami. Když se jedna naplní, překlopí se a magnet cvakne jazýčkem — deska dostane 1 pulz.</p><p>Kolik mm srážek je jedno překlopení, najdeš v návodu (často <b>0,33 mm</b> nebo 0,2794 mm). Sem zadej převrácenou hodnotu: 1 ÷ 0,33 = <b>3,03</b>.</p><p>Zapojení: jeden drát na pin, druhý na GND.</p>", ex: "Za hodinu 30 překlopení × 0,33 mm = 9,9 mm/h — silný déšť." },
+  "cnt.wind": { t: "Anemometr", b: "<p>Miskový větroměr při každé otáčce cvakne jazýčkem (obvykle 1–2× za otáčku).</p><p>Výrobce udává, kolik m/s odpovídá 1 pulzu za sekundu (často <b>0,33 m/s</b> nebo 2,4 km/h = 0,667 m/s). Sem zadej převrácenou hodnotu: 1 ÷ 0,33 = <b>3,03</b>.</p><p>Zapojení: jeden drát na pin, druhý na GND.</p>", ex: "Silný vítr nad 10 m/s → zatáhni markýzu." },
   "cnt.scale": { t: "Pulzů na jednotku", b: "<p>Kolik impulzů dá čidlo za jednu jednotku, kterou chceš vidět.</p>", ex: "Elektroměr „1000 imp/kWh“ → 1000 a „Za hodinu“ = kW. Vodoměr 1 imp = 1 l → 1. Srážkoměr 1 překlopení = 0,2 mm → 5 (pulzů na mm)." },
   "stepper.steps": { t: "Kroků na celou dráhu", b: "<p>Krokový motor se točí po malých krocích. Běžný motor má <b>200 kroků na otáčku</b>, driver je dělí ještě na mikrokroky (A4988 typicky 16, TMC2208 8 nebo 16).</p><p>Celá dráha 0 → 100 % = kroky na otáčku × mikrokrok × počet otáček. Kalkulačka to spočítá.</p>", ex: "Šroub se stoupáním 8 mm, dráha 200 mm = 25 otáček → 200 × 16 × 25 = 80 000 kroků." },
   "stepper.speed": { t: "Rychlost a rozjezd", b: "<p><b>Nejvyšší rychlost</b> v krocích za sekundu (deska zvládne až 10 000). <b>Rozjezd</b> říká, jak prudce zrychluje a brzdí.</p><p>Když motor při rozjezdu jen zabzučí a netočí se (ztrácí kroky), sniž rozjezd nebo rychlost.</p>" },
@@ -7122,6 +7148,11 @@ function sensorFieldsV3(block) {
   if (s === "hcsr04") return distanceFieldsHtml(block, "Platí pro HC-SR04 i SRF05 (u SRF05 nech pin MODE nezapojený). Měří 2–400 cm.");
   if (s === "encoder") return encoderFieldsHtml(block);
   if (s === "counter") return counterFieldsHtml(block);
+  if (s === "sht4x") return numField(block, "offset", "Korekce (+/−)", "0.1", "-20", "20") + '<p class="muted">SHT40/41/45 na I²C (0x44). SHT31 na stejné adrese nesmí být na téže sběrnici.</p>';
+  if (s === "orp") return numField(block, "offset", "Korekce (mV, +/−)", "1", "-500", "500") +
+    '<p class="muted">Kalibrace: sondu ponoř do kalibračního roztoku (např. 256 mV), počkej asi 2 minuty, až se hodnota ustálí, a rozdíl zadej sem. Na pinu teď: <b data-live="extra:' + esc(block.id) + '">—</b> V. ' + analogPinsText() + '.</p>';
+  if (s === "ec") return numField(block, "scale", "Kalibrační K (1 = bez)", "0.01", "0.5", "2") +
+    '<p class="muted">Kalibrace: sondu ponoř do roztoku 1413 µS/cm a K uprav, dokud karta neukáže 1413. Teplotu vody vezme z teploměru ve vodě (jinak počítá s 25 °C). Na pinu: <b data-live="extra:' + esc(block.id) + '">—</b> V. ' + analogPinsText() + '.</p>';
   if (s === "ble") return bleFieldsHtml(block);
   if (s === "espnow") return espnowFieldsHtml(block);
   if (s === "flow") return numField(block, "scale", "Pulzů na litr", "1", "1", "100000") + '<p class="muted">YF-S201 ≈ 450, YF-B5 ≈ 660. Celkem proteklo: <b data-live="extra:' + esc(block.id) + '">—</b> l.</p>';

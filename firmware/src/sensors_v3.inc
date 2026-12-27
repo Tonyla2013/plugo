@@ -5,7 +5,46 @@
 // Ovladače jsou napsané přímo přes Wire / GPIO — bez dalších knihoven.
 // ===================================================================
 
-static bool wantBme = false, wantScd = false, wantIna = false, wantFlow = false;
+static bool wantBme = false, wantScd = false, wantIna = false, wantFlow = false, wantSht4 = false;
+
+// ---------- SHT40 / SHT41 / SHT45 (I2C 0x44 / 0x45 / 0x46) ----------
+static bool sht4Ok = false, sht4Valid = false;
+static uint8_t sht4Addr = 0x44;
+static float sht4T = 0, sht4H = 0;
+
+static bool sht4Cmd(uint8_t addr, uint8_t cmd, uint8_t *b, int waitMs) {
+  Wire.beginTransmission(addr);
+  Wire.write(cmd);
+  if (Wire.endTransmission() != 0) return false;
+  delay(waitMs);
+  if (Wire.requestFrom((int)addr, 6) != 6) return false;
+  for (int i = 0; i < 6; i++) b[i] = Wire.read();
+  return crc8(b, 2) == b[2] && crc8(b + 3, 2) == b[5];
+}
+
+static void bindSht4() {
+  sht4Ok = sht4Valid = false;
+  if (!wireOk || !wantSht4) return;
+  const uint8_t addrs[] = {0x44, 0x45, 0x46};
+  uint8_t b[6];
+  for (uint8_t a : addrs) {
+    if (!sht4Cmd(a, 0x89, b, 2)) continue;  // sériové číslo — SHT3x tenhle příkaz nezná
+    sht4Addr = a;
+    sht4Ok = true;
+    Serial.printf("SHT4x 0x%02X\n", a);
+    return;
+  }
+}
+
+static bool readSht4() {
+  if (!sht4Ok) return false;
+  uint8_t b[6];
+  if (!sht4Cmd(sht4Addr, 0xFD, b, 10)) return false;  // vysoká přesnost, ~9 ms
+  sht4T = -45.0f + 175.0f * ((((uint16_t)b[0] << 8) | b[1]) / 65535.0f);
+  float h = -6.0f + 125.0f * ((((uint16_t)b[3] << 8) | b[4]) / 65535.0f);
+  sht4H = h < 0 ? 0 : (h > 100 ? 100 : h);
+  return true;
+}
 
 // ---------- BME280 / BMP280 (I2C 0x76 / 0x77) ----------
 static bool bmeOk = false, bmeHasHum = false;
@@ -376,29 +415,31 @@ static void pollFlow(int ix, float pulsesPerLiter) {
 
 // ---------- společné: wants, bind, čtení ----------
 static void v3ScanWants() {
-  wantBme = wantScd = wantIna = wantFlow = false;
+  wantBme = wantScd = wantIna = wantFlow = wantSht4 = false;
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::Sensor) continue;
     if (b.source == "bme280") wantBme = true;
     else if (b.source == "scd40") wantScd = true;
     else if (b.source == "ina219") wantIna = true;
+    else if (b.source == "sht4x") wantSht4 = true;
     else if (isPulseSource(b.source)) wantFlow = true;
   }
 }
 
 static bool v3Missing() {
-  return (wantBme && !bmeOk) || (wantScd && !scdOk) || (wantIna && !inaOk);
+  return (wantBme && !bmeOk) || (wantScd && !scdOk) || (wantIna && !inaOk) || (wantSht4 && !sht4Ok);
 }
 
 static void v3TryInits() {
   if (wantBme && !bmeOk) bindBme();
   if (wantScd && !scdOk) bindScd();
   if (wantIna && !inaOk) bindIna();
+  if (wantSht4 && !sht4Ok) bindSht4();
 }
 
 static void v3Rebind() {
-  bmeOk = scdOk = inaOk = false;
-  bmeValid = scdValid = false;
+  bmeOk = scdOk = inaOk = sht4Ok = false;
+  bmeValid = scdValid = sht4Valid = false;
   for (int i = 0; i < 32; i++) hxEma[i] = NAN;
   bindFlow();
   bindEnc();
@@ -407,6 +448,10 @@ static void v3Rebind() {
 static void v3PollShared() {
   if (wantBme) bmeValid = readBme();
   if (wantScd) readScd();
+  if (wantSht4) {
+    sht4Valid = readSht4();
+    if (!sht4Valid) sht4Ok = false;  // zkus ho příště najít znovu
+  }
 }
 
 static float clampPct(float v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }
@@ -429,6 +474,38 @@ static bool v3Read(Block &b, int ix, Reading &r) {
     if (b.metric == "hum") r.value = clampPct(scdH + b.offset);
     else if (b.metric == "temp") r.value = scdT + b.offset;
     else r.value = scdCo2 + b.offset;
+    r.valid = true;
+    return true;
+  }
+  if (s == "sht4x") {
+    if (!sht4Valid) return true;
+    r.value = b.metric == "hum" ? clampPct(sht4H + b.offset) : sht4T + b.offset;
+    r.valid = true;
+    return true;
+  }
+  if (s == "orp") {
+    // DFRobot Gravity ORP (SEN0165), modul na 5 V: ORP [mV] = 2000 − Uout [mV]. offset = kalibrace.
+    float volts = readVolts(b.pin);
+    if (volts < 0.01f) return true;  // 0 V = odpojeno
+    r.value = 2000.0f - volts * 1000.0f + b.offset;
+    r.extra = volts;
+    r.hasExtra = true;
+    r.valid = true;
+    return true;
+  }
+  if (s == "ec") {
+    // DFRobot Gravity EC K=1 (DFR0300): EC [µS/cm] = U [mV] / 164 × 1000 × K, kompenzace na 25 °C.
+    float volts = readVolts(b.pin);
+    float temp = ambient();
+    float coef = 1.0f + 0.0185f * (temp - 25.0f);
+    if (coef < 0.1f) coef = 0.1f;
+    float ec = volts * 1000.0f / 164.0f * 1000.0f * b.scale / coef;
+    if (ec < 0) ec = 0;
+    if (b.metric == "sal") r.value = ec * 0.00064f;  // salinita ‰ (orientačně, mořská voda)
+    else if (b.metric == "ms") r.value = ec / 1000.0f;
+    else r.value = ec;
+    r.extra = volts;
+    r.hasExtra = true;
     r.valid = true;
     return true;
   }
@@ -490,6 +567,8 @@ static bool v3Read(Block &b, int ix, Reading &r) {
     if (fi < 0) return true;
     pollFlow(fi, b.scale > 0 ? b.scale : 1.0f);
     r.value = b.metric == "total" ? flowTotal[fi] : (b.metric == "hour" ? flowRate[fi] * 60.0f : flowRate[fi]);
+    // anemometr: rychlost větru v m/s = jednotek za minutu / 60 (scale = pulzů na 1 m)
+    if (b.mode == "wind" && b.metric != "total") r.value = flowRate[fi] / 60.0f;
     r.extra = flowTotal[fi];
     r.hasExtra = true;
     r.valid = true;
@@ -514,6 +593,11 @@ static const char *v3Unit(const Block &b) {
   if (b.metric == "temp") return "C";
   if (s == "bme280") return b.metric == "press" ? "hPa" : "C";
   if (s == "scd40") return "ppm";
+  if (s == "sht4x") return "C";
+  if (s == "orp") return "mV";
+  if (s == "ec") return b.metric == "sal" ? "ppt" : (b.metric == "ms" ? "mS/cm" : "uS/cm");
+  if (s == "counter" && b.mode == "rain") return b.metric == "hour" ? "mm/h" : "mm";
+  if (s == "counter" && b.mode == "wind") return b.metric == "total" ? "m" : "m/s";
   if (s == "ina219") return b.metric == "volt" ? "V" : (b.metric == "power" ? "mW" : "mA");
   if (s == "soil" || s == "mq") return "%";
   if (s == "hx711") return "g";

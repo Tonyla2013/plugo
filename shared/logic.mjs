@@ -152,7 +152,7 @@ export function pinMayBeInputOnly(b, which) {
   if (b.kind === "stepper") return which === 4;
   if (b.kind === "sensor") {
     const s = b.source;
-    if (["ph", "tds", "ntc", "soil", "mq", "flow", "counter"].includes(s)) return which === 1;
+    if (["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "flow", "counter"].includes(s)) return which === 1;
     if (s === "encoder") return true;
     if (s === "hx711") return which === 1;
     if (s === "hcsr04") return which === 2;
@@ -163,7 +163,7 @@ export function pinMayBeInputOnly(b, which) {
 export function pinNeedsAnalog(b) {
   if (!b) return false;
   if (b.kind === "analog_mux") return true;
-  return b.kind === "sensor" && ["ph", "tds", "ntc", "soil", "mq"].includes(b.source);
+  return b.kind === "sensor" && ["ph", "tds", "ntc", "soil", "mq", "orp", "ec"].includes(b.source);
 }
 /** Piny, které na nové desce nejdou — [{block, field, pin}] (pro přechod na jinou desku). */
 export function pinsInvalidFor(config, boardId) {
@@ -323,6 +323,7 @@ export function distanceValue(cm, b) {
 export function normalizeCounter(b) {
   b.scale = clamp(Number(b.scale) || 1, 0.001, 100000);
   if (!["total", "min", "hour"].includes(b.metric)) b.metric = "min";
+  if (b.mode !== "rain" && b.mode !== "wind") delete b.mode;
   return b;
 }
 /** Krokový motor: kroky na celou dráhu, rychlost (kroků/s), zrychlení (kroků/s²). */
@@ -858,6 +859,51 @@ export const PRESETS = [
     block: sensorBlock("Knoflík", "encoder", 4, { pin2: 5, pin3: -1, inMin: 0, inMax: 100, scale: 5, offset: 50, v4: 4, invert: false })
   },
   {
+    id: "rain", group: "Čidla", name: "Srážkoměr",
+    text: "Překlápěcí miska — kolik napršelo (mm) a jak silně prší.",
+    block: sensorBlock("Srážky", "counter", 14, { scale: 3.03, metric: "total", mode: "rain" })
+  },
+  {
+    id: "wind", group: "Čidla", name: "Anemometr (vítr)",
+    text: "Miskový větroměr s jazýčkem — rychlost větru v m/s.",
+    block: sensorBlock("Vítr", "counter", 14, { scale: 3.03, metric: "min", mode: "wind" })
+  },
+  {
+    id: "orp", group: "Čidla", name: "ORP sonda (redox)",
+    text: "Redoxní potenciál vody v mV — akvárium, jezírko, bazén.",
+    block: sensorBlock("ORP", "orp", 1, { offset: 0 })
+  },
+  {
+    id: "ec", group: "Čidla", name: "EC (vodivost vody)",
+    text: "Vodivost v µS/cm, i salinita — mořské akvárium, hydroponie.",
+    block: sensorBlock("Vodivost", "ec", 2, { scale: 1 })
+  },
+  {
+    id: "sht4x-temp", group: "Čidla", name: "SHT4x teplota",
+    text: "SHT40/41/45 — přesný teploměr na I²C (nástupce SHT31).",
+    block: sensorBlock("Teplota", "sht4x", 8, { metric: "temp", pin2: 9 })
+  },
+  {
+    id: "sht4x-hum", group: "Čidla", name: "SHT4x vlhkost",
+    text: "SHT40/41/45 — přesný vlhkoměr na I²C.",
+    block: sensorBlock("Vlhkost", "sht4x", 8, { metric: "hum", pin2: 9 })
+  },
+  {
+    id: "bmp280-press", group: "Čidla", name: "BMP280 tlak",
+    text: "Levné čidlo tlaku vzduchu a teploty (bez vlhkosti).",
+    block: sensorBlock("Tlak", "bme280", 8, { metric: "press", pin2: 9 })
+  },
+  {
+    id: "scd41-co2", group: "Čidla", name: "CO₂ (SCD41)",
+    text: "Skutečné CO₂ ve vzduchu (NDIR) — kdy vyvětrat.",
+    block: sensorBlock("CO₂", "scd40", 8, { metric: "value", pin2: 9 })
+  },
+  {
+    id: "contactless", group: "Vstupy", name: "Bezkontaktní hladina",
+    text: "XKC-Y25 zvenku na nádobě — pozná vodu přes stěnu.",
+    block: { kind: "binary_sensor", name: "Hladina", appearance: "kompakt", pin: 41, invert: false, source: "contactless" }
+  },
+  {
     id: "counter", group: "Čidla", name: "Čítač pulzů",
     text: "Počítá impulzy — vodoměr, anemometr, srážkoměr, otáčky. Ukáže celkem i za minutu.",
     block: sensorBlock("Čítač", "counter", 14, { scale: 1, metric: "min" })
@@ -1322,6 +1368,13 @@ export const SENSOR_SPECS = {
   dht11: { name: "DHT11", what: "Levný modrý teploměr + vlhkoměr do místnosti. Méně přesný.", bus: "dht", wires: W.dht, notes: ["Na holém čidle (4 nožičky) dej 10 kΩ mezi DATA a VCC. Modul na destičce ho už má."], metrics: { temp: { ...M_TEMP, min: 0, max: 50 }, hum: { ...M_HUM, min: 20, max: 90 } } },
   dht22: { name: "DHT22 / AM2302", what: "Bílý teploměr + vlhkoměr, přesnější než DHT11.", bus: "dht", wires: W.dht, notes: ["Na holém čidle dej 10 kΩ mezi DATA a VCC."], metrics: { temp: { ...M_TEMP, max: 80 }, hum: M_HUM } },
   sht31: { name: "SHT31", what: "Přesný teploměr a vlhkoměr na I²C.", bus: "i2c", addrs: [0x44, 0x45], wires: W.i2c, metrics: { temp: { ...M_TEMP, max: 125 }, hum: M_HUM } },
+  sht4x: { name: "SHT40 / SHT41 / SHT45", what: "Nástupce SHT31 — přesný teploměr a vlhkoměr na I²C, rychlejší a úspornější.", bus: "i2c", addrs: [0x44, 0x45, 0x46], wires: W.i2c, notes: ["Má stejnou adresu 0x44 jako SHT31 — oba najednou na jedné sběrnici nejdou."], metrics: { temp: { ...M_TEMP, max: 125 }, hum: M_HUM } },
+  orp: { name: "ORP sonda (redox)", what: "Redoxní potenciál vody v mV — jak „čistá“ a okysličená voda je. Akvárium, jezírko, bazén.", bus: "analog", wires: [{ label: "+", to: "5V", color: "#e5484d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "A", to: "pin", color: "#b57bff", note: "analogový pin" }],
+    notes: ["Počítáno pro DFRobot Gravity ORP (SEN0165) napájený z 5 V.", "Kalibrace: ponoř sondu do roztoku 256 mV (nebo 225 mV), počkej, až se hodnota ustálí, a rozdíl zadej jako korekci.", "Sondu nenech vyschnout — mezi měřeními ji drž ve vodě nebo v uchovávacím roztoku."],
+    metrics: { value: { unit: "mV", label: "ORP", min: -1300, max: 2000, step: 1, def: 250, def2: 400 } } },
+  ec: { name: "EC (vodivost vody)", what: "Elektrická vodivost — kolik je ve vodě solí a hnojiv. Mořské akvárium, hydroponie, zálivka.", bus: "analog", wires: [{ label: "+", to: "3V3", color: "#e5484d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "A", to: "pin", color: "#b57bff", note: "analogový pin" }],
+    notes: ["Počítáno pro DFRobot Gravity EC K=1 (DFR0300). Teplotu vody vezme z teploměru (jinak 25 °C).", "Kalibrace: roztok 1413 µS/cm — uprav „kalibrační K“, dokud neukáže 1413."],
+    metrics: { value: { unit: "µS/cm", label: "Vodivost", min: 0, max: 20000, step: 1, def: 500, def2: 1500 }, ms: { unit: "mS/cm", label: "Vodivost (mS)", min: 0, max: 20, step: 0.01, def: 0.5, def2: 1.5 }, sal: { unit: "‰", label: "Salinita (orientačně)", min: 0, max: 45, step: 0.1, def: 33, def2: 36 } } },
   aht10: { name: "AHT10 / AHT20", what: "Malý levný teploměr a vlhkoměr na I²C.", bus: "i2c", addrs: [0x38], wires: W.i2c, metrics: { temp: M_TEMP, hum: M_HUM } },
   htu21: { name: "HTU21D", what: "Teploměr a vlhkoměr na I²C.", bus: "i2c", addrs: [0x40], wires: W.i2c, metrics: { temp: { ...M_TEMP, max: 125 }, hum: M_HUM } },
   bme280: { name: "BME280", what: "Teplota, vlhkost i tlak vzduchu v jednom — malá meteostanice.", bus: "i2c", addrs: [0x76, 0x77], wires: W.i2c, notes: ["Levné „BMP280“ vypadá stejně, ale vlhkost neumí."], metrics: { temp: M_TEMP, hum: M_HUM, press: { unit: "hPa", label: "Tlak", min: 300, max: 1100, step: 0.1, def: 1000, def2: 1020 } } },
@@ -1364,7 +1417,21 @@ export const BINARY_KINDS = {
   door: { name: "Dveře / okno (jazýčkový kontakt)", what: "Magnetický kontakt — pozná, že jsou dveře nebo okno otevřené.", wires: W.button, on: "Otevřeno", off: "Zavřeno", notes: ["Jednu část nalep na rám, magnet na křídlo. Když se oddálí, kontakt se rozpojí."] },
   button: { name: "Tlačítko", what: "Obyčejné tlačítko — třeba „zapni světlo“.", wires: W.button, on: "Stisknuto", off: "Puštěno", invert: true },
   float: { name: "Plovák (hladina)", what: "Plovákový spínač — hlídá, jestli je v nádrži dost vody.", wires: W.button, on: "Plno", off: "Málo vody", invert: true },
+  contactless: { name: "Bezkontaktní hladina (XKC-Y25)", what: "Nalepí se zvenku na nádobu — pozná vodu přes stěnu z plastu nebo skla, nic nesahá do vody.", wires: W.digital5, on: "Voda je", off: "Bez vody",
+    notes: ["Napájení 5–12 V, výstup přes dělič nebo verze s výstupem 3,3 V (XKC-Y25-NPN/PNP — zvol tu, co dává 3,3 V).", "Stěna nádoby max. ~20 mm, bez kovu. Lep čidlo do výšky hladiny, kterou chceš hlídat."] },
   vibration: { name: "Otřesy (SW-420)", what: "Pozná otřes nebo vibrace — pračka dopere, někdo bouchá.", wires: W.digital, on: "Otřes", off: "Klid" }
+};
+
+/** Čítač pulzů jako srážkoměr nebo anemometr — jen jiné jednotky (firmware počítá stejně). */
+export const COUNTER_MODES = {
+  rain: { name: "Srážkoměr", scale: 3.03, metric: "total", metrics: {
+    total: { unit: "mm", label: "Srážky od zapnutí", min: 0, max: 10000, step: 0.1, def: 1, def2: 10 },
+    hour: { unit: "mm/h", label: "Intenzita deště", min: 0, max: 200, step: 0.1, def: 1, def2: 10 },
+    min: { unit: "mm/min", label: "Srážky za minutu", min: 0, max: 10, step: 0.01, def: 0.1, def2: 1 } } },
+  wind: { name: "Anemometr", scale: 3.03, metric: "min", metrics: {
+    min: { unit: "m/s", label: "Rychlost větru", min: 0, max: 60, step: 0.1, def: 5, def2: 12 },
+    hour: { unit: "m/s", label: "Rychlost větru", min: 0, max: 60, step: 0.1, def: 5, def2: 12 },
+    total: { unit: "m", label: "Uběhnutý vítr", min: 0, max: 10000000, step: 1, def: 1000, def2: 10000 } } }
 };
 
 /** Kde vzít specifikaci čidla pro blok (nebo null). */
@@ -1380,11 +1447,15 @@ export function specMetric(block) {
   const spec = sensorSpec(block);
   if (!spec) return null;
   const m = block.metric || "value";
+  if (block.source === "counter" && COUNTER_MODES[block.mode]) {
+    const cm = COUNTER_MODES[block.mode].metrics;
+    if (cm[m]) return cm[m];
+  }
   return spec.metrics[m] || spec.metrics.value || spec.metrics[Object.keys(spec.metrics)[0]] || null;
 }
 
 /** Zdroje, které jsou nové ve v3 — staré mají vlastní větve ve watchProfile. */
-export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow"]);
+export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec"]);
 
 /** Vzdálená karta ESP-NOW: „AA:BB:CC:DD:EE:FF/idKarty“. */
 export const REMOTE_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}\/[^\s\/]{1,16}$/;
@@ -2045,9 +2116,9 @@ export function pinRole(block) {
     if (source === "dht11" || source === "dht22") return "dht";
     if (source === "sht31" || source === "aht10" || source === "htu21" || source === "ds3231" || source === "bh1750" || source === "veml7700" || source === "vl53l0x" || source === "vl53l1x" || source === "as7341") return "i2c";
     if (source === "ph" || source === "tds" || source === "ntc") return "exclusive";
-    if (source === "bme280" || source === "scd40" || source === "ina219") return "i2c";
+    if (source === "bme280" || source === "scd40" || source === "ina219" || source === "sht4x") return "i2c";
     if (source === "hx711" || source === "hcsr04" || source === "encoder") return "dual";
-    if (source === "soil" || source === "mq" || source === "flow" || source === "counter") return "exclusive";
+    if (source === "soil" || source === "mq" || source === "orp" || source === "ec" || source === "flow" || source === "counter") return "exclusive";
     return "none";
   }
   return "exclusive";
