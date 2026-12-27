@@ -440,7 +440,7 @@ console.log("logic ok");
   assert.ok(rule.graph.nodes.length > 0);
   assert.equal(L.validate(cfg), "");
   assert.ok(r.lines.length >= 3);
-  assert.ok(L.aiApply(base, { rules: [{ name: "x", sentence: { type: "range", src: "nic", target: "pump" } }] }, {}).error);
+  { const w = L.aiApply(base, { rules: [{ name: "x", sentence: { type: "range", src: "nic", target: "pump" } }] }, {}); assert.ok(w.config && w.lines[0].startsWith("⚠️") && !w.config.blocks.some((b) => b.kind === "rule")); };
   assert.ok(L.aiApply(base, { add: [{ preset: "neexistuje" }] }, {}).error);
   const prompt = L.aiPrompt(base, "drž hladinu 45–50 cm", { board: "ESP32-S3", freePins: [4, 5] });
   assert.ok(prompt.includes("dist | sensor/vl53l0x | Vzdálenost") && prompt.includes("drž hladinu 45–50 cm") && prompt.includes("free pins: 4, 5"));
@@ -478,5 +478,19 @@ console.log("logic ok");
   const rs = split.config.blocks.filter((b) => b.kind === "rule");
   assert.deepEqual(rs.map((b) => b.name), ["Ochrana pH", "Jiná"]);
   assert.equal(rs[0].graph.nodes.filter((n) => n.kind === "act").length, 3);
-  assert.ok(L.aiApply(base, { rules: [{ name: "x", sentence: { type: "threshold", src: "ph", target: "co2" }, also: [{ target: "nic" }] }] }, {}).error);
+  { const w = L.aiApply(base, { rules: [{ name: "x", sentence: { type: "threshold", src: "ph", target: "co2" }, also: [{ target: "nic" }] }] }, {});
+    assert.ok(w.config, w.error); assert.ok(w.lines.some((l) => l.startsWith("⚠️") && l.includes("„nic“")));
+    assert.equal(w.config.blocks.filter((b) => b.kind === "rule").length, 1); }
+  { const w = L.aiApply(base, { rules: [{ name: "x", sentence: { type: "threshold", src: "ph", target: "nic", act: "off" }, also: [{ target: "fan", act: "on" }] }] }, {});
+    assert.ok(w.config, w.error); const rr = w.config.blocks.find((b) => b.kind === "rule"); assert.ok(rr && rr.graph.nodes.some((n) => n.kind === "act" && n.cardId === "fan")); }
+}
+
+// AI: obsazený pin → placePins dá jiný a řádek to řekne; added vrací index v plánu
+{
+  const L = await import("./logic.mjs");
+  const r = L.aiApply({ blocks: [{ id: "p", kind: "digital_out", name: "Čerpadlo", pin: 1 }] },
+    { add: [{ ref: "n1", preset: "switch", name: "Větrák", pin: 1 }] }, { placePins: (b) => { if (b.pin === 1) b.pin = 2; return ""; } });
+  assert.ok(r.config, r.error);
+  assert.deepEqual(r.added.map((x) => x.i), [0]);
+  assert.ok(r.lines[0].includes("GPIO 2") && r.lines[0].includes("GPIO 1, ten už má „Čerpadlo“"));
 }

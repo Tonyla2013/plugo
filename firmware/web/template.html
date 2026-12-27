@@ -835,6 +835,7 @@ button:disabled { opacity: .4; cursor: default; }
 .ai-box summary { cursor: pointer; font-weight: 700; font-size: 16px; }
 .ai-box textarea { width: 100%; box-sizing: border-box; margin-top: 4px; }
 .ai-lines { margin: 6px 0; padding-left: 18px; }
+.ai-pins td { padding: 2px 10px 2px 0; }
 .quick { margin-bottom: 14px; padding: 12px 14px; border-radius: 18px; background: linear-gradient(160deg, #252524, #1A1A19); border: 1px solid #3A3A38; }
 .quick h2 { margin: 0; display: flex; align-items: center; font-size: 18px; }
 .quick-row { display: flex; gap: 8px; overflow-x: auto; padding: 10px 0 2px; }
@@ -3606,13 +3607,14 @@ function aiBoxHtml() {
     (a.error ? '<p class="warn">✋ ' + esc(a.error) + "</p>" : "") +
     (a.result
       ? '<div class="explain"><b>3. Co se změní:</b><ul class="ai-lines">' + a.result.lines.map((l) => "<li>" + esc(l) + "</li>").join("") + "</ul>" +
+        aiPinsHtml(a.result) +
         '<div class="actions"><button type="button" class="primary" data-act="ai-apply">Použít návrh</button><button type="button" data-act="ai-cancel">Zahodit</button></div>' +
         '<p class="muted">Po použití to jde vrátit tlačítkem ↶ nahoře. Zkontroluj zapojení u nových karet.</p></div>'
       : "") +
     "</details>";
 }
 /** Piny pro kartu, kterou přidává AI: zadaný pin, když je volný, jinak první vhodný. */
-function aiPlacePins(block, cfg, explicit) {
+function aiPlacePins(block, cfg, explicit, avoid) {
   const saved = config;
   config = cfg;
   try {
@@ -3623,19 +3625,18 @@ function aiPlacePins(block, cfg, explicit) {
       if (bus) { block.pin = Number(bus.pin); block.pin2 = Number(bus.pin2); return ""; }
       const sda = USABLE.includes(Number(block.pin)) && !pinBusy(block, Number(block.pin)) ? Number(block.pin) : currentBoard().i2c[0];
       const scl = USABLE.includes(Number(block.pin2)) && !pinBusy(block, Number(block.pin2)) ? Number(block.pin2) : currentBoard().i2c[1];
-      if (pinBusy(block, sda) || pinBusy(block, scl) || sda === scl) return "Nezbývají piny pro I2C.";
+      if (pinBusy(block, sda) || pinBusy(block, scl) || sda === scl) return "piny pro I2C sběrnici (SDA/SCL) už mají jiné karty. Uvolni je v Zapojení, nebo AI napiš, ať tuhle kartu vynechá.";
       block.pin = sda;
       block.pin2 = scl;
       return "";
     }
     const ok = (p) => USABLE.includes(p) && !pinBusy(block, p) && pinFits(block, p, 1);
-    if (explicit && !ok(Number(block.pin))) return "GPIO " + block.pin + " je obsazený nebo se na téhle desce nehodí.";
     if (!ok(Number(block.pin))) {
-      const p = USABLE.find(ok);
-      if (p == null) return "Nezbývá volný pin.";
+      const p = USABLE.find((q) => ok(q) && !(avoid || []).includes(q)) ?? USABLE.find(ok);
+      if (p == null) return "na desce už není volný pin, který by se pro tuhle kartu hodil. Smaž nepoužitou kartu (uvolní pin), nebo AI napiš, ať přidá méně karet.";
       block.pin = p;
     }
-    if (role === "dual" && !pickPin2(block)) return "Nezbývá druhý pin.";
+    if (role === "dual" && !pickPin2(block)) return "karta potřebuje dva piny a druhý volný už na desce není. Smaž nepoužitou kartu (uvolní pin), nebo AI napiš, ať ji vynechá.";
     return "";
   } finally {
     config = saved;
@@ -3662,10 +3663,31 @@ function aiRead() {
   a.error = "";
   const parsed = aiParse(a.answer);
   if (parsed.error) { a.error = parsed.error; render(); return; }
-  const res = aiApply(config, parsed.plan, { nid, placePins: aiPlacePins });
+  const plan = JSON.parse(JSON.stringify(parsed.plan));
+  for (const [i, pin] of Object.entries(a.pins || {})) if (plan.add && plan.add[i]) plan.add[i].pin = pin;
+  const res = aiApply(config, plan, { nid, placePins: aiPlacePins });
   if (res.error) a.error = res.error;
   else a.result = res;
   render();
+}
+/** Piny nových karet z návrhu AI — jde je změnit, než se návrh použije. */
+function aiPinsHtml(res) {
+  const saved = config;
+  config = res.config;
+  try {
+    const rows = (res.added || []).map((x) => {
+      const b = config.blocks.find((y) => y.id === x.id);
+      if (!b) return "";
+      const role = pinRole(b);
+      if (role === "none" || role === "i2c" || !needsPin(b)) return "";
+      const opts = USABLE.filter((p) => p === Number(b.pin) || (!pinBusy(b, p) && pinFits(b, p, 1)));
+      return "<tr><td>" + esc(b.name) + '</td><td><select data-field="ai-pin" data-i="' + x.i + '">' +
+        opts.map((p) => '<option value="' + p + '"' + (p === Number(b.pin) ? " selected" : "") + ">GPIO " + p + "</option>").join("") + "</select></td></tr>";
+    }).join("");
+    return rows ? '<p class="muted">Piny nových karet — můžeš je tady změnit:</p><table class="ai-pins">' + rows + "</table>" : "";
+  } finally {
+    config = saved;
+  }
 }
 function aiUse() {
   const a = ui.ai || {};
@@ -4676,8 +4698,16 @@ function onField(ev) {
     else q[k] = Number(el.value);
     return;
   }
+  if (field === "ai-pin") {
+    if (ev.type !== "change") return;
+    ui.ai = ui.ai || {};
+    ui.ai.pins = Object.assign({}, ui.ai.pins, { [el.dataset.i]: Number(el.value) });
+    aiRead();
+    return;
+  }
   if (field === "ai-text" || field === "ai-answer") {
     ui.ai = ui.ai || {};
+    if (field === "ai-answer") ui.ai.pins = {};
     ui.ai[field === "ai-text" ? "text" : "answer"] = el.value;
     if (field === "ai-text") ui.ai.prompt = "";
     return;

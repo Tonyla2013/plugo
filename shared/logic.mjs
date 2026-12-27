@@ -4313,9 +4313,9 @@ export function aiParse(answer) {
   if (!body.trim()) return { error: "V odpovědi není návrh (blok s kódem). AI se možná na něco ptá — odpověz jí v chatu a vlož až další odpověď." };
   let plan;
   try { plan = JSON.parse(body); } catch (e) { return { error: "Návrh od AI se nedá přečíst (chyba v kódu). Zkopíruj celou odpověď znovu, nebo AI požádej, ať ho pošle ještě jednou." }; }
-  if (!plan || typeof plan !== "object" || Array.isArray(plan)) return { error: "Návrh od AI má špatný tvar." };
-  for (const k of ["add", "change", "rules"]) if (plan[k] != null && !Array.isArray(plan[k])) return { error: "Návrh od AI má špatný tvar (" + k + ")." };
-  if (!(plan.add || []).length && !(plan.change || []).length && !(plan.rules || []).length) return { error: "Návrh od AI nic nemění." };
+  if (!plan || typeof plan !== "object" || Array.isArray(plan)) return { error: "Návrh od AI nemá tvar, kterému Plugo rozumí. Nejspíš jsi nevložil celou odpověď, nebo AI nedodržela formát ze zadání — požádej ji: „pošli návrh znovu přesně ve formátu ze zadání“." };
+  for (const k of ["add", "change", "rules"]) if (plan[k] != null && !Array.isArray(plan[k])) return { error: "V návrhu od AI má část „" + k + "“ špatný tvar (má to být seznam […]). Požádej AI: „pošli návrh znovu přesně ve formátu ze zadání“." };
+  if (!(plan.add || []).length && !(plan.change || []).length && !(plan.rules || []).length) return { error: "Návrh od AI je prázdný — nic nepřidává ani nemění. Napiš AI v chatu podrobněji, co má Plugo dělat." };
   return { plan };
 }
 
@@ -4407,18 +4407,21 @@ function aiSet(block, set) {
  * Návrh od AI → nový návrh. helpers: { nid(), placePins(block, cfg) → "" nebo chyba }.
  * Vrací { config, lines } nebo { error }. Původní config se nemění.
  */
+const FIX = " Napiš to AI v chatu a vlož sem její novou odpověď.";
 export function aiApply(config, plan, helpers) {
   const h = helpers || {};
   const cfg = JSON.parse(JSON.stringify(config || { blocks: [] }));
   const lines = [];
+  const warn = (t) => lines.push("⚠️ " + t);
+  const added = [];
   const refs = {};
   const ids = new Set(cfg.blocks.map((b) => b.id));
   const resolve = (x) => refs[x] || (ids.has(x) ? x : "");
   let order = cfg.blocks.reduce((m, b) => Math.max(m, Number(b.order) || 0), 0);
   const newId = () => { let id; do { id = h.nid ? h.nid() : sid("b"); } while (ids.has(id)); ids.add(id); return id; };
-  for (const a of plan.add || []) {
+  for (const [ai, a] of (plan.add || []).entries()) {
     const preset = PRESETS.find((p) => p.id === (a && a.preset));
-    if (!preset) return { error: "AI chce přidat neznámý prvek „" + String(a && a.preset) + "“." };
+    if (!preset) return { error: "AI chce přidat prvek „" + String(a && a.preset) + "“, který Plugo nezná (AI si ho nejspíš vymyslela). Napiš jí: „použij jen prvky ze seznamu v zadání“ a vlož sem novou odpověď." };
     const b = JSON.parse(JSON.stringify(preset.block));
     b.id = newId();
     b.name = a.name ? String(a.name).trim().slice(0, 40) : preset.name;
@@ -4426,15 +4429,24 @@ export function aiApply(config, plan, helpers) {
     b.order = ++order;
     if (a.pin != null && Number.isFinite(Number(a.pin))) b.pin = Number(a.pin);
     aiSet(b, a.set);
-    const err = h.placePins ? h.placePins(b, cfg, a.pin != null) : "";
+    const asked = a.pin != null && Number.isFinite(Number(a.pin)) ? Number(a.pin) : null;
+    const holder = asked != null ? cfg.blocks.find((x) => Number(x.pin) === asked || Number(x.pin2) === asked) : null;
+    // náhradní pin nebrat z těch, které AI chce pro další karty (jinak by se posunuly všechny)
+    const later = (plan.add || []).slice(ai + 1).map((x) => Number(x && x.pin)).filter(Number.isFinite);
+    const err = h.placePins ? h.placePins(b, cfg, asked != null, later) : "";
     if (err) return { error: b.name + ": " + err };
     cfg.blocks.push(b);
     if (a.ref) refs[String(a.ref)] = b.id;
-    lines.push("➕ Přidám „" + b.name + "“ (" + preset.name + (needsPin(b) && Number(b.pin) >= 0 ? ", GPIO " + b.pin : "") + ")");
+    added.push({ i: ai, id: b.id });
+    lines.push("➕ Přidám „" + b.name + "“ (" + preset.name + (needsPin(b) && Number(b.pin) >= 0 ? ", GPIO " + b.pin : "") + ")" +
+      (asked != null && needsPin(b) && Number(b.pin) !== asked
+        ? (holder ? " — AI chtěla GPIO " + asked + ", ten už má „" + holder.name + "“, proto volný GPIO " + b.pin
+          : " — AI chtěla GPIO " + asked + ", ten se pro tuhle kartu nehodí (na desce není nebo neumí, co karta potřebuje), proto GPIO " + b.pin) + ". Jiný vybereš níž."
+        : ""));
   }
   for (const c of plan.change || []) {
     const b = cfg.blocks.find((x) => x.id === (c && c.id));
-    if (!b) return { error: "AI chce změnit kartu, která v návrhu není („" + String(c && c.id) + "“)." };
+    if (!b) { warn("AI chce upravit kartu „" + String(c && c.id) + "“, kterou tvůj návrh nemá — tuhle úpravu vynechám. (Nejspíš jsi mezitím karty měnil, nebo je odpověď k jinému návrhu. Pro jistotu zkopíruj zadání znovu.)"); continue; }
     const before = b.name;
     aiSet(b, c.set);
     lines.push("✏️ Upravím „" + before + "“" + (b.name !== before ? " → „" + b.name + "“" : "") +
@@ -4445,10 +4457,22 @@ export function aiApply(config, plan, helpers) {
     const b = cfg.blocks.find((x) => x.id === refs[a && a.ref]);
     if (b && b.kind === "pwm_curve" && a.set && a.set.points) lines.push("💡 „" + b.name + "“: " + b.points.map((p) => hhmm(p.t) + " " + p.v + " %").join(" → "));
   }
-  for (const r of aiGroupRules(plan.rules || [])) {
+  for (let r of aiGroupRules(plan.rules || [])) {
     const src = (r && r.sentence) || {};
     const s = defaultSentence(SENTENCE_TYPES.some((t) => t.id === src.type) ? src.type : "threshold");
     for (const k of AI_SENT_KEYS) if (k in src && k !== "type") s[k] = src[k];
+    const ruleName = String(r.name || "Automatizace");
+    const missing = (x) => "kartu „" + String(x) + "“, kterou tvůj návrh nemá";
+    const why = " (Nejspíš jsi po zkopírování zadání karty mazal nebo měnil, nebo je odpověď k jinému návrhu — zkopíruj zadání znovu a pošli ho AI.)";
+    if (src.src != null && src.src !== "" && !resolve(src.src)) { warn("Automatizaci „" + ruleName + "“ vynechám: hlídá " + missing(src.src) + "." + why); continue; }
+    // akce na neznámé karty vynechat, zbytek automatizace zachovat
+    let acts = [{ target: src.target, act: src.act, level: src.level, maxMin: src.maxMin }, ...(Array.isArray(r.also) ? r.also : [])].filter((x) => x && x.target != null && x.target !== "");
+    const bad = acts.filter((x) => !resolve(x.target));
+    if (bad.length) warn("„" + ruleName + "“: vynechám " + (bad.length > 1 ? bad.length + " akce, míří" : "akci, míří") + " na " + bad.map((x) => missing(x.target)).join(", ") + "." + why);
+    acts = acts.filter((x) => resolve(x.target));
+    if (!acts.length && bad.length) { warn("Automatizaci „" + ruleName + "“ vynechám úplně — nezbyla jí žádná akce."); continue; }
+    if (acts.length) { const m = acts.shift(); s.target = m.target; s.act = m.act; s.level = m.level; s.maxMin = m.maxMin; }
+    r = Object.assign({}, r, { also: acts });
     s.src = resolve(s.src);
     s.target = resolve(s.target);
     if ("start" in src) s.start = aiTime(src.start);
@@ -4456,14 +4480,13 @@ export function aiApply(config, plan, helpers) {
     for (const k of ["value", "value2", "level", "holdMin", "maxMin", "delaySec", "pulseSec", "onSec", "offSec"]) s[k] = Number(s[k]) || 0;
     if (s.type === "range" && s.value > s.value2) { const t = s.value; s.value = s.value2; s.value2 = t; }
     const problem = sentenceProblem(s, cfg);
-    if (problem) return { error: "Automatizace „" + String(r.name || "") + "“: " + problem };
+    if (problem) return { error: "Automatizace „" + ruleName + "“: " + problem + FIX };
     const rule = { id: newId(), kind: "rule", name: String(r.name || "Automatizace").trim().slice(0, 40) || "Automatizace", appearance: "veta", pin: -1, pinned: true, order: ++order };
     applySentence(rule, s);
     // víc akcí na stejnou podmínku = pořád jedna automatizace (věta + další akce → tabule s bloky)
     const also = [];
     for (const x of Array.isArray(r.also) ? r.also : []) {
       const target = resolve(x && x.target);
-      if (!target) return { error: "Automatizace „" + rule.name + "“: další akce míří na kartu, která v návrhu není." };
       also.push({ target, act: x.act === "off" ? "off" : x.act === "pwm" ? "pwm" : "on", level: clamp(Number(x.level) || 0, 0, 100), maxMin: Math.max(0, Number(x.maxMin) || 0) });
     }
     let extra = "";
@@ -4478,6 +4501,8 @@ export function aiApply(config, plan, helpers) {
     lines.push("📖 " + rule.name + ": " + sentenceText(s, cfg) + extra);
   }
   const err = validate(cfg);
-  if (err) return { error: err };
-  return { config: cfg, lines };
+  if (err) return { error: err + FIX };
+  // upozornění nahoru, ať je vidět hned
+  lines.sort((x, y) => (y.startsWith("⚠️") ? 1 : 0) - (x.startsWith("⚠️") ? 1 : 0));
+  return { config: cfg, lines, added };
 }
