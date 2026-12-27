@@ -176,17 +176,37 @@ function codeWords(page) {
   return code;
 }
 
-/** Texty, které vypadají jako čeština (diakritika nebo slovo, které není kód). */
-export function czechTexts(page) {
+/** Text bez značek, ale s texty z atributů title/placeholder/aria-label/alt. */
+const ATTR_TEXT = /\b(?:title|placeholder|aria-label|alt)="([^"]*)"/g;
+const stripTags = (v) => (v || "").replace(/<[^>]*>/g, (m) => " " + [...m.matchAll(ATTR_TEXT)].map((a) => a[1]).join(" ") + " ").replace(/&[a-z]+;/g, " ");
+
+/** Česká slova bez diakritiky, která slovník zná (jsou v českých klíčích, ale v žádném překladu). */
+function dictWords(dict) {
+  const words = (s) => stripTags(s).toLowerCase().match(/[a-záčďéěíňóřšťúůýž]{2,}/g) || [];
+  const cz = new Set();
+  const en = new Set();
+  for (const [k, v] of Object.entries(dict || {})) {
+    if (typeof v !== "string" || !v) continue;
+    for (const w of words(k)) cz.add(w);
+    for (const w of words(v)) en.add(w);
+  }
+  for (const w of en) cz.delete(w);
+  return { cz, words };
+}
+
+/** Texty, které vypadají jako čeština: diakritika, slovo, které není kód,
+ *  nebo české slovo známé ze slovníku (zachytí i „vypnuto“, „na desce“…). */
+export function czechTexts(page, dict = null) {
   const code = codeWords(page);
-  const plain = (v) => v.replace(/<[^>]*>/g, " ").replace(/&[a-z]+;/g, " ");
+  const known = dictWords(dict);
+  const plain = stripTags;
   const out = [];
   const seen = new Set();
   for (const t of pageTokens(page)) {
     const v = t.value;
     if (seen.has(v)) continue;
     const ws = plain(v).match(/[A-Za-z]{2,}/g) || [];
-    if (CZ.test(v) || ws.some((w) => /[a-z]/.test(w) && !code.has(w.toLowerCase()))) {
+    if (CZ.test(v) || ws.some((w) => /[a-z]/.test(w) && !code.has(w.toLowerCase())) || known.words(v).some((w) => known.cz.has(w))) {
       seen.add(v);
       out.push(v);
     }
@@ -215,5 +235,5 @@ export function translatePage(page, dict) {
 
 /** Texty, které ve slovníku chybí nebo jsou prázdné (null = záměrně nepřekládat). */
 export function missing(page, dict) {
-  return czechTexts(page).filter((v) => dict[v] !== null && !(typeof dict[v] === "string" && dict[v]));
+  return czechTexts(page, dict).filter((v) => dict[v] !== null && !(typeof dict[v] === "string" && dict[v]));
 }
