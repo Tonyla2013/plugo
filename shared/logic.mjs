@@ -548,7 +548,8 @@ export const PRESETS = [
       appearance: "spinac",
       pin: 5,
       on: false,
-      activeLow: false
+      activeLow: false,
+      bootOff: true
     }
   },
   {

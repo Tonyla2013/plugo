@@ -1989,6 +1989,18 @@ function sensorFields(block) {
   }
   return "";
 }
+/** Bezpečný start: co karta udělá po výpadku proudu / restartu desky. */
+function bootOffHtml(block) {
+  if (block.kind === "pwm_curve" || block.kind === "pwm_map") {
+    return check(block, "bootOff", "Po zapnutí desky jet zase podle křivky (ruční nastavení zapomenout)");
+  }
+  if (isPulseOut(block)) return "";
+  return "<h3>Po výpadku proudu " + helpDot("bootOff") + "</h3>" +
+    check(block, "bootOff", "Po zapnutí desky začít vypnuto") +
+    '<p class="muted">' + (block.bootOff
+      ? "✅ Bezpečné: když jsi to zapnul ručně a vypadne proud, po návratu zůstane vypnuté. Automatizace to zapne, jen když má."
+      : "⚠️ Po výpadku proudu se obnoví poslední ruční stav — co bylo zapnuté, samo se zase zapne. Pro čerpadlo, topení a ventil zaškrtni volbu výš.") + "</p>";
+}
 function check(block, field, label) {
   return '<label class="inline"><input type="checkbox" data-field="' + field + '" data-id="' + esc(block.id) + '"' + (block[field] ? " checked" : "") + "> " + label + "</label>";
 }
@@ -3182,7 +3194,7 @@ function editHtml() {
   if (block.kind === "board_rgb") {
     extra = boardRgbEditor(block, id);
   } else if (block.kind === "pwm_curve") {
-    extra = check(block, "manual", "Řídit ručně, křivku teď ignorovat") +
+    extra = check(block, "manual", "Řídit ručně, křivku teď ignorovat") + bootOffHtml(block) +
       '<label>Jas / výkon %<input type="range" data-field="manualValue" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.manualValue || 0) + '"></label>' +
       numField(block, "freq", "Frekvence PWM (Hz)", "1", "100", "20000") +
       numField(block, "fadeMs", "Plynulý přechod celkem (ms, 0 = vyp)", "100", "0", "600000") +
@@ -3294,7 +3306,7 @@ function editHtml() {
       (pulse ? '<label>Délka impulzu (s)<input type="number" data-field="pulse-sec" data-id="' + id + '" step="0.1" min="0.1" max="60" value="' + (clampPulseMs(block.pulseMs) / 1000) + '"></label>' +
         '<button type="button" class="switch pulse-btn" data-act="pulse" data-id="' + id + '" data-switch="' + id + '">Cvaknout teď</button>'
         : '<button type="button" class="switch" data-act="toggle" data-id="' + id + '" data-switch="' + id + '"><span data-live="dig:' + id + '">Vypnuto</span></button>' + autoOffHtml(block)) +
-      check(block, "activeLow", "Sepnuto je nízká úroveň");
+      check(block, "activeLow", "Sepnuto je nízká úroveň") + bootOffHtml(block);
   } else if (block.kind === "digital_schedule") {
     extra = expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
       check(block, "manual", "Ruční override") +
@@ -3306,7 +3318,7 @@ function editHtml() {
         '<button type="button" data-act="del-window" data-index="' + i + '">Smazat</button></div>'
       ).join("") +
       '<button type="button" data-act="add-window">Přidat interval</button>' +
-      check(block, "activeLow", "Sepnuto je nízká úroveň");
+      check(block, "activeLow", "Sepnuto je nízká úroveň") + bootOffHtml(block);
   } else if (block.kind === "temperature") {
     extra = '<label>Zdroj<select data-field="source" data-id="' + id + '">' +
       (HOST ? '<option value="sim"' + (block.source !== "ds18b20" ? " selected" : "") + ">Simulace, vlna 2 minuty</option>" :
@@ -4857,9 +4869,10 @@ function onField(ev) {
     return;
   }
   if (field === "manual") { block.manual = el.checked; scheduleSave(); render(); return; }
-  if (field === "invert" || field === "activeLow" || field === "relax") {
+  if (field === "invert" || field === "activeLow" || field === "relax" || field === "bootOff") {
     block[field] = el.checked;
     scheduleSave();
+    if (field === "bootOff") render();
     return;
   }
   if (field === "also") {
@@ -6880,6 +6893,7 @@ const HELP = {
   "cover.what": { t: "Roleta / žaluzie", b: "<p>Motor rolety má dva směry. Deska ho ovládá <b>dvěma relé</b> — jedno pouští nahoru, druhé dolů. Obě nikdy nesepnou současně (to by motor zničilo) a mezi změnou směru je půlvteřinová pauza.</p>" },
   "pulse": { t: "Trvale nebo impulz?", b: "<p><b>Trvale</b> — relé zůstane sepnuté, dokud ho nevypneš (lampa, čerpadlo, topení).</p><p><b>Impulz</b> — relé sepne jen na chvilku a samo pustí, <b>jako když zmáčkneš tlačítko</b>. Hodí se pro garážová vrata, bránu, zvonek nebo bistabilní (impulzní) relé.</p><p>Automatizace pak cvakne jen jednou, když podmínka začne platit — ne pořád dokola.</p>", ex: "Ovladač vrat potřebuje stisk na půl sekundy → impulz 0,5 s." },
   "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
+  "bootOff": { t: "Po výpadku proudu", b: "<p>Co se stane, když vypadne proud nebo se deska restartuje a zase naběhne.</p><ul><li><b>Zaškrtnuto (doporučeno pro čerpadlo, topení, ventil):</b> co bylo zapnuté ručně, zůstane vypnuté. Nic se samo nerozjede, zatímco nejsi doma.</li><li><b>Nezaškrtnuto:</b> deska obnoví poslední ruční stav — hodí se pro světlo, které má svítit dál.</li></ul><p>Automatizace a časy fungují v obou případech normálně: když podmínka platí, výstup zapnou.</p><p>Proč deska naběhla (výpadek proudu, slabý zdroj, zamrznutí), uvidíš v Hlášení na přehledu.</p>" },
   "servo.speed": { t: "Rychlost natáčení", b: "<p>Kolik stupňů za sekundu se servo smí otočit. <b>Menší číslo = pomalejší</b>, plynulý a tichý pohyb. <b>0</b> neznamená stát — znamená bez omezení, tedy co nejrychleji (servo cukne).</p><ul><li><b>10</b> = velmi pomalu (180° za 18 s)</li><li><b>100</b> = středně (180° za 1,8 s)</li><li><b>500</b> = rychle (180° asi za 0,4 s)</li><li><b>0</b> = nejrychleji, kolik servo zvládne</li></ul>", ex: "90 °/s → z kraje na kraj (180°) za 2 sekundy." },
   "servo.relax": { t: "Uvolnit po dojetí", b: "<p>Když servo dojede, deska mu přestane posílat signál. Servo pak <b>nebzučí a nehřeje se</b>, ale páčku nedrží silou — jde rukou pootočit.</p><p>Zapni u klapek a ukazatelů. Vypni, když servo něco drží (zámek, rameno).</p>" },
   "servo.us": { t: "Délka pulzu", b: "<p>Servo pozná úhel podle toho, jak dlouhý je pulz (v mikrosekundách). Většina serv: <b>500 µs = 0°</b> a <b>2500 µs = 180°</b>. Některá jen 1000–2000.</p><p>Když servo nedojede až na kraj nebo na kraji drnčí, uprav tato čísla po malých krocích.</p>" },
@@ -8530,7 +8544,7 @@ function deckLogHtml() {
   return items.map((e) => {
     const t = e.ts ? new Date(e.ts) : null;
     const time = t ? String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0") : "—";
-    const cls = e.type === "sensor" ? "bad" : e.type === "ok" ? "good" : "";
+    const cls = e.type === "sensor" || e.type === "alarm" ? "bad" : e.type === "ok" ? "good" : "";
     return '<div><time class="cond">' + time + '</time><span class="' + cls + '">' + esc(e.msg) + "</span></div>";
   }).join("");
 }

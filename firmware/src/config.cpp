@@ -526,6 +526,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     String look = cleanText(item["appearance"] | "", 16);
     b.appearance = validLook(look) ? look : defaultLook(b.kind);
     b.pinned = item["pinned"] | true;
+    b.bootOff = item["bootOff"] | false;
     b.order = item["order"] | index;
     b.x = readLay(item, "x", 0, 3000);
     b.y = readLay(item, "y", 0, 4000);
@@ -1304,6 +1305,7 @@ String configToJson(const AppConfig &cfg) {
     o["name"] = b.name;
     o["appearance"] = b.appearance;
     o["pinned"] = b.pinned;
+    if (b.bootOff) o["bootOff"] = true;
     o["order"] = b.order;
     o["x"] = b.x;
     o["y"] = b.y;

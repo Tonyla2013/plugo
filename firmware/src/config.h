@@ -122,6 +122,7 @@ struct Block {
   Kind kind;
   String appearance;
   bool pinned;
+  bool bootOff = false;  // po zapnutí/restartu desky začni vypnuto (ruční zapnutí se nepamatuje)
   int order;
   int x;
   int y;

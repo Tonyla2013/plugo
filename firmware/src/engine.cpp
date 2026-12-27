@@ -1607,6 +1607,24 @@ void engineBegin() {
     pwmFadeActive[i] = false;
   }
   doserBegin();
+  // Bezpečný start: karty s „po zapnutí desky vypnuto“ zapomenou ruční zapnutí —
+  // čerpadlo ani topení po výpadku proudu samo nenaskočí (automatizace ho zapne, jen když má).
+  bool changed = false;
+  for (auto &b : gCfg.blocks) {
+    if (!b.bootOff) continue;
+    if ((b.kind == Kind::DigitalOut || b.kind == Kind::DigitalSchedule) && (b.on || b.manual)) {
+      b.on = false;
+      b.manual = false;
+      changed = true;
+    } else if ((b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) && b.manual) {
+      b.manual = false;
+      changed = true;
+    }
+  }
+  if (changed) {
+    journalPush("boot", L("Po startu vypnuto, co bylo zapnuté ručně (bezpečný start).", "After start, manually switched-on outputs are off (safe start)."));
+    requestSave();
+  }
   clockSource = ClockSource::None;
   clockBaseSod = 0;
   clockBaseMs = millis();
