@@ -406,3 +406,42 @@ assert.equal(validate(aqua), "");
 }
 
 console.log("logic ok");
+
+// rychlá křivka + posun + návrh od AI chatu
+{
+  const L = await import("./logic.mjs");
+  assert.deepEqual(L.rampPoints(360, 480, 80, 1200, 1320), [{ t: 360, v: 0 }, { t: 480, v: 80 }, { t: 1200, v: 80 }, { t: 1320, v: 0 }]);
+  assert.equal(L.rampPoints(480, 360, 80, 1200, 1320), null);
+  assert.deepEqual(L.shiftPoints([{ t: 360, v: 0 }, { t: 1380, v: 50 }], 60), [{ t: 0, v: 50 }, { t: 420, v: 0 }]);
+  assert.ok(L.aiParse("ahoj, kolik cm má nádrž?").error);
+  assert.ok(L.aiParse("```json\n{bad\n```").error);
+  const base = { blocks: [
+    { id: "dist", kind: "sensor", source: "vl53l0x", name: "Vzdálenost", pin: 8, pin2: 9, metric: "value", mode: "cm", inMin: 100, inMax: 10 },
+    { id: "pump", kind: "digital_out", name: "Čerpadlo", pin: 1, on: false }
+  ] };
+  const ans = "Tady je návrh:\n```json\n" + JSON.stringify({ plugo: 1,
+    change: [{ id: "dist", set: { mode: "level", inMin: 60, name: "Hladina" } }],
+    add: [{ ref: "n1", preset: "day-curve", name: "Modrá LED", pin: 11, set: { points: [["06:00", 0], ["08:00", 80], ["20:00", 80], ["22:00", 0]] } }],
+    rules: [{ name: "Doplňování", sentence: { type: "range", src: "dist", target: "pump", dir: "low", value: 50, value2: 45, act: "on", maxMin: 10 } }]
+  }) + "\n```\nHotovo.";
+  const p = L.aiParse(ans);
+  assert.ok(p.plan, p.error);
+  const r = L.aiApply(base, p.plan, { placePins: () => "" });
+  assert.ok(r.config, r.error);
+  assert.equal(base.blocks.length, 2, "původní návrh se nemění");
+  const cfg = r.config;
+  assert.equal(cfg.blocks.find((b) => b.id === "dist").mode, "level");
+  const led = cfg.blocks.find((b) => b.name === "Modrá LED");
+  assert.deepEqual(led.points.map((x) => [x.t, x.v]), [[360, 0], [480, 80], [1200, 80], [1320, 0]]);
+  const rule = cfg.blocks.find((b) => b.kind === "rule");
+  assert.equal(rule.ux.sentence.value, 45);
+  assert.equal(rule.ux.sentence.value2, 50);
+  assert.equal(rule.ux.sentence.maxMin, 10);
+  assert.ok(rule.graph.nodes.length > 0);
+  assert.equal(L.validate(cfg), "");
+  assert.ok(r.lines.length >= 3);
+  assert.ok(L.aiApply(base, { rules: [{ name: "x", sentence: { type: "range", src: "nic", target: "pump" } }] }, {}).error);
+  assert.ok(L.aiApply(base, { add: [{ preset: "neexistuje" }] }, {}).error);
+  const prompt = L.aiPrompt(base, "drž hladinu 45–50 cm", { board: "ESP32-S3", freePins: [4, 5] });
+  assert.ok(prompt.includes("dist | sensor/vl53l0x | Vzdálenost") && prompt.includes("drž hladinu 45–50 cm") && prompt.includes("free pins: 4, 5"));
+}

@@ -831,6 +831,10 @@ button:disabled { opacity: .4; cursor: default; }
 /*@end*/
 .g-dl dt { font-weight: 700; margin-top: 10px; }
 .g-dl dd { margin: 2px 0 0 0; color: #C9C7C1; }
+.ai-box { margin: 14px 0; padding: 10px 14px; border-radius: 16px; border: 1px solid #3A3A38; background: #1A1A19; }
+.ai-box summary { cursor: pointer; font-weight: 700; font-size: 16px; }
+.ai-box textarea { width: 100%; box-sizing: border-box; margin-top: 4px; }
+.ai-lines { margin: 6px 0; padding-left: 18px; }
 .quick { margin-bottom: 14px; padding: 12px 14px; border-radius: 18px; background: linear-gradient(160deg, #252524, #1A1A19); border: 1px solid #3A3A38; }
 .quick h2 { margin: 0; display: flex; align-items: center; font-size: 18px; }
 .quick-row { display: flex; gap: 8px; overflow-x: auto; padding: 10px 0 2px; }
@@ -3189,6 +3193,7 @@ function editHtml() {
         : "<p class=\"muted\">Mezi body výkon přechází plynule. Stejné procento ve dvou časech je úsek beze změny. Mimo krajní body se hodnota drží. Body můžeš táhnout.</p>" +
           '<div class="muted" data-live="seg:' + id + '"></div>' + curveSvg(block, true) +
           '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>' +
+          curveQuickHtml(block) +
           (block.points || []).map((p, i) =>
             '<div class="row"><input type="time" data-field="point-t" data-index="' + i + '" value="' + hhmm(p.t) + '">' +
             '<input type="number" data-field="point-v" data-index="' + i + '" min="0" max="100" step="1" value="' + Math.round(p.v) + '"><span>%</span>' +
@@ -3565,9 +3570,114 @@ function addHtml() {
   return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Přidat prvek</h2><button type="button" data-act="dash">Plocha</button></div>' +
     wizardStepsHtml(0) +
     recipeTilesHtml() +
+    aiBoxHtml() +
     '<h2 class="or-single">…nebo přidej jednu věc</h2>' +
     discoverHtml() +
     '<p class="muted">Vyber předvolbu. Pak pin a podobu karty — všechno jde později změnit.</p>' + catalogHtml() + "</section>";
+}
+/** Rychlé nastavení křivky: náběh → drž → doběh, nebo převzít jinou křivku s posunem. */
+function curveQuickHtml(block) {
+  const q = ui.curveQuick || {};
+  const t = (k, d) => '<input type="time" class="s-num" data-field="cq-' + k + '" value="' + hhmm(q[k] != null ? q[k] : d) + '">';
+  const others = config.blocks.filter((b) => b.kind === "pwm_curve" && b.id !== block.id);
+  return '<details class="adv curve-quick"' + (q.open ? " open" : "") + '><summary>⚡ Rychlé nastavení křivky</summary>' +
+    '<p class="sentence">Náběh od ' + t("upFrom", 360) + " do " + t("upTo", 480) + " na " +
+    '<input type="number" class="s-num" min="0" max="100" step="1" data-field="cq-level" value="' + (q.level != null ? q.level : 80) + '"> %, ' +
+    "drž do " + t("holdTo", 1200) + ", doběh do " + t("downTo", 1320) + ".</p>" +
+    '<div class="actions"><button type="button" class="primary" data-act="cq-apply" data-id="' + esc(block.id) + '">Nastavit křivku</button></div>' +
+    (others.length
+      ? '<p class="sentence">Stejně jako ' + '<select data-field="cq-from">' + others.map((b) => '<option value="' + esc(b.id) + '"' + (q.from === b.id ? " selected" : "") + ">" + esc(b.name) + "</option>").join("") + "</select>" +
+        ", posunuto o " + '<input type="number" class="s-num" step="0.25" data-field="cq-shift" value="' + (q.shift != null ? q.shift : 0) + '"> h</p>' +
+        '<div class="actions"><button type="button" data-act="cq-copy" data-id="' + esc(block.id) + '">Převzít křivku</button></div>'
+      : "") +
+    '<p class="muted">Body se pak dají doladit výš nebo tažením v grafu.</p></details>';
+}
+/* ---------- Popiš to vlastními slovy: zadání pro AI chat → odpověď zpět ---------- */
+function aiBoxHtml() {
+  const a = ui.ai || {};
+  const open = !!(a.open || a.text || a.answer || a.result || a.error);
+  return '<details class="ai-box"' + (open ? " open" : "") + '><summary>🤖 Popiš to vlastními slovy — s pomocí AI chatu' + helpDot("ai") + "</summary>" +
+    '<p class="muted">Napiš, co chceš. Plugo připraví zadání, ty ho vložíš do libovolného AI chatu (ChatGPT, Claude, Gemini…) a jeho odpověď vložíš zpátky sem. Nic se nezmění, dokud návrh neschválíš.</p>' +
+    '<label>1. Co má Plugo dělat?<textarea data-field="ai-text" rows="3" maxlength="2000" placeholder="Např. Když hladina klesne pod 45 cm, doplň vodu čerpadlem, při 50 cm ho vypni.">' + esc(a.text || "") + "</textarea></label>" +
+    '<div class="actions"><button type="button" class="primary" data-act="ai-copy">Zkopírovat zadání pro AI</button></div>' +
+    (a.prompt ? '<p class="muted">Zadání je ve schránce — v AI chatu ho vlož (Ctrl+V) a odešli. Kdyby se nezkopírovalo, označ ho tady a zkopíruj ručně:</p><textarea class="ai-prompt" readonly rows="4">' + esc(a.prompt) + "</textarea>" : "") +
+    '<label>2. Odpověď AI vlož sem<textarea data-field="ai-answer" rows="4" placeholder="Celou odpověď i s kódem ```json … ```">' + esc(a.answer || "") + "</textarea></label>" +
+    '<div class="actions"><button type="button" data-act="ai-read">Načíst návrh</button></div>' +
+    (a.error ? '<p class="warn">✋ ' + esc(a.error) + "</p>" : "") +
+    (a.result
+      ? '<div class="explain"><b>3. Co se změní:</b><ul class="ai-lines">' + a.result.lines.map((l) => "<li>" + esc(l) + "</li>").join("") + "</ul>" +
+        '<div class="actions"><button type="button" class="primary" data-act="ai-apply">Použít návrh</button><button type="button" data-act="ai-cancel">Zahodit</button></div>' +
+        '<p class="muted">Po použití to jde vrátit tlačítkem ↶ nahoře. Zkontroluj zapojení u nových karet.</p></div>'
+      : "") +
+    "</details>";
+}
+/** Piny pro kartu, kterou přidává AI: zadaný pin, když je volný, jinak první vhodný. */
+function aiPlacePins(block, cfg, explicit) {
+  const saved = config;
+  config = cfg;
+  try {
+    const role = pinRole(block);
+    if (role === "none") return "";
+    if (role === "i2c") {
+      const bus = cfg.blocks.find((b) => pinRole(b) === "i2c");
+      if (bus) { block.pin = Number(bus.pin); block.pin2 = Number(bus.pin2); return ""; }
+      const sda = USABLE.includes(Number(block.pin)) && !pinBusy(block, Number(block.pin)) ? Number(block.pin) : currentBoard().i2c[0];
+      const scl = USABLE.includes(Number(block.pin2)) && !pinBusy(block, Number(block.pin2)) ? Number(block.pin2) : currentBoard().i2c[1];
+      if (pinBusy(block, sda) || pinBusy(block, scl) || sda === scl) return "Nezbývají piny pro I2C.";
+      block.pin = sda;
+      block.pin2 = scl;
+      return "";
+    }
+    const ok = (p) => USABLE.includes(p) && !pinBusy(block, p) && pinFits(block, p, 1);
+    if (explicit && !ok(Number(block.pin))) return "GPIO " + block.pin + " je obsazený nebo se na téhle desce nehodí.";
+    if (!ok(Number(block.pin))) {
+      const p = USABLE.find(ok);
+      if (p == null) return "Nezbývá volný pin.";
+      block.pin = p;
+    }
+    if (role === "dual" && !pickPin2(block)) return "Nezbývá druhý pin.";
+    return "";
+  } finally {
+    config = saved;
+  }
+}
+async function aiCopy() {
+  const a = ui.ai = ui.ai || {};
+  if (!String(a.text || "").trim()) { toast("Nejdřív napiš, co má Plugo dělat."); return; }
+  const free = USABLE.filter((p) => !pinBusy({ kind: "digital_out" }, p));
+  a.prompt = aiPrompt(config, a.text, { board: currentBoard().name, freePins: free });
+  a.open = true;
+  let copied = false;
+  try { await navigator.clipboard.writeText(a.prompt); copied = true; } catch (e) {}
+  render();
+  if (!copied) {
+    const t = document.querySelector(".ai-prompt");
+    if (t) { t.focus(); t.select(); try { copied = document.execCommand("copy"); } catch (e) {} }
+  }
+  toast(copied ? "📋 Zadání zkopírováno — vlož ho do AI chatu (Ctrl+V)." : "Zadání označ a zkopíruj ručně (Ctrl+C).");
+}
+function aiRead() {
+  const a = ui.ai = ui.ai || {};
+  a.result = null;
+  a.error = "";
+  const parsed = aiParse(a.answer);
+  if (parsed.error) { a.error = parsed.error; render(); return; }
+  const res = aiApply(config, parsed.plan, { nid, placePins: aiPlacePins });
+  if (res.error) a.error = res.error;
+  else a.result = res;
+  render();
+}
+function aiUse() {
+  const a = ui.ai || {};
+  if (!a.result) return;
+  const before = new Set(config.blocks.map((b) => b.id));
+  config.blocks = a.result.config.blocks;
+  config.blocks.filter((b) => !before.has(b.id)).forEach((b) => addBlockToActivePanel(b.id));
+  ui.ai = null;
+  ui.view = "dash";
+  save(true);
+  render();
+  toast("✅ Návrh od AI je použitý. ↶ ho vrátí.");
 }
 function ensurePanels() {
   if (!config) return;
@@ -4556,6 +4666,21 @@ function onField(ev) {
     if (ev.type === "change") render();
     return;
   }
+  if (field.startsWith("cq-")) {
+    const q = ui.curveQuick = ui.curveQuick || {};
+    const k = field.slice(3);
+    q.open = true;
+    if (k === "from") q.from = el.value;
+    else if (el.type === "time") { if (/^\d{2}:\d{2}/.test(el.value)) q[k] = minutesFromTime(el.value); }
+    else q[k] = Number(el.value);
+    return;
+  }
+  if (field === "ai-text" || field === "ai-answer") {
+    ui.ai = ui.ai || {};
+    ui.ai[field === "ai-text" ? "text" : "answer"] = el.value;
+    if (field === "ai-text") ui.ai.prompt = "";
+    return;
+  }
   if (field === "catalog-q") {
     ui.catalogQ = el.value.slice(0, 64);
     const bar = document.querySelector(".catalog-bar");
@@ -5457,6 +5582,7 @@ async function onClick(ev) {
   if (act === "edit" || act === "open") {
     if (act === "edit" && ev.target.closest("input, button, select, textarea, a, label")) return;
     const nextId = el.dataset.id;
+    if (nextId !== ui.editId) ui.curveQuick = null;
     const next = blockById(nextId);
     const from = current();
     if (next && next.kind === "pwm_group") {
@@ -5501,6 +5627,32 @@ async function onClick(ev) {
     return;
   }
   if (act === "dash") { ui.view = "dash"; ui.wizard = null; ui.rulePick = null; ui.editBack = null; render(); return; }
+  if (act === "cq-apply" || act === "cq-copy") {
+    const block = blockById(el.dataset.id);
+    if (!block) return;
+    const q = ui.curveQuick = ui.curveQuick || {};
+    q.open = true;
+    let pts;
+    if (act === "cq-apply") {
+      const v = (k, d) => (q[k] != null ? q[k] : d);
+      pts = rampPoints(v("upFrom", 360), v("upTo", 480), v("level", 80), v("holdTo", 1200), v("downTo", 1320));
+      if (!pts) { toast("Časy musí jít po sobě: náběh od < náběh do < drž do < doběh do."); return; }
+    } else {
+      const src = blockById(q.from) || config.blocks.find((b) => b.kind === "pwm_curve" && b.id !== block.id);
+      if (!src) return;
+      pts = shiftPoints(src.points, Math.round((Number(q.shift) || 0) * 60));
+    }
+    block.points = pts;
+    block.manual = false;
+    save(true);
+    render();
+    toast("💡 Křivka nastavena.");
+    return;
+  }
+  if (act === "ai-copy") { aiCopy(); return; }
+  if (act === "ai-read") { aiRead(); return; }
+  if (act === "ai-apply") { aiUse(); return; }
+  if (act === "ai-cancel") { if (ui.ai) { ui.ai.result = null; ui.ai.answer = ""; } render(); return; }
   if (act === "add") {
     ui.view = "add";
     ui.wizard = { step: 0 };
@@ -8824,6 +8976,7 @@ Object.assign(HELP, {
   "n.text": { t: "Text zprávy", b: "<p>Napiš, co ti má přijít. Do textu můžeš vložit:</p><ul><li><b>{hodnota}</b> — aktuální hodnotu čidla (vyber níže z jakého)</li><li><b>{cas}</b> — kolik je hodin</li><li><b>{nazev}</b> — název této karty</li></ul>", ex: "Akvárium má {hodnota}! → Akvárium má 31,2 °C!" },
   "n.cooldown": { t: "Pauza mezi zprávami", b: "<p>Ochrana, aby ti telefon nepípal pořád dokola, když hodnota „poskakuje“ kolem hranice. Další zpráva přijde nejdřív po téhle pauze.</p>", ex: "10 minut: teplota přeskočí hranici 5× za minutu, ale přijde jen jedna zpráva." },
   "recipes": { t: "Recepty", b: "<p>Recept je <b>hotové řešení</b> běžného úkolu. Vybereš, co chceš (třeba zalévat květinu), odpovíš na 2–3 otázky a aplikace přidá čidla, výstupy i automatizace sama.</p><p>Pak ti ukáže obrázek, jak to zapojit. Všechno jde potom upravit.</p>" },
+  "ai": { t: "Popiš to vlastními slovy", b: "<p>Plugo samo s umělou inteligencí nemluví a nepotřebuje k tomu žádný klíč ani účet. Připraví jen <b>zadání</b> — co chceš, jaké máš karty a co Plugo umí.</p><ol><li>Napiš, co má Plugo dělat, a klikni <b>Zkopírovat zadání pro AI</b>.</li><li>Otevři libovolný AI chat (ChatGPT, Claude, Gemini…), vlož zadání a odešli.</li><li>Když se AI na něco zeptá, odpověz jí v chatu.</li><li>Až pošle návrh (blok s kódem), zkopíruj celou odpověď a vlož ji do políčka 2. Klikni <b>Načíst návrh</b>.</li><li>Plugo ukáže, co se změní. Teprve <b>Použít návrh</b> ho uloží — a ↶ ho vrátí.</li></ol><p>Plugo návrh zkontroluje (piny, chybějící karty). Když se něco nehodí, napíše proč.</p>" },
   "sentence": { t: "Automatizace jako věta", b: "<p>Automatizaci napíšeš jako obyčejnou větu — jen vybíráš z nabídek (oranžové) a píšeš čísla (modré).</p><ul><li><b>Když hodnota přeleze mez</b> — jednorázový stav (teplo → zpráva).</li><li><b>Udržuj v rozmezí</b> — zapni pod jednou hranicí, vypni nad druhou. Ideální pro topení, zalévání, větrák.</li><li><b>Když se něco stane</b> — pohyb, otevřené dveře, voda.</li><li><b>Podle hodin</b> — každý den od–do.</li></ul>" },
   "s.max": { t: "Pojistka „nejdéle na“", b: "<p>Když by se něco pokazilo (čidlo vypadne z hlíny, odpojí se teploměr), výstup by mohl běžet pořád. Pojistka ho po zadané době vypne, i když podmínka dál platí.</p><p>Znovu se zapne, až podmínka jednou přestane platit a pak zase začne.</p>", ex: "Čerpadlo nejdéle 1 min — i kdyby čidlo hlásilo sucho, nevyčerpá celou nádrž." },
   "whatif": { t: "Co kdyby…?", b: "<p>Vyzkoušíš automatizaci bez skutečného čidla: posuneš hodnotu a hned vidíš, jestli by se něco zapnulo.</p><p>Hodnota s 🧪 je jen naoko. Tlačítkem <b>Vrátit skutečnost</b> se vrátíš k měření.</p>" },

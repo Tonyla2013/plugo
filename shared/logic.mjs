@@ -4213,3 +4213,190 @@ export function importConfig(current, incoming) {
   if (err) return { config: null, error: "Návrh nejde použít: " + err };
   return { config: next, error: "" };
 }
+
+/* ---------- Rychlá světelná křivka ---------- */
+/** Náběh od–do na jas, drž do, doběh do nuly → body křivky (minuty dne). Null, když časy nejdou po sobě. */
+export function rampPoints(upFrom, upTo, level, holdTo, downTo) {
+  const t = [upFrom, upTo, holdTo, downTo].map((x) => Math.round(Number(x)));
+  if (t.some((x) => !Number.isFinite(x) || x < 0 || x > 1439)) return null;
+  for (let i = 1; i < 4; i++) if (t[i] <= t[i - 1]) return null;
+  const v = clamp(Math.round(Number(level) || 0), 0, 100);
+  return [{ t: t[0], v: 0 }, { t: t[1], v }, { t: t[2], v }, { t: t[3], v: 0 }];
+}
+/** Stejná křivka posunutá o N minut (přes půlnoc se přetočí). */
+export function shiftPoints(points, minutes) {
+  const d = Math.round(Number(minutes) || 0);
+  const out = [];
+  for (const p of points || []) {
+    const t = ((Math.round(Number(p.t)) + d) % 1440 + 1440) % 1440;
+    if (!out.some((q) => q.t === t)) out.push({ t, v: clamp(Math.round(Number(p.v) || 0), 0, 100) });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+/* ---------- Návrh od AI chatu (kopírovat → vložit) ---------- */
+const AI_SET_KEYS = ["name", "pin", "pin2", "points", "mode", "inMin", "inMax", "outMin", "outMax", "invert", "offset", "scale", "fadeMs", "autoOffSec", "pinned"];
+const AI_SENT_KEYS = ["type", "src", "target", "op", "value", "value2", "dir", "state", "start", "end", "act", "level", "holdMin", "maxMin", "delaySec", "pulseSec", "onSec", "offSec"];
+const aiTime = (v) => typeof v === "string" && /^\d{1,2}:\d{2}$/.test(v.trim()) ? minutesFromTime(v.trim().padStart(5, "0")) : Math.round(Number(v));
+
+/** Zadání pro libovolný AI chat: co Plugo umí, co je v návrhu a co uživatel chce. Anglicky (AI rozumí), odpověď v jazyce uživatele. */
+export function aiPrompt(config, request, opts) {
+  const o = opts || {};
+  const blocks = (config && config.blocks) || [];
+  const cards = blocks.map((b) => {
+    const extra = [];
+    if (needsPin(b) && Number(b.pin) >= 0) extra.push("pin " + b.pin + (pinRole(b) === "i2c" || pinRole(b) === "dual" ? "/" + b.pin2 : ""));
+    const u = unitOf(b);
+    if (u) extra.push("unit " + u);
+    if (b.mode) extra.push("mode " + b.mode + (b.mode === "level" ? " (inMin " + b.inMin + " cm)" : ""));
+    if (b.kind === "pwm_curve" && Array.isArray(b.points)) extra.push("points " + b.points.map((p) => hhmm(p.t) + "=" + Math.round(p.v) + "%").join(" "));
+    if (b.kind === "rule" && b.ux && b.ux.sentence) extra.push("does: " + sentenceText(b.ux.sentence, config));
+    return "- " + b.id + " | " + b.kind + (b.source ? "/" + b.source : "") + " | " + b.name + (extra.length ? " | " + extra.join(", ") : "");
+  }).join("\n") || "- (none yet)";
+  const presets = PRESETS.filter((p) => !["link", "i2c-bus", "onewire-bus", "spi-bus", "schedule", "sim-temp"].includes(p.id))
+    .map((p) => p.id + " = " + p.name + " (" + p.block.kind + (p.block.source ? "/" + p.block.source : "") + ")").join("\n");
+  return [
+    "You are helping a beginner set up Plugo, a no-code controller for ESP32 boards (relays, PWM lights, sensors, automations).",
+    "Turn the user's request into changes of their Plugo design.",
+    "",
+    "HOW TO ANSWER",
+    "1. If something important is unclear (which card/relay/sensor, tank height, which pin a new device uses, light colour channels), ask short questions in the user's language and do NOT output JSON yet.",
+    "2. When everything is clear, output exactly ONE ```json code block in this format, then one or two sentences in the user's language saying what it does:",
+    '{"plugo":1,',
+    ' "add":[{"ref":"n1","preset":"<preset id>","name":"<card name>","pin":5,"set":{...}}],',
+    ' "change":[{"id":"<existing card id>","set":{...}}],',
+    ' "rules":[{"name":"<automation name>","sentence":{...}}]}',
+    "All three lists are optional. Use existing cards whenever they fit; never invent ids. New cards get a \"ref\" (n1, n2…) that rules can use instead of an id. \"pin\" is optional (Plugo picks a free pin).",
+    "",
+    "\"set\" keys: name, pin, pin2, points, mode, inMin, inMax, outMin, outMax, invert, offset, scale, fadeMs, autoOffSec (relay switches itself off after N s), pinned.",
+    "Light curve (kind pwm_curve): \"points\":[[\"06:00\",0],[\"08:00\",80],[\"20:00\",80],[\"22:00\",0]] — brightness % at times of day, linear between points, held before the first and after the last point.",
+    "Distance sensors (vl53l0x, vl53l1x, hcsr04) measure from the sensor down to the water surface. For water level use \"set\":{\"mode\":\"level\",\"inMin\":<cm from sensor to tank bottom>} — the card then shows water height in cm.",
+    "",
+    "AUTOMATION SENTENCES (\"sentence\"; src/target = card id or ref; times \"HH:MM\"):",
+    "- range (keep within limits): src numeric, value < value2. dir \"low\": when src drops below value do act on target, stop when it rises above value2. dir \"high\": when src rises above value2 do act, stop when it drops below value.",
+    "- threshold: src numeric, op \"gt\"|\"lt\", value.",
+    "- window: src numeric, value, value2, dir \"in\"|\"out\".",
+    "- time: start, end — every day from start to end.",
+    "- state: src on/off card or binary sensor, state \"on\"|\"off\", holdMin (keep on N more minutes).",
+    "- pulse: src, state, pulseSec — short pulse on target.",
+    "- toggle: src button, state — each press toggles target.",
+    "- cycle: onSec, offSec, start/end (equal = all day).",
+    "- lost: src sensor stops measuring for delaySec.",
+    "Common: act \"on\"|\"off\"|\"pwm\" (with level 0–100), maxMin = safety: target stays on at most N minutes (ALWAYS set it for pumps, valves and heaters, e.g. 5–15), delaySec = condition must last N s first.",
+    "",
+    "LIMITS: at most 32 cards in total. Never touch Wi-Fi. One card per physical device. Lights with several colour channels = one pwm_curve card per channel.",
+    "",
+    "BOARD: " + (o.board || "ESP32") + (o.freePins && o.freePins.length ? "; free pins: " + o.freePins.join(", ") : ""),
+    "",
+    "CURRENT CARDS (id | kind/source | name | details):",
+    cards,
+    "",
+    "PRESETS for new cards (preset id = name (kind/source)):",
+    presets,
+    "",
+    "USER REQUEST:",
+    String(request || "").trim()
+  ].join("\n");
+}
+
+/** Z odpovědi AI vytáhne JSON návrhu. */
+export function aiParse(answer) {
+  const txt = String(answer || "");
+  const fence = txt.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  let body = fence ? fence[1] : "";
+  if (!body) {
+    const a = txt.indexOf("{"), b = txt.lastIndexOf("}");
+    if (a >= 0 && b > a) body = txt.slice(a, b + 1);
+  }
+  if (!body.trim()) return { error: "V odpovědi není návrh (blok s kódem). AI se možná na něco ptá — odpověz jí v chatu a vlož až další odpověď." };
+  let plan;
+  try { plan = JSON.parse(body); } catch (e) { return { error: "Návrh od AI se nedá přečíst (chyba v kódu). Zkopíruj celou odpověď znovu, nebo AI požádej, ať ho pošle ještě jednou." }; }
+  if (!plan || typeof plan !== "object" || Array.isArray(plan)) return { error: "Návrh od AI má špatný tvar." };
+  for (const k of ["add", "change", "rules"]) if (plan[k] != null && !Array.isArray(plan[k])) return { error: "Návrh od AI má špatný tvar (" + k + ")." };
+  if (!(plan.add || []).length && !(plan.change || []).length && !(plan.rules || []).length) return { error: "Návrh od AI nic nemění." };
+  return { plan };
+}
+
+function aiSet(block, set) {
+  for (const k of AI_SET_KEYS) {
+    if (!set || !(k in set)) continue;
+    const v = set[k];
+    if (k === "points") {
+      if (!Array.isArray(v)) continue;
+      const pts = v.map((p) => Array.isArray(p) ? { t: aiTime(p[0]), v: Number(p[1]) } : { t: aiTime(p && p.t), v: Number(p && p.v) })
+        .filter((p) => Number.isFinite(p.t) && p.t >= 0 && p.t <= 1439 && Number.isFinite(p.v))
+        .map((p) => ({ t: p.t, v: clamp(Math.round(p.v), 0, 100) }))
+        .sort((a, b) => a.t - b.t)
+        .filter((p, i, a) => !i || p.t !== a[i - 1].t);
+      if (pts.length) block.points = pts.slice(0, 48);
+    } else if (k === "name") { if (String(v).trim()) block.name = String(v).trim().slice(0, 40); }
+    else if (k === "mode") block.mode = String(v);
+    else if (k === "invert" || k === "pinned") block[k] = !!v;
+    else if (Number.isFinite(Number(v))) block[k] = Number(v);
+  }
+  if (isDistanceSensor(block)) normalizeDistance(block);
+}
+
+/**
+ * Návrh od AI → nový návrh. helpers: { nid(), placePins(block, cfg) → "" nebo chyba }.
+ * Vrací { config, lines } nebo { error }. Původní config se nemění.
+ */
+export function aiApply(config, plan, helpers) {
+  const h = helpers || {};
+  const cfg = JSON.parse(JSON.stringify(config || { blocks: [] }));
+  const lines = [];
+  const refs = {};
+  const ids = new Set(cfg.blocks.map((b) => b.id));
+  const resolve = (x) => refs[x] || (ids.has(x) ? x : "");
+  let order = cfg.blocks.reduce((m, b) => Math.max(m, Number(b.order) || 0), 0);
+  const newId = () => { let id; do { id = h.nid ? h.nid() : sid("b"); } while (ids.has(id)); ids.add(id); return id; };
+  for (const a of plan.add || []) {
+    const preset = PRESETS.find((p) => p.id === (a && a.preset));
+    if (!preset) return { error: "AI chce přidat neznámý prvek „" + String(a && a.preset) + "“." };
+    const b = JSON.parse(JSON.stringify(preset.block));
+    b.id = newId();
+    b.name = a.name ? String(a.name).trim().slice(0, 40) : preset.name;
+    b.pinned = true;
+    b.order = ++order;
+    if (a.pin != null && Number.isFinite(Number(a.pin))) b.pin = Number(a.pin);
+    aiSet(b, a.set);
+    const err = h.placePins ? h.placePins(b, cfg, a.pin != null) : "";
+    if (err) return { error: b.name + ": " + err };
+    cfg.blocks.push(b);
+    if (a.ref) refs[String(a.ref)] = b.id;
+    lines.push("➕ Přidám „" + b.name + "“ (" + preset.name + (needsPin(b) && Number(b.pin) >= 0 ? ", GPIO " + b.pin : "") + ")");
+  }
+  for (const c of plan.change || []) {
+    const b = cfg.blocks.find((x) => x.id === (c && c.id));
+    if (!b) return { error: "AI chce změnit kartu, která v návrhu není („" + String(c && c.id) + "“)." };
+    const before = b.name;
+    aiSet(b, c.set);
+    lines.push("✏️ Upravím „" + before + "“" + (b.name !== before ? " → „" + b.name + "“" : "") +
+      (c.set && c.set.mode === "level" && isDistanceSensor(b) ? " — měří výšku hladiny (čidlo je " + b.inMin + " cm nade dnem)" : "") +
+      (c.set && c.set.points && b.points ? ": " + b.points.map((p) => hhmm(p.t) + " " + p.v + " %").join(" → ") : ""));
+  }
+  for (const a of plan.add || []) {
+    const b = cfg.blocks.find((x) => x.id === refs[a && a.ref]);
+    if (b && b.kind === "pwm_curve" && a.set && a.set.points) lines.push("💡 „" + b.name + "“: " + b.points.map((p) => hhmm(p.t) + " " + p.v + " %").join(" → "));
+  }
+  for (const r of plan.rules || []) {
+    const src = (r && r.sentence) || {};
+    const s = defaultSentence(SENTENCE_TYPES.some((t) => t.id === src.type) ? src.type : "threshold");
+    for (const k of AI_SENT_KEYS) if (k in src && k !== "type") s[k] = src[k];
+    s.src = resolve(s.src);
+    s.target = resolve(s.target);
+    if ("start" in src) s.start = aiTime(src.start);
+    if ("end" in src) s.end = aiTime(src.end);
+    for (const k of ["value", "value2", "level", "holdMin", "maxMin", "delaySec", "pulseSec", "onSec", "offSec"]) s[k] = Number(s[k]) || 0;
+    if (s.type === "range" && s.value > s.value2) { const t = s.value; s.value = s.value2; s.value2 = t; }
+    const problem = sentenceProblem(s, cfg);
+    if (problem) return { error: "Automatizace „" + String(r.name || "") + "“: " + problem };
+    const rule = { id: newId(), kind: "rule", name: String(r.name || "Automatizace").trim().slice(0, 40) || "Automatizace", appearance: "veta", pin: -1, pinned: true, order: ++order };
+    applySentence(rule, s);
+    cfg.blocks.push(rule);
+    lines.push("📖 " + rule.name + ": " + sentenceText(s, cfg));
+  }
+  const err = validate(cfg);
+  if (err) return { error: err };
+  return { config: cfg, lines };
+}
