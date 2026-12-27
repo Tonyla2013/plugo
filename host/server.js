@@ -161,7 +161,7 @@ function remoteBoard(ip) {
   });
 }
 
-async function pushOta(ip) {
+async function pushOta(ip, pin) {
   const bin = path.join(buildDirFor(boardId()), "firmware.bin");
   if (!fs.existsSync(bin)) throw Object.assign(new Error("Nejdřív firmware sestav."), { plain: true });
   const there = await remoteBoard(ip);
@@ -178,7 +178,8 @@ async function pushOta(ip) {
       timeout: 120000,
       headers: {
         "Content-Type": "application/octet-stream",
-        "Content-Length": data.length
+        "Content-Length": data.length,
+        ...(pin ? { "X-Plugo-Pin": String(pin).replace(/\D/g, "").slice(0, 8) } : {})
       }
     }, (res) => {
       const chunks = [];
@@ -329,7 +330,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       try {
-        const result = await pushOta(ip);
+        const result = await pushOta(ip, data.pin);
         const ok = result.status >= 200 && result.status < 300;
         send(res, ok ? 200 : 502, JSON.stringify({ ok, status: result.status, body: result.body }));
       } catch (err) {

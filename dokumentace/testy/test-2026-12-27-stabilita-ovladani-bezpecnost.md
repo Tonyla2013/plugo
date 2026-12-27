@@ -36,7 +36,7 @@ Ověřeno na desce: cizí Origin → 403, stránka desky → funguje (uložení 
 | Závažnost | Nález | Návrh |
 |---|---|---|
 | ✅ opraveno v 3.3.2 | ~~Wi‑Fi síť desky „Plugo-XXXX“ byla otevřená bez hesla.~~ | Po nastavení domácí Wi‑Fi má heslo (vlastní, jinak heslo domácí Wi‑Fi). Když domácí síť 3 min nejde, otevře se kvůli novému nastavení. |
-| 🟠 střední | **Žádné přihlášení** — kdo je v domácí síti, může vše. | Volitelný PIN pro změny (prohlížení bez PINu). |
+| ✅ opraveno v 3.3.3 | ~~Žádné přihlášení.~~ | Volitelný PIN (4–8 číslic) pro všechny změny včetně OTA; prohlížení bez PINu; 5 špatných pokusů = čekání 30 s a déle; zapomenutý PIN = nahrát návrh přes USB. Ověřeno na desce. |
 | 🟠 střední | Pomalý / zlomyslný klient zdrží web i řízení (web a automatika běží v jedné smyčce). | Web do vlastní úlohy, nebo kratší časové limity. |
 | 🟡 nízká | Tokeny upozornění (Telegram, ntfy) jsou v `/api/config` čitelné ze sítě. | Skrýt jako hesla. |
 | 🟡 nízká | `/api/state` trvá ~300 ms — při více otevřených stránkách se dotazy řadí. | Zrychlit sestavení stavu, víc přes WebSocket. |

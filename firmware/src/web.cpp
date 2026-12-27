@@ -2,6 +2,8 @@
 
 #include <DNSServer.h>
 #include <functional>
+#include <esp_random.h>
+#include <mbedtls/sha256.h>
 #include "ble_sensors.h"
 #include "espnow_link.h"
 #include <LittleFS.h>
@@ -72,6 +74,86 @@ static bool requestAllowed() {
   if (s >= 0) o = o.substring(s + 3);
   return hostOnly(o) == hostOnly(server.hostHeader());
 }
+/* ---------- Zámek PINem (v3.3.3) ----------
+   PIN (4–8 číslic) chrání všechny ZMĚNY (POST). Prohlížet jde bez PINu. Po zadání PINu dostane
+   prohlížeč token (v RAM desky, po restartu se zadává znovu). 5 špatných pokusů = čekání
+   30 s, pak 60 s, 120 s … max 15 min. Zapomenutý PIN: nahrát návrh přes USB (USB = fyzický přístup). */
+static String sha256Hex(const String &s) {
+  uint8_t out[32];
+  mbedtls_sha256((const unsigned char *)s.c_str(), s.length(), out, 0);
+  char hex[65];
+  for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", out[i]);
+  hex[64] = 0;
+  return String(hex);
+}
+static String randomHex(int bytes) {
+  String r;
+  for (int i = 0; i < bytes; i++) { char b[3]; sprintf(b, "%02x", (unsigned)(esp_random() & 0xFF)); r += b; }
+  return r;
+}
+static bool sameText(const String &a, const String &b) {  // porovnání bez prozrazení délky shody
+  if (a.length() != b.length()) return false;
+  uint8_t d = 0;
+  for (size_t i = 0; i < a.length(); i++) d |= (uint8_t)(a[i] ^ b[i]);
+  return d == 0;
+}
+static bool pinOn() { return gCfg.pinHash.indexOf(':') > 0; }
+static String pinHashFor(const String &salt, const String &pin) { return salt + ":" + sha256Hex("plugo:" + salt + ":" + pin); }
+static String tokens[6];
+static uint8_t tokenNext = 0;
+static uint8_t pinFails = 0;
+static uint32_t pinLockUntil = 0;
+static uint32_t pinWaitSec() {
+  if (!pinLockUntil) return 0;
+  int32_t left = (int32_t)(pinLockUntil - millis());
+  return left > 0 ? (uint32_t)(left / 1000 + 1) : 0;
+}
+/** Ověří PIN; počítá špatné pokusy. */
+static bool pinCheck(const String &pin) {
+  if (!pinOn()) return true;
+  if (pinWaitSec()) return false;
+  String salt = gCfg.pinHash.substring(0, gCfg.pinHash.indexOf(':'));
+  if (sameText(pinHashFor(salt, pin), gCfg.pinHash)) { pinFails = 0; pinLockUntil = 0; return true; }
+  pinFails++;
+  if (pinFails >= 5) {
+    uint32_t wait = 30000UL << (pinFails - 5 > 5 ? 5 : pinFails - 5);
+    if (wait > 900000UL) wait = 900000UL;
+    pinLockUntil = millis() + wait;
+    if (!pinLockUntil) pinLockUntil = 1;
+  }
+  journalPush("alarm", L("Spatny PIN", "Wrong PIN"));
+  return false;
+}
+static bool tokenOk() {
+  String t = server.header("X-Plugo-Token");
+  if (t.length() != 32) return false;
+  for (const String &k : tokens) if (k.length() && sameText(k, t)) return true;
+  return false;
+}
+static bool authOk() {
+  if (!pinOn() || tokenOk()) return true;
+  String p = server.header("X-Plugo-Pin");  // nástroje bez prohlížeče (host) posílají PIN přímo
+  return p.length() && pinCheck(p);
+}
+static String newToken() {
+  String t = randomHex(16);
+  tokens[tokenNext] = t;
+  tokenNext = (tokenNext + 1) % 6;
+  return t;
+}
+static void sendNeedPin() {
+  JsonDocument d;
+  d["ok"] = false;
+  d["pin"] = true;
+  uint32_t w = pinWaitSec();
+  if (w) d["wait"] = w;
+  d["error"] = w ? String(L("Moc špatných pokusů — zkus to za ", "Too many wrong tries — try again in ")) + w + " s."
+                 : String(L("Změny jsou zamčené PINem. Zadej PIN.", "Changes are locked with a PIN. Enter the PIN."));
+  String out;
+  serializeJson(d, out);
+  sendJson(w ? 429 : 401, out);
+}
+
 static void sendForbidden() {
   sendJson(403, L("{\"ok\":false,\"error\":\"Požadavek z cizí stránky — deska ho odmítla.\"}", "{\"ok\":false,\"error\":\"Request from another site — the board refused it.\"}"));
 }
@@ -79,6 +161,7 @@ static void sendForbidden() {
 static std::function<void()> guarded(void (*fn)()) {
   return [fn]() {
     if (!requestAllowed()) { sendForbidden(); return; }
+    if (server.method() != HTTP_GET && !authOk()) { sendNeedPin(); return; }
     fn();
   };
 }
@@ -159,7 +242,8 @@ static void handleConfigPost() {
   bool apChanged = false;
   // Hesla stránka nedostává (configToJson(…, true)) — prázdné heslo u stejné sítě = beze změny.
   if (next.pass.length() == 0 && next.ssid == gCfg.ssid) next.pass = gCfg.pass;
-  if (next.apPass.length() == 0) next.apPass = gCfg.apPass;  // zrušit jde jen pole „apPassClear“
+  if (next.apPass.length() == 0) next.apPass = gCfg.apPass;
+  next.pinHash = gCfg.pinHash;  // PIN se mění jen přes /api/pin  // zrušit jde jen pole „apPassClear“
   if (body.indexOf("\"apPassClear\":true") >= 0) next.apPass = "";
   if (next.mqttPass.length() == 0 && next.mqttUser == gCfg.mqttUser && next.mqttHost == gCfg.mqttHost) next.mqttPass = gCfg.mqttPass;
   apChanged = next.apPass != gCfg.apPass || next.pass != gCfg.pass;
@@ -272,6 +356,8 @@ static void handleState() {
   doc["ap"] = netApName();
   doc["sta"] = netConnected();
   doc["apSecured"] = netApSecured();
+  doc["pin"] = pinOn();
+  doc["auth"] = !pinOn() || tokenOk();
   doc["wifiSsid"] = gCfg.ssid;
   if (netConnected()) doc["wifiRssi"] = WiFi.RSSI();
   doc["version"] = ESP_OS_VERSION;
@@ -507,7 +593,7 @@ static void handleOtaDone() {
 
 static void handleOtaUpload() {
   HTTPUpload &up = server.upload();
-  if (up.status == UPLOAD_FILE_START) otaRefused = !requestAllowed();
+  if (up.status == UPLOAD_FILE_START) otaRefused = !requestAllowed() || !authOk();
   if (otaRefused) return;  // nahrání z cizí stránky se nezapíše
   if (up.status == UPLOAD_FILE_START) {
     Serial.println("OTA zacatek");
@@ -557,8 +643,41 @@ void webBegin() {
   server.on("/api/reboot", HTTP_POST, guarded(handleReboot));
   server.on("/api/reset", HTTP_POST, guarded(handleReset));
   server.on("/api/ota", HTTP_POST, guarded(handleOtaDone), handleOtaUpload);
-  static const char *hdrs[] = {"Origin"};
-  server.collectHeaders(hdrs, 1);
+  server.on("/api/login", HTTP_POST, []() {
+    if (!requestAllowed()) { sendForbidden(); return; }
+    JsonDocument doc;
+    String err;
+    String pin = readBody(doc, err) ? String(doc["pin"] | "") : String();
+    if (!pinOn()) { sendJson(200, "{\"ok\":true,\"token\":\"\"}"); return; }
+    if (!pinCheck(pin)) { sendNeedPin(); return; }
+    sendJson(200, String("{\"ok\":true,\"token\":\"") + newToken() + "\"}");
+  });
+  server.on("/api/pin", HTTP_POST, guarded([]() {
+    JsonDocument doc;
+    String err;
+    if (!readBody(doc, err)) { sendJson(400, "{\"ok\":false}"); return; }
+    String pin = doc["pin"] | "";
+    bool digits = pin.length() >= 4 && pin.length() <= 8;
+    for (size_t i = 0; i < pin.length(); i++) if (!isdigit((unsigned char)pin[i])) digits = false;
+    if (pin.length() && !digits) {
+      sendJson(400, L("{\"ok\":false,\"error\":\"PIN musí mít 4 až 8 číslic.\"}", "{\"ok\":false,\"error\":\"The PIN must have 4 to 8 digits.\"}"));
+      return;
+    }
+    for (String &k : tokens) k = "";  // starý PIN → všichni se přihlásí znovu
+    pinFails = 0;  // nový PIN = čisté počítadlo špatných pokusů
+    pinLockUntil = 0;
+    if (pin.length()) {
+      String salt = randomHex(8);
+      gCfg.pinHash = pinHashFor(salt, pin);
+    } else {
+      gCfg.pinHash = "";
+    }
+    saveNow();
+    journalPush("config", pin.length() ? L("PIN nastaven", "PIN set") : L("PIN zrusen", "PIN removed"));
+    sendJson(200, String("{\"ok\":true,\"token\":\"") + (pin.length() ? newToken() : String()) + "\"}");
+  }));
+  static const char *hdrs[] = {"Origin", "X-Plugo-Token", "X-Plugo-Pin"};
+  server.collectHeaders(hdrs, 3);
   const char *captive[] = {"/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt", "/fwlink"};
   for (const char *path : captive) server.on(path, HTTP_ANY, redirectPortal);
   server.onNotFound([]() {

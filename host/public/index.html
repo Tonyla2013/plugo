@@ -126,12 +126,18 @@ buildBtn.addEventListener("click", async () => {
 document.getElementById("ota").addEventListener("click", async () => {
   const note = document.getElementById("ota-note");
   note.textContent = "Nahrávám…";
-  const res = await fetch("/api/ota-push", {
+  const push = (pin) => fetch("/api/ota-push", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ip: document.getElementById("ip").value.trim() })
+    body: JSON.stringify({ ip: document.getElementById("ip").value.trim(), pin })
   });
-  const body = await res.json().catch(() => ({}));
+  let res = await push("");
+  let body = await res.json().catch(() => ({}));
+  if (body.status === 401) {
+    // deska je zamčená PINem
+    const pin = prompt("Deska je zamčená PINem. Zadej PIN:");
+    if (pin) { res = await push(pin); body = await res.json().catch(() => ({})); }
+  }
   note.textContent = body.ok ? "Deska se restartuje s novým firmware." : (body.error || "Nahrání selhalo.");
 });
 
