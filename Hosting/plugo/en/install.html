@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plugo — upload to the board</title>
+<style>
+  /* stejný vzhled jako editor (firmware/web/template.html — „Palubní deska“) */
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body { font-family: "Barlow", "Segoe UI", system-ui, sans-serif; font-size: 15px; color: #E8E6E1; background: #141414; line-height: 1.45; -webkit-text-size-adjust: 100%; }
+  a { color: #FFB547; }
+  #app { max-width: 1240px; margin: 0 auto; padding: 16px 28px 72px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 20;
+    background: #0C0C0C; box-shadow: 0 0 0 100vmax #0C0C0C; clip-path: inset(0 -100vmax); padding: calc(10px + env(safe-area-inset-top)) 0 10px; margin-bottom: 26px; }
+  header > div:first-child { display: flex; align-items: center; gap: 22px; }
+  .brand { color: #E8E6E1; text-decoration: none; font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; font-stretch: condensed; font-weight: 600; font-size: 20px; letter-spacing: .08em; text-transform: uppercase; }
+  #clock { font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; font-stretch: condensed; font-weight: 500; font-size: 28px; line-height: 1; font-variant-numeric: tabular-nums; }
+  #clock-note { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #A3A19B; }
+  .head-actions { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; }
+  .head-actions a { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 0; text-decoration: none; text-transform: uppercase; letter-spacing: .1em; font-size: 13px; font-weight: 600; color: #A3A19B; }
+  .head-actions a:hover { color: #E8E6E1; }
+  .head-actions a.cur { color: #FFB547; box-shadow: inset 0 -2px 0 #FFB547; }
+  main { max-width: 760px; }
+  h1 { font-size: 22px; font-weight: 650; margin: 0 0 6px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: #A3A19B; font-weight: 600; margin: 0 0 12px; }
+  p { margin: 0 0 10px; }
+  .muted { color: #A3A19B; font-size: 13px; }
+  .panel { background: #1C1C1B; border: 1px solid #262625; border-radius: 4px; padding: 22px 24px; margin: 16px 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
+  .kv dt { color: #A3A19B; }
+  .kv dd { margin: 0; }
+  label.check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
+  label.check input { margin-top: 4px; accent-color: #FFB547; }
+  details.why { margin-top: 4px; }
+  details.why summary { cursor: pointer; color: #FFB547; font-size: 14px; }
+  details.why p { margin: 6px 0 0; }
+  button { font: inherit; font-weight: 600; color: #E8E6E1; background: #2A2A28; border: 1px solid #2A2A28; border-radius: 3px; padding: 10px 16px; min-height: 44px; cursor: pointer; }
+  button:hover:not(:disabled) { background: #333331; }
+  button.primary { background: #FFB547; border-color: #FFB547; color: #1c1408; }
+  button.primary:hover:not(:disabled) { background: #FFC266; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, a:focus-visible { outline: 2px solid #FFB547; outline-offset: 1px; }
+  .warn { border-left: 3px solid #FFB547; padding: 8px 12px; background: rgba(255, 181, 71, .08); border-radius: 3px; margin: 10px 0; }
+  .err { border-left: 3px solid #d9534f; padding: 8px 12px; background: #3a1717; color: #ffc9c7; border-radius: 3px; margin: 10px 0; }
+  .good { border-left: 3px solid #7DD3A0; padding: 8px 12px; background: rgba(125, 211, 160, .1); border-radius: 3px; margin: 10px 0; }
+  ol.steps { padding-left: 0; list-style: none; margin: 0 0 10px; }
+  ol.steps li { padding: 6px 0 6px 28px; position: relative; color: #A3A19B; }
+  ol.steps li::before { content: "○"; position: absolute; left: 4px; }
+  ol.steps li.run { color: #E8E6E1; }
+  ol.steps li.run::before { content: "◐"; color: #FFB547; }
+  ol.steps li.done { color: #E8E6E1; }
+  ol.steps li.done::before { content: "●"; color: #7DD3A0; }
+  ol.steps li.fail::before { content: "✕"; color: #d9534f; }
+  progress { width: 100%; height: 8px; accent-color: #FFB547; }
+  pre#log { background: #0C0C0C; border: 1px solid #262625; border-radius: 3px; padding: 10px; height: 240px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 8px 0 0; }
+  details summary { cursor: pointer; color: #A3A19B; margin-top: 10px; }
+  ul { padding-left: 20px; margin: 0; }
+  li { margin: 4px 0; }
+  @media (max-width: 720px) {
+    #app { padding: 10px 14px 80px; }
+    header { flex-direction: column; align-items: stretch; gap: 4px; margin-bottom: 16px; padding-bottom: 0; }
+    header > div:first-child { align-items: baseline; }
+    .head-actions { flex-wrap: nowrap; overflow-x: auto; gap: 0 18px; scrollbar-width: none; }
+    .head-actions::-webkit-scrollbar { display: none; }
+    .head-actions a { flex: none; }
+    #clock { font-size: 22px; }
+    .panel { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <div><a class="brand" href="./">Plugo</a><div><div id="clock">--:--:--</div><div id="clock-note">Computer time</div></div></div>
+  <nav class="head-actions">
+    <a href="./#v=dash">Overview</a><a href="./#v=kdyz">Automations</a><a href="./#v=add">Add</a><a href="./#v=pins">Wiring</a><a href="./#v=guide">Guide</a><a href="./#v=system">System</a><a class="cur" aria-current="page" href="install.html">Upload to the board</a>
+  </nav>
+</header>
+<main>
+  <h1>Upload to the board</h1>
+  <p class="muted">Connect the ESP32 with a USB cable and click the button. The page uploads Plugo to the board and right after it your design: Wi‑Fi, parts and automations. Nothing gets installed.</p>
+
+  <div id="unsupported" class="err" hidden>This browser can't work with USB. Open the page in <b>Chrome</b> or <b>Edge</b> on a computer.</div>
+
+  <section class="panel">
+    <h2>What gets uploaded</h2>
+    <div id="summary"></div>
+    <div class="row" style="margin-top:10px">
+      <button type="button" id="pick-file">Use a configuration file…</button>
+      <input type="file" id="file" accept="application/json,.json" hidden>
+      <a href="./#v=system">Edit the design in the editor</a>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Options</h2>
+    <label class="check"><input type="checkbox" id="opt-fw" checked><span><b>Upload the Plugo firmware</b><br><span class="muted">Turn off if the board already has Plugo and you only want to send a new design.</span></span></label>
+    <label class="check"><input type="checkbox" id="opt-erase" checked><span><b>Erase the board's whole memory</b><br><span class="muted">Recommended for the first install. Also erases stored sensor logs.</span></span></label>
+    <label class="check"><input type="checkbox" id="opt-noota"><span><b>More space — no program backup</b><br><span class="muted" id="noota-text">Sensor log storage also gets the space otherwise reserved for updates over Wi‑Fi. New firmware can then be uploaded only by cable, here on this page.</span>
+      <details class="why"><summary>Why are there two programs in the board?</summary><p class="muted">When updating over Wi‑Fi the running program can't be overwritten — the board reads its instructions from it, and if power or Wi‑Fi dropped halfway, nothing would be left to start. So the new version is uploaded to a second slot, checked, and only then does the board switch; if something goes wrong, the old one keeps running. When you upload only by cable (like here), the second slot stays empty.</p></details></span></label>
+    <label class="check" id="ble-row"><input type="checkbox" id="opt-ble"><span><b>With Bluetooth (ESP32‑C3)</b><br><span class="muted">Firmware with Bluetooth thermometers. On 4 MB boards it only fits as one big program: no updates over Wi‑Fi, 1.4 MB storage. Switching erases the whole board. The ESP32‑S3 always has Bluetooth; the ESP32‑S2 has none, and on the classic ESP32 the Bluetooth firmware doesn't fit yet.</span></span></label>
+    <label class="check"><input type="checkbox" id="opt-cfg" checked><span><b>Upload my design</b><br><span class="muted">Without it the board starts with the default design and its own Wi‑Fi network.</span></span></label>
+    <div class="row" style="margin-top:12px">
+      <button type="button" class="primary" id="go">Connect the board and upload</button>
+      <button type="button" id="reconnect" hidden>Pick the board again</button>
+    </div>
+  </section>
+
+  <section class="panel" id="progress-panel" hidden>
+    <h2>Progress</h2>
+    <ol class="steps">
+      <li id="st-connect">Connecting to the board</li>
+      <li id="st-flash">Uploading the firmware <span id="flash-pct"></span></li>
+      <li id="st-boot">Board start</li>
+      <li id="st-cfg">Uploading the design <span id="cfg-pct"></span></li>
+    </ol>
+    <progress id="bar" max="100" value="0"></progress>
+    <div id="result"></div>
+    <details>
+      <summary>Detailed log</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+
+  <section class="panel">
+    <h2>When it doesn't work</h2>
+    <ul class="muted">
+      <li>The board doesn't show in the list: try another cable (some only charge) or another USB port.</li>
+      <li>Connecting fails: hold the button on the board <b>BOOT</b>, briefly press <b>RST/EN</b>, release BOOT and try again.</li>
+      <li>Older boards with a CH340 or CP2102 chip may need a driver on Windows.</li>
+      <li>The board disappears after uploading (ESP32‑S2, S3, C3 with USB built into the chip): click <b>Pick the board again</b> and pick it once more.</li>
+    </ul>
+  </section>
+</main>
+</div>
+
+<script type="module">
+import { ESPLoader, Transport } from "../esptool.js";
+// kde je firmware (anglická verze stránky: ../firmware/en/ — viz scripts/bake-hosting.mjs)
+const FW = "../firmware/en/";
+
+const STORAGE_KEY = "esp-os-demo-config";   // stejný klíč jako editor (template.html)
+const BOARDS = {
+  esp32s3: { name: "ESP32-S3", chip: "ESP32-S3" },
+  esp32:   { name: "ESP32 (classic)", chip: "ESP32" },
+  esp32s2: { name: "ESP32-S2", chip: "ESP32-S2" },
+  esp32c3: { name: "ESP32-C3", chip: "ESP32-C3" }
+};
+const ESPRESSIF_VID = 0x303a;
+const CHUNK = 180;            // bajtů JSONu na řádek (deska má 256 B buffer)
+
+const $ = (id) => document.getElementById(id);
+let config = null;
+let configSource = "";
+const BROWSER_SOURCE = "saved in the editor";
+let port = null;
+let busy = false;
+
+// ---------- návrh ----------
+function loadStored() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const c = JSON.parse(raw);
+    return c && Array.isArray(c.blocks) ? c : null;
+  } catch (e) { return null; }
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function renderSummary() {
+  const el = $("summary");
+  if (!config) {
+    el.innerHTML = '<div class="warn">No design is saved in this browser. Make one in the <a href="./">editor</a> (it saves itself) or pick a configuration file. Without a design only the firmware is uploaded.</div>';
+    $("opt-cfg").checked = false;
+    $("opt-cfg").disabled = true;
+    return;
+  }
+  $("opt-cfg").disabled = false;
+  $("opt-noota").checked = config.storage === "noota";
+  $("opt-ble").checked = config.storage === "ble";
+  const board = BOARDS[config.board] || BOARDS.esp32s3;
+  const ssid = config.wifi && config.wifi.ssid;
+  const sims = (config.blocks || []).filter((b) => b.kind === "temperature" && (!b.source || b.source === "sim"));
+  const bytes = new TextEncoder().encode(JSON.stringify(config)).length;
+  let html = '<dl class="kv">' +
+    "<dt>Design</dt><dd>" + esc(configSource) + "</dd>" +
+    "<dt>Board</dt><dd>" + esc(board.name) + "</dd>" +
+    "<dt>Wi‑Fi</dt><dd>" + (ssid ? esc(ssid) : '<span class="muted">not set</span>') + "</dd>" +
+    "<dt>Parts</dt><dd>" + (config.blocks || []).length + "</dd>" +
+    "<dt>Size</dt><dd>" + (bytes / 1024).toFixed(1) + " kB</dd>" +
+    "<dt>Memory</dt><dd>" + (config.storage === "noota" ? "more space (no updates over Wi‑Fi)" : config.storage === "ble" ? "With Bluetooth (no updates over Wi‑Fi)" : "with a program backup") + "</dd></dl>";
+  const bleCount = (config.blocks || []).filter((b) => b.kind === "sensor" && b.source === "ble").length;
+  if (bleCount && config.board === "esp32c3" && config.storage !== "ble") html += '<div class="warn">The design has Bluetooth thermometers, but on the board ' + esc(board.name) + " they only work with the <b>With Bluetooth</b> option.</div>";
+  if (!ssid) html += '<div class="warn">Wi‑Fi isn\'t set. The board creates its own network <b>Plugo-…</b> and you\'ll find the controls at <b>http://192.168.4.1</b>. Add Wi‑Fi in the editor under System.</div>';
+  if (sims.length) html += '<div class="warn">' + sims.length + (sims.length === 1 ? " thermometer has" : sims.length < 5 ? " thermometers have" : " thermometers have") + " the “simulation” source (" + esc(sims.map((b) => b.name || b.id).slice(0, 4).join(", ")) + (sims.length > 4 ? "…" : "") + "). On the board they'll show made-up values until you set a real sensor for them in the editor (DS18B20).</div>";
+  if (bytes > 65536) html += '<div class="err">The design is larger than 64 kB, the board won\'t accept it.</div>';
+  el.innerHTML = html;
+}
+
+function setStorage(val) {
+  if (!config) return;
+  if (val) config.storage = val; else delete config.storage;
+  if (configSource === BROWSER_SOURCE) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch (e) {} }
+  renderSummary();
+}
+$("opt-ble").onchange = () => {
+  const on = $("opt-ble").checked;
+  if (on) { $("opt-fw").checked = true; $("opt-noota").checked = false; }
+  setStorage(on ? "ble" : $("opt-noota").checked ? "noota" : "");
+};
+$("opt-noota").onchange = () => {
+  const on = $("opt-noota").checked;
+  if (on) { $("opt-fw").checked = true; $("opt-ble").checked = false; }  // rozdělení paměti se mění jen s firmwarem
+  if (config) {
+    if (on) config.storage = "noota"; else delete config.storage;
+    if (configSource === BROWSER_SOURCE) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch (e) {} }
+    renderSummary();
+  }
+};
+$("opt-fw").onchange = () => {
+  if ($("opt-fw").checked) return;
+  $("opt-noota").checked = !!(config && config.storage === "noota");
+  $("opt-ble").checked = !!(config && config.storage === "ble");
+};
+
+$("pick-file").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const f = $("file").files[0];
+  if (!f) return;
+  try {
+    const c = JSON.parse(await f.text());
+    if (!c || !Array.isArray(c.blocks)) throw new Error("it isn't a Plugo configuration");
+    config = c;
+    configSource = "file " + f.name;
+    renderSummary();
+  } catch (e) {
+    alert("Can't load the file: " + e.message);
+  }
+};
+
+// ---------- výpis a kroky ----------
+const logEl = $("log");
+function log(s) {
+  logEl.textContent += s.endsWith("\n") ? s : s + "\n";
+  if (logEl.textContent.length > 60000) logEl.textContent = logEl.textContent.slice(-40000);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function step(id, state) {
+  const li = $(id);
+  li.classList.remove("run", "done", "fail");
+  if (state) li.classList.add(state);
+}
+function result(cls, html) { $("result").innerHTML = '<div class="' + cls + '">' + html + "</div>"; }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- nahrání firmwaru (esptool-js) ----------
+async function fetchBin(url) {
+  const r = await fetch(url, { cache: "no-cache" });
+  if (!r.ok) throw new Error("Can't download " + url + " (" + r.status + ")");
+  return new Uint8Array(await r.arrayBuffer());
+}
+async function flashFirmware() {
+  step("st-connect", "run");
+  const transport = new Transport(port, false);
+  const terminal = { clean() {}, writeLine: (s) => log(s), write: (s) => log(s) };
+  const loader = new ESPLoader({ transport, baudrate: 921600, terminal, debugLogging: false });
+  let chipName;
+  try {
+    await loader.main();
+    chipName = loader.chip.CHIP_NAME;
+  } catch (e) {
+    try { await transport.disconnect(); } catch (_) {}
+    throw new Error("The board doesn't respond. Hold BOOT, briefly press RST and try again. (" + e.message + ")");
+  }
+  log("Chip: " + chipName);
+  step("st-connect", "done");
+
+  const want = config && $("opt-cfg").checked ? (BOARDS[config.board] || BOARDS.esp32s3).chip : null;
+  if (want && want !== chipName) {
+    const ok = confirm("The connected board is " + chipName + ", but the design is for " + want + ".\nPins may differ. Continue?");
+    if (!ok) { await transport.disconnect(); throw new Error("Cancelled — pick the right board in the editor (System → Which board do you have)."); }
+  }
+
+  const manifest = await (await fetch(FW + "manifest.json", { cache: "no-cache" })).json();
+  const build = manifest.builds.find((b) => b.chipFamily === chipName);
+  if (!build) {
+    await transport.disconnect();
+    throw new Error("For the chip " + chipName + " Plugo has no firmware yet.");
+  }
+  log("Plugo " + manifest.version + " for " + chipName);
+  const ble = $("opt-ble").checked && !!build.ble;
+  if ($("opt-ble").checked && !build.ble) log("The chip " + chipName + " has no With Bluetooth variant (" + (chipName === "ESP32-S3" ? "it always has Bluetooth" : chipName === "ESP32-S2" ? "it has no Bluetooth" : "the Bluetooth firmware doesn't fit") + ").");
+  const noota = !ble && $("opt-noota").checked && !!build.noOta;
+  let eraseAll = $("opt-erase").checked;
+  const now = await readLayout(loader);
+  const wantLayout = ble ? "ble" : noota ? "noota" : "ota";
+  const layoutName = { ota: "with a program backup", noota: "more space", ble: "With Bluetooth" };
+  const fsMB = (kb) => Math.round(kb / 1024 * 10) / 10 + " MB";
+  log("Memory layout: " + (now ? layoutName[now] + " → " : "") + layoutName[wantLayout] +
+    (ble ? " (storage " + fsMB(build.ble.fsKB) + ")" : noota ? " (storage " + fsMB(build.noOta.fsKB) + ")" : ""));
+  if (now && now !== wantLayout && !eraseAll) {
+    if (!$("opt-cfg").checked && !confirm("The memory layout is changing, so the board's whole memory will be erased — including the design and logs in it.\nThe design won't be uploaded (the “Upload my design” option is off). Continue?")) {
+      await transport.disconnect();
+      throw new Error("Cancelled.");
+    }
+    log("The layout is changing — erasing the whole memory (sensor logs in the board will be erased).");
+    eraseAll = true;
+  }
+  const fileArray = [];
+  for (const p of build.parts) {
+    let part = p;
+    if (/partitions\.bin$/.test(p.path) && (noota || ble)) part = ble ? build.ble.partitions : build.noOta;
+    if (ble && /firmware\.bin$/.test(p.path)) part = build.ble.firmware;
+    const off = typeof part.offset === "string" ? parseInt(part.offset, 16) : part.offset;
+    fileArray.push({ data: await fetchBin(FW + part.path), address: off });
+  }
+  step("st-flash", "run");
+  const total = fileArray.reduce((s, f) => s + f.data.length, 0);
+  const done = new Array(fileArray.length).fill(0);
+  await loader.writeFlash({
+    fileArray,
+    flashMode: "keep",
+    flashFreq: "keep",
+    flashSize: "keep",
+    eraseAll,
+    compress: true,
+    reportProgress: (i, written, size) => {
+      done[i] = written / size * fileArray[i].data.length;
+      const pct = Math.round(done.reduce((a, b) => a + b, 0) / total * 100);
+      $("bar").value = pct;
+      $("flash-pct").textContent = pct + " %";
+    }
+  });
+  step("st-flash", "done");
+  const info = port.getInfo();
+  await loader.after("hard_reset", info.usbVendorId === ESPRESSIF_VID && info.usbProductId === 0x0002);
+  await transport.disconnect();
+  log("Firmware uploaded, the board is restarting.");
+}
+
+/** Přečte tabulku oddílů z desky: „ota“ (dva programy), „noota“ (jeden), „ble“ (jeden 2,5 MB na 4 MB desce),
+ *  null = prázdná / nejde přečíst. */
+async function readLayout(loader) {
+  try {
+    const t = await loader.readFlash(0x8000, 0x400);
+    let apps = 0, any = false, appSize = 0;
+    for (let i = 0; i + 32 <= t.length; i += 32) {
+      if (t[i] !== 0xAA || t[i + 1] !== 0x50) break;
+      any = true;
+      if (t[i + 2] === 0x00) {  // typ app
+        apps++;
+        appSize = t[i + 12] | (t[i + 13] << 8) | (t[i + 14] << 16) | (t[i + 15] << 24);
+      }
+    }
+    if (!any) return null;
+    if (apps >= 2) return "ota";
+    return appSize === 0x280000 ? "ble" : "noota";  // shodné s firmware/partitions_4mb_ble.csv
+  } catch (e) {
+    log("Can't read the memory layout (" + e.message + ").");
+    return null;
+  }
+}
+
+// ---------- sériová linka po startu ----------
+class Link {
+  constructor(p) { this.port = p; this.buf = ""; this.waiters = []; this.closed = false; }
+  async open() {
+    await this.port.open({ baudRate: 115200 });
+    const info = this.port.getInfo();
+    // UART převodník (CP210x, CH340): DTR i RTS dole, jinak by deska zůstala v resetu
+    // nebo po restartu skočila do režimu nahrávání. USB přímo v čipu: DTR nahoře.
+    const native = info.usbVendorId === ESPRESSIF_VID;
+    try { await this.port.setSignals({ dataTerminalReady: native, requestToSend: false }); } catch (e) {}
+    this.writer = this.port.writable.getWriter();
+    this.reader = this.port.readable.getReader();
+    this.pump();
+  }
+  async pump() {
+    const dec = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await this.reader.read();
+        if (done) break;
+        this.buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = this.buf.indexOf("\n")) >= 0) {
+          const line = this.buf.slice(0, i).replace(/\r$/, "");
+          this.buf = this.buf.slice(i + 1);
+          this.onLine(line);
+        }
+      }
+    } catch (e) {
+      log("Connection lost: " + e.message);
+    }
+    this.closed = true;
+    for (const w of this.waiters) w.reject(new Error("The board disconnected."));
+    this.waiters = [];
+  }
+  onLine(line) {
+    if (!line.startsWith("@ESPOS ")) { if (line.trim()) log("│ " + line); return; }
+    const msg = line.slice(7);
+    // opožděné odpovědi na HELLO (posílá se opakovaně) nesmí sebrat odpověď na BEGIN/D/END
+    const w = this.waiters.find((x) => x.accept(msg));
+    if (w) { this.waiters = this.waiters.filter((x) => x !== w); w.resolve(msg); } else log("│ " + line);
+  }
+  next(timeoutMs, accept) {
+    return new Promise((resolve, reject) => {
+      const w = { accept: accept || ((m) => !m.startsWith("HELLO ")), resolve: (m) => { clearTimeout(t); resolve(m); }, reject: (e) => { clearTimeout(t); reject(e); } };
+      const t = setTimeout(() => { this.waiters = this.waiters.filter((x) => x !== w); reject(new Error("timeout")); }, timeoutMs);
+      this.waiters.push(w);
+    });
+  }
+  async send(bytes) { await this.writer.write(bytes); }
+  async sendText(s) { await this.send(new TextEncoder().encode(s)); }
+  async close() {
+    try { await this.reader.cancel(); } catch (e) {}
+    try { this.reader.releaseLock(); } catch (e) {}
+    try { this.writer.releaseLock(); } catch (e) {}
+    try { await this.port.close(); } catch (e) {}
+  }
+}
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i];
+    for (let k = 0; k < 8; k++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+async function openLinkWithRetry(afterFlash) {
+  // Desky s USB přímo v čipu se po restartu znovu ohlásí — chvíli zkoušíme stejný port
+  // a pak porty, ke kterým už stránka má povolení.
+  const deadline = Date.now() + (afterFlash ? 8000 : 2000);
+  const info = port.getInfo();
+  while (Date.now() < deadline) {
+    const candidates = [port, ...(await navigator.serial.getPorts()).filter((p) => {
+      const i = p.getInfo();
+      return p !== port && i.usbVendorId === info.usbVendorId;
+    })];
+    for (const p of candidates) {
+      try {
+        const link = new Link(p);
+        await link.open();
+        port = p;
+        return link;
+      } catch (e) { /* port ještě není zpět */ }
+    }
+    await sleep(500);
+  }
+  return null;
+}
+
+async function waitHello(link) {
+  const until = Date.now() + 30000;
+  while (Date.now() < until) {
+    await link.sendText("\n@CFG HELLO\n");
+    try {
+      const m = await link.next(700, (x) => x.startsWith("HELLO "));
+      if (m.startsWith("HELLO ")) return m.slice(6);
+    } catch (e) {
+      if (link.closed) throw e;
+    }
+  }
+  throw new Error("The board doesn't respond. Does it have the latest Plugo? Turn on “Upload the Plugo firmware” and try again.");
+}
+
+async function sendConfig(link) {
+  const json = JSON.stringify(config);
+  const bytes = new TextEncoder().encode(json);
+  await link.sendText("@CFG BEGIN " + bytes.length + "\n");
+  let m = await link.next(3000);
+  if (m !== "READY") throw new Error("The board didn't accept the design: " + m);
+  const prefix = new TextEncoder().encode("@CFG D ");
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    const part = bytes.subarray(i, i + CHUNK);
+    const line = new Uint8Array(prefix.length + part.length + 1);
+    line.set(prefix, 0);
+    line.set(part, prefix.length);
+    line[line.length - 1] = 10;
+    await link.send(line);
+    m = await link.next(4000);
+    if (!m.startsWith("ACK ")) throw new Error("Transfer error: " + m);
+    const pct = Math.round(Math.min(bytes.length, i + CHUNK) / bytes.length * 100);
+    $("bar").value = pct;
+    $("cfg-pct").textContent = pct + " %";
+  }
+  await link.sendText("@CFG END " + crc32(bytes).toString(16) + "\n");
+  m = await link.next(8000);
+  if (!m.startsWith("DONE")) throw new Error("The board rejected the design: " + m.replace(/^ERR /, ""));
+  return Number(m.split(" ")[1]) || 0;
+}
+
+// ---------- hlavní tok ----------
+async function run(reuse) {
+  if (busy) return;
+  const doFw = $("opt-fw").checked;
+  const doCfg = $("opt-cfg").checked && !!config;
+  if (!doFw && !doCfg) { alert("Pick what to upload."); return; }
+  busy = true;
+  $("go").disabled = true;
+  $("reconnect").hidden = true;
+  $("progress-panel").hidden = false;
+  $("result").innerHTML = "";
+  for (const id of ["st-connect", "st-flash", "st-boot", "st-cfg"]) step(id, null);
+  $("flash-pct").textContent = "";
+  $("cfg-pct").textContent = "";
+  $("bar").value = 0;
+  if (!doFw) $("st-flash").style.display = "none"; else $("st-flash").style.display = "";
+  if (!doCfg) $("st-cfg").style.display = "none"; else $("st-cfg").style.display = "";
+  let link = null;
+  try {
+    if (!reuse || !port) {
+      try {
+        port = await navigator.serial.requestPort();
+      } catch (e) {
+        throw new Error("You didn't pick a board.");
+      }
+    }
+    if (doFw && !reuse) await flashFirmware();
+    if (!doCfg) {
+      step("st-boot", "done");
+      result("good", "Done. The board runs with the default design. Connect to its Wi‑Fi <b>Plugo-…</b> and open <b>http://192.168.4.1</b>.");
+      return;
+    }
+    step("st-connect", "done");
+    if (reuse && doFw) step("st-flash", "done");
+    step("st-boot", "run");
+    $("bar").value = 0;
+    link = await openLinkWithRetry(doFw && !reuse);
+    if (!link) {
+      step("st-boot", "fail");
+      $("reconnect").hidden = false;
+      result("warn", "The firmware is uploaded, but after restarting the board reported itself as a new device. Click <b>Pick the board again</b> and pick it in the list once more — then the design is uploaded.");
+      return;
+    }
+    const hello = await waitHello(link);
+    log("Board: Plugo " + hello);
+    step("st-boot", "done");
+    step("st-cfg", "run");
+    const blocks = await sendConfig(link);
+    step("st-cfg", "done");
+    $("bar").value = 100;
+    const ssid = config.wifi && config.wifi.ssid;
+    result("good", "Done — the design is in the board (" + blocks + " parts) and the board is restarting." +
+      (ssid ? " In a moment it joins the network <b>" + esc(ssid) + "</b>. You'll find its address in the router, or connect to the network <b>Plugo-…</b> and open <b>http://192.168.4.1</b>."
+            : " Connect to its Wi‑Fi <b>Plugo-…</b> and open <b>http://192.168.4.1</b>."));
+  } catch (e) {
+    for (const id of ["st-connect", "st-flash", "st-boot", "st-cfg"]) if ($(id).classList.contains("run")) step(id, "fail");
+    log("ERROR: " + e.message);
+    result("err", esc(e.message));
+  } finally {
+    if (link) { await sleep(300); await link.close(); }
+    busy = false;
+    $("go").disabled = false;
+  }
+}
+
+$("go").onclick = () => run(false);
+$("reconnect").onclick = async () => {
+  try { port = await navigator.serial.requestPort(); } catch (e) { return; }
+  // firmware už je nahraný — teď jen návrh
+  run(true);
+};
+function tick() {
+  const d = new Date();
+  $("clock").textContent = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+tick();
+setInterval(tick, 1000);
+$("opt-fw").onchange = () => { $("opt-erase").disabled = !$("opt-fw").checked; };
+
+if (!("serial" in navigator)) {
+  $("unsupported").hidden = false;
+  $("go").disabled = true;
+}
+config = loadStored();
+configSource = config ? BROWSER_SOURCE : "";
+renderSummary();
+</script>
+</body>
+</html>
