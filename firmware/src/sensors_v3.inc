@@ -5,7 +5,7 @@
 // Ovladače jsou napsané přímo přes Wire / GPIO — bez dalších knihoven.
 // ===================================================================
 
-static bool wantBme = false, wantScd = false, wantIna = false, wantFlow = false, wantSht4 = false;
+static bool wantBme = false, wantScd = false, wantIna = false, wantFlow = false, wantSht4 = false, wantUv = false;
 
 // ---------- SHT40 / SHT41 / SHT45 (I2C 0x44 / 0x45 / 0x46) ----------
 static bool sht4Ok = false, sht4Valid = false;
@@ -198,7 +198,7 @@ static void readScd() {
 }
 
 // ---------- INA219 — napětí, proud, výkon (I2C 0x40/41/44/45) ----------
-static bool inaOk = false;
+static bool inaOk = false, ina226 = false;
 static uint8_t inaAddr = 0x40;
 
 static void bindIna() {
@@ -209,6 +209,19 @@ static void bindIna() {
     if ((a == 0x40 && wantHtu) || ((a == 0x44 || a == 0x45) && wantSht)) continue;  // sdílené adresy
     uint8_t r[2];
     if (!i2cReadRegs(a, 0x00, r, 2)) continue;
+    uint8_t id[2];
+    if (i2cReadRegs(a, 0xFE, id, 2) && id[0] == 0x54 && id[1] == 0x49) {
+      // INA226 (výrobce TI 0x5449): průměr 16 vzorků, 1,1 ms, nepřetržitě
+      Wire.beginTransmission(a);
+      Wire.write(0x00);
+      Wire.write(0x45);
+      Wire.write(0x27);
+      if (Wire.endTransmission() != 0) continue;
+      inaAddr = a;
+      inaOk = ina226 = true;
+      Serial.printf("INA226 0x%02X\n", a);
+      return;
+    }
     // 0x399F = výchozí konfigurace po zapnutí (32 V, ±320 mV, 12 bit, nepřetržitě)
     Wire.beginTransmission(a);
     Wire.write(0x00);
@@ -217,6 +230,7 @@ static void bindIna() {
     if (Wire.endTransmission() != 0) continue;
     inaAddr = a;
     inaOk = true;
+    ina226 = false;
     Serial.printf("INA219 0x%02X\n", a);
     return;
   }
@@ -228,10 +242,49 @@ static bool readIna(float &volts, float &mA) {
   if (!i2cReadRegs(inaAddr, 0x01, s, 2) || !i2cReadRegs(inaAddr, 0x02, v, 2)) return false;
   int16_t shunt = (int16_t)((s[0] << 8) | s[1]);  // 10 µV na dílek
   uint16_t bus = (uint16_t)((v[0] << 8) | v[1]);
+  if (ina226) {
+    volts = bus * 0.00125f;  // 1,25 mV na dílek
+    mA = shunt * 0.025f;     // 2,5 µV na dílek, bočník 0,1 Ω
+    return true;
+  }
   volts = (bus >> 3) * 0.004f;
   mA = shunt * 0.1f;  // bočník 0,1 Ω
   return true;
 }
+
+// ---------- LTR390 — UV index (I2C 0x53) ----------
+static bool uvOk = false, uvValid = false;
+static float uvIndex = 0;
+
+static void bindUv() {
+  uvOk = uvValid = false;
+  if (!wireOk || !wantUv) return;
+  uint8_t id = 0;
+  if (!i2cReadRegs(0x53, 0x06, &id, 1) || (id & 0xF0) != 0xB0) return;
+  i2cWriteReg(0x53, 0x04, 0x04);  // 20 bitů, měření každých 500 ms
+  i2cWriteReg(0x53, 0x05, 0x04);  // zesílení ×18
+  i2cWriteReg(0x53, 0x00, 0x0A);  // režim UV, zapnuto
+  uvOk = true;
+  Serial.println("LTR390 0x53");
+}
+
+static bool readUv() {
+  if (!uvOk) return false;
+  uint8_t d[3];
+  if (!i2cReadRegs(0x53, 0x10, d, 3)) return false;
+  uint32_t raw = ((uint32_t)(d[2] & 0x0F) << 16) | ((uint32_t)d[1] << 8) | d[0];
+  uvIndex = raw / 2300.0f;  // citlivost při ×18 a 20 bitech (datasheet LTR390)
+  return true;
+}
+
+// Rozpuštěný kyslík — nasycení vody kyslíkem (mg/l) při 0…40 °C
+static const float kDoSat[41] = {14.46f, 14.22f, 13.82f, 13.44f, 13.09f, 12.74f, 12.42f, 12.11f, 11.81f, 11.53f, 11.26f,
+                                 11.01f, 10.77f, 10.53f, 10.30f, 10.08f, 9.86f, 9.66f, 9.46f, 9.27f, 9.08f, 8.90f,
+                                 8.73f, 8.57f, 8.41f, 8.25f, 8.11f, 7.96f, 7.82f, 7.69f, 7.56f, 7.43f, 7.30f,
+                                 7.18f, 7.07f, 6.95f, 6.84f, 6.73f, 6.63f, 6.53f, 6.41f};
+
+// Směrovka větru (SparkFun/Misol, 10 kΩ na 3,3 V): napětí → stupně
+static const float kVaneV[16] = {2.53f, 1.31f, 1.49f, 0.27f, 0.30f, 0.21f, 0.59f, 0.41f, 0.93f, 0.79f, 2.03f, 1.93f, 3.05f, 2.67f, 2.86f, 2.26f};
 
 // ---------- HX711 — váha (DT = pin, SCK = pin2) ----------
 static float hxEma[32];
@@ -415,19 +468,21 @@ static void pollFlow(int ix, float pulsesPerLiter) {
 
 // ---------- společné: wants, bind, čtení ----------
 static void v3ScanWants() {
-  wantBme = wantScd = wantIna = wantFlow = wantSht4 = false;
+  wantBme = wantScd = wantIna = wantFlow = wantSht4 = wantUv = false;
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::Sensor) continue;
     if (b.source == "bme280") wantBme = true;
     else if (b.source == "scd40") wantScd = true;
     else if (b.source == "ina219") wantIna = true;
     else if (b.source == "sht4x") wantSht4 = true;
+    else if (b.source == "ina226") wantIna = true;
+    else if (b.source == "ltr390") wantUv = true;
     else if (isPulseSource(b.source)) wantFlow = true;
   }
 }
 
 static bool v3Missing() {
-  return (wantBme && !bmeOk) || (wantScd && !scdOk) || (wantIna && !inaOk) || (wantSht4 && !sht4Ok);
+  return (wantBme && !bmeOk) || (wantScd && !scdOk) || (wantIna && !inaOk) || (wantSht4 && !sht4Ok) || (wantUv && !uvOk);
 }
 
 static void v3TryInits() {
@@ -435,11 +490,12 @@ static void v3TryInits() {
   if (wantScd && !scdOk) bindScd();
   if (wantIna && !inaOk) bindIna();
   if (wantSht4 && !sht4Ok) bindSht4();
+  if (wantUv && !uvOk) bindUv();
 }
 
 static void v3Rebind() {
-  bmeOk = scdOk = inaOk = sht4Ok = false;
-  bmeValid = scdValid = sht4Valid = false;
+  bmeOk = scdOk = inaOk = sht4Ok = uvOk = false;
+  bmeValid = scdValid = sht4Valid = uvValid = false;
   for (int i = 0; i < 32; i++) hxEma[i] = NAN;
   bindFlow();
   bindEnc();
@@ -451,6 +507,10 @@ static void v3PollShared() {
   if (wantSht4) {
     sht4Valid = readSht4();
     if (!sht4Valid) sht4Ok = false;  // zkus ho příště najít znovu
+  }
+  if (wantUv) {
+    uvValid = readUv();
+    if (!uvValid) uvOk = false;
   }
 }
 
@@ -509,7 +569,62 @@ static bool v3Read(Block &b, int ix, Reading &r) {
     r.valid = true;
     return true;
   }
-  if (s == "ina219") {
+  if (s == "ltr390") {
+    if (!uvValid) return true;
+    r.value = uvIndex * b.scale;
+    r.valid = true;
+    return true;
+  }
+  if (s == "level") {
+    // tlakový snímač 0–5 V přes dělič: v7 = napětí při prázdné nádrži, v4 = při plné, kh = výška plné (cm)
+    float volts = readVolts(b.pin);
+    if (volts < 0.02f) return true;  // 0 V = odpojeno
+    float span = b.v4 - b.v7;
+    if (fabsf(span) < 0.05f) span = 0.05f;
+    float frac = (volts - b.v7) / span;
+    if (frac < 0) frac = 0;
+    r.value = b.metric == "pct" ? (frac > 1 ? 100 : frac * 100.0f) : frac * b.kh + b.offset;
+    r.extra = volts;
+    r.hasExtra = true;
+    r.valid = true;
+    return true;
+  }
+  if (s == "do") {
+    // DFRobot Gravity DO (SEN0237): v4 = napětí sondy na vzduchu (nasycení) při teplotě kh °C
+    float volts = readVolts(b.pin);
+    if (volts < 0.005f) return true;
+    float t = ambient();
+    int ti = (int)lroundf(t);
+    if (ti < 0) ti = 0;
+    if (ti > 40) ti = 40;
+    float vsat = b.v4 * 1000.0f + 35.0f * (t - b.kh);  // mV, sonda je citlivější v teple
+    if (vsat < 50) vsat = 50;
+    float mv = volts * 1000.0f;
+    r.value = b.metric == "pct" ? mv / vsat * 100.0f : mv * kDoSat[ti] / vsat;
+    r.extra = volts;
+    r.hasExtra = true;
+    r.valid = true;
+    return true;
+  }
+  if (s == "winddir") {
+    float volts = readVolts(b.pin);
+    if (volts < 0.1f) return true;  // odpojeno nebo zkrat
+    int best = 0;
+    float bd = 99;
+    for (int i = 0; i < 16; i++) {
+      float d = fabsf(volts - kVaneV[i]);
+      if (d < bd) { bd = d; best = i; }
+    }
+    float deg = best * 22.5f + b.offset;
+    while (deg < 0) deg += 360;
+    while (deg >= 360) deg -= 360;
+    r.value = deg;
+    r.extra = volts;
+    r.hasExtra = true;
+    r.valid = true;
+    return true;
+  }
+  if (s == "ina219" || s == "ina226") {
     float v = 0, mA = 0;
     if (!readIna(v, mA)) { inaOk = false; return true; }
     mA *= b.scale;
@@ -598,7 +713,11 @@ static const char *v3Unit(const Block &b) {
   if (s == "ec") return b.metric == "sal" ? "ppt" : (b.metric == "ms" ? "mS/cm" : "uS/cm");
   if (s == "counter" && b.mode == "rain") return b.metric == "hour" ? "mm/h" : "mm";
   if (s == "counter" && b.mode == "wind") return b.metric == "total" ? "m" : "m/s";
-  if (s == "ina219") return b.metric == "volt" ? "V" : (b.metric == "power" ? "mW" : "mA");
+  if (s == "ltr390") return "UVI";
+  if (s == "level") return b.metric == "pct" ? "%" : "cm";
+  if (s == "do") return b.metric == "pct" ? "%" : "mg/l";
+  if (s == "winddir") return "deg";
+  if (s == "ina219" || s == "ina226") return b.metric == "volt" ? "V" : (b.metric == "power" ? "mW" : "mA");
   if (s == "soil" || s == "mq") return "%";
   if (s == "hx711") return "g";
   if (s == "hcsr04") return b.mode == "pct" ? "%" : "cm";

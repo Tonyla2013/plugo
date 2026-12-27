@@ -1245,7 +1245,15 @@ function pctText(live) {
   if (!live || live.out == null || Number.isNaN(Number(live.out))) return "—";
   return Math.round(live.out) + " %";
 }
+/** Čidlo, které jsme zatím neměli na stole — ať to začátečníka nepřekvapí. */
+function untestedNote(block) {
+  const spec = block.kind === "binary_sensor" ? BINARY_KINDS[block.source] : sensorSpec(block);
+  return spec && spec.untested ? '<p class="muted">🧪 Toto čidlo zatím nebylo vyzkoušené na skutečné desce — výpočet je podle návodu výrobce. Když bude ukazovat nesmysly, dej vědět.</p>' : "";
+}
+const COMPASS = LANG === "en" ? ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+  : ["S", "SSV", "SV", "VSV", "V", "VJV", "JV", "JJV", "J", "JJZ", "JZ", "ZJZ", "Z", "ZSZ", "SZ", "SSZ"];
 function tempText(live, block) {
+  if (block && block.source === "winddir" && live && live.valid && live.temp != null) return Math.round(live.temp) + "° " + COMPASS[Math.round(live.temp / 22.5) % 16];
   if (live && live.sim && live.valid) return (Math.round(live.temp * 10) / 10).toFixed(1) + (unitOf(block) ? " " + unitOf(block) : "") + " 🧪";
   if (HOST && block && block.source && block.source !== "sim") return "čidlo na desce";
   if (!live || !live.valid || live.temp == null) return "—";
@@ -3345,7 +3353,7 @@ function editHtml() {
       (!HOST && block.source !== "ds18b20" ? '<p class="muted">Na desce se nic nepředstírá. Přidej opravdové čidlo, třeba DS18B20, DHT nebo SHT31.</p>' : "") +
       pinSelect(block) + numField(block, "offset", "Posun čidla (°C)", "0.1", "-30", "30") + helpDot("offset") + placeSelect(block);
   } else if (block.kind === "sensor") {
-    extra = sclSelect(block) + metricSelect(block) + placeSelect(block) + sensorFields(block);
+    extra = untestedNote(block) + sclSelect(block) + metricSelect(block) + placeSelect(block) + sensorFields(block);
   } else if (block.kind === "display") {
     if (!Array.isArray(block.members)) block.members = [];
     const src = block.source || "ssd1306";
@@ -3386,7 +3394,7 @@ function editHtml() {
     extra = '<label>' + lab("Co je připojené", "binkind") + '<select data-field="bin-kind" data-id="' + id + '">' +
       Object.entries(BINARY_KINDS).map(([k, v]) => '<option value="' + (k === "generic" ? "" : k) + '"' + ((block.source || "") === (k === "generic" ? "" : k) ? " selected" : "") + ">" + esc(v.name) + "</option>").join("") +
       "</select></label>" +
-      check(block, "invert", "Obrátit stav (ukazuje to naopak)") + helpDot("invert");
+      check(block, "invert", "Obrátit stav (ukazuje to naopak)") + helpDot("invert") + untestedNote(block);
   } else if (block.kind === "ads1115") {
     extra = sclSelect(block) + numField(block, "offset", "I2C adresa (72 = 0x48)", "1", "3", "119");
   } else if (block.kind === "analog_mux") {
@@ -5355,8 +5363,9 @@ function onField(ev) {
   if (numeric.includes(field)) {
     block[field] = field === "freq" ? clamp(parseInt(el.value, 10) || 5000, 100, 20000) : Number(el.value);
     if (field === "v4" || field === "v7") {
-      block[field] = clamp(block[field], 0.05, 3.3);
-      if (Number(block.v4) < Number(block.v7)) {
+      block[field] = clamp(block[field], block.source === "level" ? 0 : 0.05, 3.3);
+      // hladina: prázdná/plná může být i obráceně; kyslík používá jen v4
+      if (block.source !== "level" && block.source !== "do" && Number(block.v4) < Number(block.v7)) {
         const swap = block.v4;
         block.v4 = block.v7;
         block.v7 = swap;
@@ -5369,11 +5378,13 @@ function onField(ev) {
       else if (block.source === "as7341") block.scale = clamp(block.scale, 0.1, 10);
       else block.scale = clamp(block.scale, 0.01, 20);
     }
-    if (field === "kh") block.kh = block.source === "hx711" ? clamp(block.kh, -16777216, 16777216) : clamp(block.kh, 0, 30);
+    if (field === "kh") block.kh = block.source === "hx711" ? clamp(block.kh, -16777216, 16777216) : block.source === "level" ? clamp(block.kh, 1, 5000) : block.source === "do" ? clamp(block.kh, 0, 40) : clamp(block.kh, 0, 30);
     if (field === "offset" && block.source === "hx711") {
       block.offset = clamp(block.offset, -100000, 100000);
-    } else if (field === "offset" && block.source === "orp") {
+    } else if (field === "offset" && (block.source === "orp" || block.source === "level")) {
       block.offset = clamp(block.offset, -500, 500);
+    } else if (field === "offset" && block.source === "winddir") {
+      block.offset = clamp(block.offset, -180, 180);
     } else if (field === "offset") {
       const p = watchProfile(block);
       if (p.mode === "number") block.offset = clamp(block.offset, -Math.min(20, p.max - p.min), Math.min(20, p.max - p.min));
@@ -7216,6 +7227,15 @@ function sensorFieldsV3(block) {
   if (s === "encoder") return encoderFieldsHtml(block);
   if (s === "counter") return counterFieldsHtml(block);
   if (s === "sht4x") return numField(block, "offset", "Korekce (+/−)", "0.1", "-20", "20") + '<p class="muted">SHT40/41/45 na I²C (0x44). SHT31 na stejné adrese nesmí být na téže sběrnici.</p>';
+  if (s === "level") return numField(block, "v7", "Napětí při prázdné nádrži (V)", "0.01", "0", "3.3") + numField(block, "v4", "Napětí při plné nádrži (V)", "0.01", "0", "3.3") +
+    numField(block, "kh", "Výška plné hladiny (cm)", "1", "1", "5000") +
+    '<p class="muted">Kalibrace: při prázdné nádrži opiš napětí z řádku níž do prvního pole, při plné do druhého. Na pinu teď: <b data-live="extra:' + esc(block.id) + '">—</b> V. Výstup sondy 5 V veď přes dělič 10k/20k. ' + analogPinsText() + '.</p>';
+  if (s === "do") return numField(block, "v4", "Napětí sondy na vzduchu (V)", "0.001", "0.05", "3.3") + numField(block, "kh", "Teplota při kalibraci (°C)", "0.1", "0", "40") +
+    '<p class="muted">Kalibrace: osušenou sondu nech asi 2 minuty na vzduchu, opiš napětí a teplotu vody/vzduchu. Na pinu teď: <b data-live="extra:' + esc(block.id) + '">—</b> V. ' + analogPinsText() + '.</p>';
+  if (s === "winddir") return numField(block, "offset", "Korekce severu (°)", "22.5", "-180", "180") +
+    '<p class="muted">Šipku směrovky natoč na sever — když karta neukazuje S, zadej sem rozdíl. Na pinu: <b data-live="extra:' + esc(block.id) + '">—</b> V. ' + analogPinsText() + '.</p>';
+  if (s === "ltr390") return numField(block, "scale", "Korekce (1 = bez)", "0.01", "0.1", "10") + '<p class="muted">LTR390 na I²C (0x53). UV index 0–2 nízký, 3–5 střední, 6–7 vysoký, 8+ velmi vysoký. Za sklem je UV skoro nulový.</p>';
+  if (s === "ina226") return numField(block, "scale", "Korekce proudu (1 = bez, R010 = 10)", "0.01", "0.1", "20") + '<p class="muted">Modul s bočníkem 0,1 Ω (R100): do 36 V a ±0,8 A. Měřený obvod veď přes VIN+ a VIN−.</p>';
   if (s === "orp") return numField(block, "offset", "Korekce (mV, +/−)", "1", "-500", "500") +
     '<p class="muted">Kalibrace: sondu ponoř do kalibračního roztoku (např. 256 mV), počkej asi 2 minuty, až se hodnota ustálí, a rozdíl zadej sem. Na pinu teď: <b data-live="extra:' + esc(block.id) + '">—</b> V. ' + analogPinsText() + '.</p>';
   if (s === "ec") return numField(block, "scale", "Kalibrační K (1 = bez)", "0.01", "0.5", "2") +

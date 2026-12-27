@@ -152,7 +152,7 @@ export function pinMayBeInputOnly(b, which) {
   if (b.kind === "stepper") return which === 4;
   if (b.kind === "sensor") {
     const s = b.source;
-    if (["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "flow", "counter"].includes(s)) return which === 1;
+    if (["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "level", "do", "winddir", "flow", "counter"].includes(s)) return which === 1;
     if (s === "encoder") return true;
     if (s === "hx711") return which === 1;
     if (s === "hcsr04") return which === 2;
@@ -163,7 +163,7 @@ export function pinMayBeInputOnly(b, which) {
 export function pinNeedsAnalog(b) {
   if (!b) return false;
   if (b.kind === "analog_mux") return true;
-  return b.kind === "sensor" && ["ph", "tds", "ntc", "soil", "mq", "orp", "ec"].includes(b.source);
+  return b.kind === "sensor" && ["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "level", "do", "winddir"].includes(b.source);
 }
 /** Piny, které na nové desce nejdou — [{block, field, pin}] (pro přechod na jinou desku). */
 export function pinsInvalidFor(config, boardId) {
@@ -859,6 +859,41 @@ export const PRESETS = [
     block: sensorBlock("Knoflík", "encoder", 4, { pin2: 5, pin3: -1, inMin: 0, inMax: 100, scale: 5, offset: 50, v4: 4, invert: false })
   },
   {
+    id: "level-press", group: "Čidla", name: "Tlaková hladina (0–5 V)",
+    text: "Ponorná sonda — výška vody v nádrži nebo studni v cm.",
+    block: sensorBlock("Hladina", "level", 4, { v7: 0.33, v4: 3, kh: 100 })
+  },
+  {
+    id: "do", group: "Čidla", name: "Rozpuštěný kyslík (DO)",
+    text: "Kyslík ve vodě v mg/l — ryby, jezírko.",
+    block: sensorBlock("Kyslík", "do", 5, { v4: 1.3, kh: 25 })
+  },
+  {
+    id: "winddir", group: "Čidla", name: "Směrovka větru",
+    text: "Odkud fouká — 16 směrů (S, SV, V…).",
+    block: sensorBlock("Směr větru", "winddir", 6, { offset: 0 })
+  },
+  {
+    id: "ltr390", group: "Čidla", name: "UV index (LTR390)",
+    text: "UV záření — kdy vyměnit UV zářivku v teráriu.",
+    block: sensorBlock("UV", "ltr390", 8, { pin2: 9, scale: 1 })
+  },
+  {
+    id: "ina226-volt", group: "Čidla", name: "INA226 napětí",
+    text: "Přesné napětí do 36 V — solár, baterie.",
+    block: sensorBlock("Napětí", "ina226", 8, { pin2: 9, metric: "volt" })
+  },
+  {
+    id: "jsn-sr04t", group: "Čidla", name: "Vodotěsný dálkoměr JSN-SR04T",
+    text: "Ultrazvuk do vlhka — hladina v sudu, studni, jímce. Měří od 25 cm.",
+    block: sensorBlock("Hladina", "hcsr04", 17, { pin2: 18 })
+  },
+  {
+    id: "optical", group: "Vstupy", name: "Optická hladina (IR)",
+    text: "Skleněný hrot — přesné doplňování vody v akváriu.",
+    block: { kind: "binary_sensor", name: "Hladina", appearance: "kompakt", pin: 42, invert: false, source: "optical" }
+  },
+  {
     id: "rain", group: "Čidla", name: "Srážkoměr",
     text: "Překlápěcí miska — kolik napršelo (mm) a jak silně prší.",
     block: sensorBlock("Srážky", "counter", 14, { scale: 3.03, metric: "total", mode: "rain" })
@@ -1368,11 +1403,22 @@ export const SENSOR_SPECS = {
   dht11: { name: "DHT11", what: "Levný modrý teploměr + vlhkoměr do místnosti. Méně přesný.", bus: "dht", wires: W.dht, notes: ["Na holém čidle (4 nožičky) dej 10 kΩ mezi DATA a VCC. Modul na destičce ho už má."], metrics: { temp: { ...M_TEMP, min: 0, max: 50 }, hum: { ...M_HUM, min: 20, max: 90 } } },
   dht22: { name: "DHT22 / AM2302", what: "Bílý teploměr + vlhkoměr, přesnější než DHT11.", bus: "dht", wires: W.dht, notes: ["Na holém čidle dej 10 kΩ mezi DATA a VCC."], metrics: { temp: { ...M_TEMP, max: 80 }, hum: M_HUM } },
   sht31: { name: "SHT31", what: "Přesný teploměr a vlhkoměr na I²C.", bus: "i2c", addrs: [0x44, 0x45], wires: W.i2c, metrics: { temp: { ...M_TEMP, max: 125 }, hum: M_HUM } },
-  sht4x: { name: "SHT40 / SHT41 / SHT45", what: "Nástupce SHT31 — přesný teploměr a vlhkoměr na I²C, rychlejší a úspornější.", bus: "i2c", addrs: [0x44, 0x45, 0x46], wires: W.i2c, notes: ["Má stejnou adresu 0x44 jako SHT31 — oba najednou na jedné sběrnici nejdou."], metrics: { temp: { ...M_TEMP, max: 125 }, hum: M_HUM } },
-  orp: { name: "ORP sonda (redox)", what: "Redoxní potenciál vody v mV — jak „čistá“ a okysličená voda je. Akvárium, jezírko, bazén.", bus: "analog", wires: [{ label: "+", to: "5V", color: "#e5484d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "A", to: "pin", color: "#b57bff", note: "analogový pin" }],
+  sht4x: { untested: true, name: "SHT40 / SHT41 / SHT45", what: "Nástupce SHT31 — přesný teploměr a vlhkoměr na I²C, rychlejší a úspornější.", bus: "i2c", addrs: [0x44, 0x45, 0x46], wires: W.i2c, notes: ["Má stejnou adresu 0x44 jako SHT31 — oba najednou na jedné sběrnici nejdou."], metrics: { temp: { ...M_TEMP, max: 125 }, hum: M_HUM } },
+  orp: { untested: true, name: "ORP sonda (redox)", what: "Redoxní potenciál vody v mV — jak „čistá“ a okysličená voda je. Akvárium, jezírko, bazén.", bus: "analog", wires: [{ label: "+", to: "5V", color: "#e5484d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "A", to: "pin", color: "#b57bff", note: "analogový pin" }],
     notes: ["Počítáno pro DFRobot Gravity ORP (SEN0165) napájený z 5 V.", "Kalibrace: ponoř sondu do roztoku 256 mV (nebo 225 mV), počkej, až se hodnota ustálí, a rozdíl zadej jako korekci.", "Sondu nenech vyschnout — mezi měřeními ji drž ve vodě nebo v uchovávacím roztoku."],
     metrics: { value: { unit: "mV", label: "ORP", min: -1300, max: 2000, step: 1, def: 250, def2: 400 } } },
-  ec: { name: "EC (vodivost vody)", what: "Elektrická vodivost — kolik je ve vodě solí a hnojiv. Mořské akvárium, hydroponie, zálivka.", bus: "analog", wires: [{ label: "+", to: "3V3", color: "#e5484d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "A", to: "pin", color: "#b57bff", note: "analogový pin" }],
+  level: { untested: true, name: "Tlakový snímač hladiny", what: "Ponorná sonda na dně nádrže nebo studny měří tlak vody — z něj výšku hladiny v cm. Spolehlivější než ultrazvuk (nevadí pára ani pěna).", bus: "analog", wires: [{ label: "+", to: "5V", color: "#e5484d", note: "nebo 12–24 V podle sondy" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "OUT", to: "pin", color: "#b57bff", note: "přes dělič 10k/20k (5 V → 3,3 V)" }],
+    notes: ["Kupuj verzi s výstupem 0–5 V nebo 0,5–4,5 V (ne 4–20 mA). Výstup MUSÍ jít přes dělič — 5 V by vstup desky zničilo.", "Kalibrace: zapiš napětí při prázdné nádrži, pak při plné a výšku plné hladiny v cm."],
+    metrics: { value: { unit: "cm", label: "Výška hladiny", min: 0, max: 5000, step: 1, def: 20, def2: 80 }, pct: { unit: "%", label: "Naplnění", min: 0, max: 100, step: 1, def: 20, def2: 90 } } },
+  do: { untested: true, name: "Rozpuštěný kyslík (DO)", what: "Kolik kyslíku je ve vodě (mg/l) — ryby, jezírko, akvaponie.", bus: "analog", wires: [{ label: "+", to: "3V3", color: "#e5484d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "A", to: "pin", color: "#b57bff", note: "analogový pin" }],
+    notes: ["Počítáno pro DFRobot Gravity DO (SEN0237). Teplotu vody vezme z teploměru (jinak 25 °C).", "Sonda potřebuje elektrolyt a membránu — měň podle návodu (asi 1× za 1–2 měsíce).", "Kalibrace: osušenou sondu nech na vzduchu, až se napětí ustálí, a zapiš ho spolu s teplotou."],
+    metrics: { value: { unit: "mg/l", label: "Kyslík", min: 0, max: 20, step: 0.1, def: 5, def2: 7 }, pct: { unit: "%", label: "Nasycení kyslíkem", min: 0, max: 200, step: 1, def: 70, def2: 90 } } },
+  winddir: { untested: true, name: "Směrovka větru", what: "Odkud fouká vítr — 16 směrů (S, SSV, SV…).", bus: "analog", wires: [{ label: "1", to: "pin", color: "#b57bff", note: "+ odpor 10 kΩ z pinu na 3V3" }, { label: "2", to: "GND", color: "#3b3f46" }],
+    notes: ["Pro běžnou směrovku z meteostanic (SparkFun, Misol) — uvnitř jsou jazýčky a odpory.", "Mezi pin a 3V3 dej odpor 10 kΩ. Když ukazuje špatnou stranu, nastav korekci severu."],
+    metrics: { value: { unit: "°", label: "Směr větru", min: 0, max: 360, step: 1, def: 180, def2: 270 } } },
+  ltr390: { untested: true, name: "UV index (LTR390)", what: "Síla UV záření — terárium (stárnoucí UV zářivka), skleník, opalování.", bus: "i2c", addrs: [0x53], wires: W.i2c, notes: ["UV zářivky do terárií ztrácejí UV dřív, než přestanou svítit — čidlo pozná, kdy ji vyměnit."],
+    metrics: { value: { unit: "UVI", label: "UV index", min: 0, max: 15, step: 0.1, def: 3, def2: 6 } } },
+  ec: { untested: true, name: "EC (vodivost vody)", what: "Elektrická vodivost — kolik je ve vodě solí a hnojiv. Mořské akvárium, hydroponie, zálivka.", bus: "analog", wires: [{ label: "+", to: "3V3", color: "#e5484d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "A", to: "pin", color: "#b57bff", note: "analogový pin" }],
     notes: ["Počítáno pro DFRobot Gravity EC K=1 (DFR0300). Teplotu vody vezme z teploměru (jinak 25 °C).", "Kalibrace: roztok 1413 µS/cm — uprav „kalibrační K“, dokud neukáže 1413."],
     metrics: { value: { unit: "µS/cm", label: "Vodivost", min: 0, max: 20000, step: 1, def: 500, def2: 1500 }, ms: { unit: "mS/cm", label: "Vodivost (mS)", min: 0, max: 20, step: 0.01, def: 0.5, def2: 1.5 }, sal: { unit: "‰", label: "Salinita (orientačně)", min: 0, max: 45, step: 0.1, def: 33, def2: 36 } } },
   aht10: { name: "AHT10 / AHT20", what: "Malý levný teploměr a vlhkoměr na I²C.", bus: "i2c", addrs: [0x38], wires: W.i2c, metrics: { temp: M_TEMP, hum: M_HUM } },
@@ -1385,6 +1431,7 @@ export const SENSOR_SPECS = {
   vl53l0x: { name: "VL53L0X (laserový dálkoměr)", what: "Změří vzdálenost laserem — hladina, přítomnost, otevřené dveře.", bus: "i2c", addrs: [0x29], wires: W.i2c, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 200, step: 0.1, def: 30, def2: 100 } } },
   vl53l1x: { name: "VL53L1X (laserový dálkoměr)", what: "Laserový dálkoměr s delším dosahem (až 4 m).", bus: "i2c", addrs: [0x29], wires: W.i2c, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 50, def2: 200 } } },
   as7341: { name: "AS7341 (spektrum/PAR)", what: "Měří světlo pro rostliny (PAR).", bus: "i2c", addrs: [0x39], wires: W.i2c, metrics: { value: { unit: "µmol", label: "PAR", min: 0, max: 4000, step: 1, def: 100, def2: 500 } } },
+  ina226: { untested: true, name: "INA226 (proud a napětí)", what: "Přesnější měřič napětí a proudu — solár, baterie 24 V.", bus: "i2c", addrs: [0x40, 0x41, 0x44, 0x45], wires: W.i2c, notes: ["Měřený obvod vedeš přes svorky VIN+ a VIN−.", "Měří do 36 V. Počítá s bočníkem 0,1 Ω (R100 na modulu) — s R010 nastav korekci proudu 10."], metrics: { volt: { unit: "V", label: "Napětí", min: 0, max: 36, step: 0.01, def: 11.5, def2: 12.5 }, curr: { unit: "mA", label: "Proud", min: -800, max: 800, step: 1, def: 100, def2: 500 }, power: { unit: "mW", label: "Výkon", min: 0, max: 28800, step: 1, def: 1000, def2: 5000 } } },
   ina219: { name: "INA219 (proud a napětí)", what: "Měří napětí, proud a spotřebu — baterie, solár, čerpadlo.", bus: "i2c", addrs: [0x40, 0x41, 0x44, 0x45], wires: W.i2c, notes: ["Měřený obvod vedeš přes svorky VIN+ a VIN−.", "Měří do 26 V a ±3,2 A (bočník 0,1 Ω)."], metrics: { volt: { unit: "V", label: "Napětí", min: 0, max: 26, step: 0.01, def: 11.5, def2: 12.5 }, curr: { unit: "mA", label: "Proud", min: -3200, max: 3200, step: 1, def: 100, def2: 1000 }, power: { unit: "mW", label: "Výkon", min: 0, max: 83200, step: 1, def: 1000, def2: 5000 } } },
   ph: { name: "pH sonda (PH-4502C)", what: "Kyselost vody — akvárium, bazén, hydroponie.", bus: "analog", wires: [{ label: "V+", to: "5V", color: "#e5484d" }, { label: "G", to: "GND", color: "#3b3f46" }, { label: "Po", to: "pin", color: "#b57bff", note: "max 3,3 V — trimrem nastav Po" }], metrics: { value: { unit: "pH", label: "pH", min: 0, max: 14, step: 0.01, def: 7, def2: 7.5 } } },
   tds: { name: "TDS (vodivost vody)", what: "Kolik je ve vodě rozpuštěných látek — čistota vody.", bus: "analog", wires: W.analog, metrics: { value: { unit: "ppm", label: "TDS", min: 0, max: 1000, step: 1, def: 400, def2: 700 } } },
@@ -1417,7 +1464,9 @@ export const BINARY_KINDS = {
   door: { name: "Dveře / okno (jazýčkový kontakt)", what: "Magnetický kontakt — pozná, že jsou dveře nebo okno otevřené.", wires: W.button, on: "Otevřeno", off: "Zavřeno", notes: ["Jednu část nalep na rám, magnet na křídlo. Když se oddálí, kontakt se rozpojí."] },
   button: { name: "Tlačítko", what: "Obyčejné tlačítko — třeba „zapni světlo“.", wires: W.button, on: "Stisknuto", off: "Puštěno", invert: true },
   float: { name: "Plovák (hladina)", what: "Plovákový spínač — hlídá, jestli je v nádrži dost vody.", wires: W.button, on: "Plno", off: "Málo vody", invert: true },
-  contactless: { name: "Bezkontaktní hladina (XKC-Y25)", what: "Nalepí se zvenku na nádobu — pozná vodu přes stěnu z plastu nebo skla, nic nesahá do vody.", wires: W.digital5, on: "Voda je", off: "Bez vody",
+  optical: { untested: true, name: "Optická hladina (IR hrot)", what: "Skleněný hrot pozná vodu přesně na milimetr — doplňování odpařené vody v akváriu.", wires: W.digital5, on: "Voda je", off: "Bez vody",
+    notes: ["Napájení 5 V; výstup musí být 3,3 V (nebo přes dělič). Hrot drž čistý — usazeniny ho matou."] },
+  contactless: { untested: true, name: "Bezkontaktní hladina (XKC-Y25)", what: "Nalepí se zvenku na nádobu — pozná vodu přes stěnu z plastu nebo skla, nic nesahá do vody.", wires: W.digital5, on: "Voda je", off: "Bez vody",
     notes: ["Napájení 5–12 V, výstup přes dělič nebo verze s výstupem 3,3 V (XKC-Y25-NPN/PNP — zvol tu, co dává 3,3 V).", "Stěna nádoby max. ~20 mm, bez kovu. Lep čidlo do výšky hladiny, kterou chceš hlídat."] },
   vibration: { name: "Otřesy (SW-420)", what: "Pozná otřes nebo vibrace — pračka dopere, někdo bouchá.", wires: W.digital, on: "Otřes", off: "Klid" }
 };
@@ -1455,7 +1504,7 @@ export function specMetric(block) {
 }
 
 /** Zdroje, které jsou nové ve v3 — staré mají vlastní větve ve watchProfile. */
-export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec"]);
+export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec", "level", "do", "winddir", "ltr390", "ina226"]);
 
 /** Vzdálená karta ESP-NOW: „AA:BB:CC:DD:EE:FF/idKarty“. */
 export const REMOTE_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}\/[^\s\/]{1,16}$/;
@@ -2116,9 +2165,9 @@ export function pinRole(block) {
     if (source === "dht11" || source === "dht22") return "dht";
     if (source === "sht31" || source === "aht10" || source === "htu21" || source === "ds3231" || source === "bh1750" || source === "veml7700" || source === "vl53l0x" || source === "vl53l1x" || source === "as7341") return "i2c";
     if (source === "ph" || source === "tds" || source === "ntc") return "exclusive";
-    if (source === "bme280" || source === "scd40" || source === "ina219" || source === "sht4x") return "i2c";
+    if (source === "bme280" || source === "scd40" || source === "ina219" || source === "sht4x" || source === "ina226" || source === "ltr390") return "i2c";
     if (source === "hx711" || source === "hcsr04" || source === "encoder") return "dual";
-    if (source === "soil" || source === "mq" || source === "orp" || source === "ec" || source === "flow" || source === "counter") return "exclusive";
+    if (source === "soil" || source === "mq" || source === "orp" || source === "ec" || source === "level" || source === "do" || source === "winddir" || source === "flow" || source === "counter") return "exclusive";
     return "none";
   }
   return "exclusive";

@@ -155,7 +155,7 @@ static bool pinMayBeInputOnly(const Block &b, int which) {
   if (b.kind == Kind::Stepper) return which == 4;
   if (b.kind == Kind::Sensor) {
     const String &s = b.source;
-    if (s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "flow" || s == "counter") return which == 1;
+    if (s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "level" || s == "do" || s == "winddir" || s == "flow" || s == "counter") return which == 1;
     if (s == "encoder") return true;
     if (s == "hx711") return which == 1;
     if (s == "hcsr04") return which == 2;
@@ -166,7 +166,7 @@ static bool needsAnalog(const Block &b) {
   if (b.kind == Kind::AnalogMux) return true;
   if (b.kind != Kind::Sensor) return false;
   const String &s = b.source;
-  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec";
+  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "level" || s == "do" || s == "winddir";
 }
 
 static float clampRange(float v, float lo, float hi) {
@@ -248,7 +248,7 @@ enum class PinUse : uint8_t { None, Exclusive, SharedDht, I2c };
 static bool knownSensor(const char *source) {
   if (!source) return false;
   static const char *ok[] = {"dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341",
-                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec"};
+                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec", "level", "do", "winddir", "ltr390", "ina226"};
   for (const char *s : ok) if (!strcmp(source, s)) return true;
   return false;
 }
@@ -256,14 +256,14 @@ static bool knownSensor(const char *source) {
 // v3: I2C čidla — sdílí SDA/SCL.
 bool sensorIsI2c(const String &s) {
   return s == "sht31" || s == "aht10" || s == "htu21" || s == "ds3231" || s == "bh1750" || s == "veml7700" ||
-         s == "vl53l0x" || s == "vl53l1x" || s == "as7341" || s == "bme280" || s == "scd40" || s == "ina219" || s == "sht4x";
+         s == "vl53l0x" || s == "vl53l1x" || s == "as7341" || s == "bme280" || s == "scd40" || s == "ina219" || s == "sht4x" || s == "ina226" || s == "ltr390";
 }
 // v3: čidla se dvěma vlastními piny (HX711 DT+SCK, HC-SR04 Trig+Echo).
 bool sensorIsDistance(const String &s) { return s == "vl53l0x" || s == "vl53l1x" || s == "hcsr04"; }
 bool sensorIsDual(const String &s) { return s == "hx711" || s == "hcsr04" || s == "encoder"; }
 // v3: čidla na jednom vlastním pinu (analog / pulzy).
 static bool sensorIsSolo(const String &s) {
-  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "flow" || s == "counter" || sensorIsDual(s);
+  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "level" || s == "do" || s == "winddir" || s == "flow" || s == "counter" || sensorIsDual(s);
 }
 
 static bool usesExpander(const Block &b) {
@@ -625,6 +625,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     else if (!strcmp(metric, "batt")) b.metric = "batt";
     else if (!strcmp(metric, "sal")) b.metric = "sal";
     else if (!strcmp(metric, "ms")) b.metric = "ms";
+    else if (!strcmp(metric, "pct")) b.metric = "pct";
     else if (b.source == "dht11" || b.source == "dht22" || b.source == "sht31" || b.source == "sht4x" || b.source == "ntc" || b.source == "ble") b.metric = "temp";
     else b.metric = "value";
     b.v4 = clampRange(item["v4"] | 3.0f, 0.05f, 3.25f);
@@ -648,6 +649,17 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       if (b.metric != "total" && b.metric != "hour") b.metric = "min";
       const char *cm = item["mode"] | "";
       b.mode = !strcmp(cm, "rain") ? "rain" : !strcmp(cm, "wind") ? "wind" : "";
+    } else if (b.kind == Kind::Sensor && b.source == "level") {
+      // bez prohazování: v7 = prázdná, v4 = plná (snímač může být i obráceně)
+      b.v7 = clampRange(item["v7"] | 0.33f, 0.0f, 3.3f);
+      b.v4 = clampRange(item["v4"] | 3.0f, 0.0f, 3.3f);
+      b.kh = clampRange(item["kh"] | 100.0f, 1, 5000);       // výška plné nádrže v cm
+      b.offset = clampRange(item["offset"] | 0.0f, -500, 500);
+    } else if (b.kind == Kind::Sensor && b.source == "do") {
+      b.v4 = clampRange(item["v4"] | 1.3f, 0.05f, 3.3f);    // napětí na vzduchu
+      b.kh = clampRange(item["kh"] | 25.0f, 0, 40);          // teplota při kalibraci
+    } else if (b.kind == Kind::Sensor && b.source == "winddir") {
+      b.offset = clampRange(item["offset"] | 0.0f, -180, 180);  // natočení severu
     } else if (b.kind == Kind::Sensor && b.source == "orp") {
       b.offset = clampRange(item["offset"] | 0.0f, -500, 500);  // kalibrace v mV
     } else if (b.kind == Kind::Sensor && b.source == "encoder") {
