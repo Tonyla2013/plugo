@@ -1937,7 +1937,7 @@ function pinSelect(block) {
   }
   const role = pinRole(block);
   const spec = sensorSpec(block);
-  const dualLabel = block.source === "encoder" ? "CLK (A)" : block.kind === "stepper" ? "STEP (krok)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "PWM" : "IN1") : block.kind === "cover" ? "Relé NAHORU" : block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : "Pin";
+  const dualLabel = block.source === "encoder" ? "CLK (A)" : block.kind === "stepper" ? "STEP (krok)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "PWM" : "IN1") : block.kind === "cover" ? "Relé NAHORU" : block.source === "hx711" ? "DT (data)" : block.source === "hcsr04" ? "Trig" : UART_SPI.has(block.source) ? (block.source.startsWith("max") ? "SO / SDO (data z čidla)" : "RX desky ← TX čidla") : "Pin";
   const label = role === "i2c" ? "SDA" : role === "dual" ? dualLabel : "Pin";
   const help = role === "i2c" ? "i2c" : (spec && spec.bus === "analog") ? "analog" : "pin";
   return '<label>' + lab(label, help) + '<select data-field="pin" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin") + "</select></label>";
@@ -1945,7 +1945,7 @@ function pinSelect(block) {
 function sclSelect(block) {
   const role = pinRole(block);
   if (role !== "i2c" && role !== "dual") return "";
-  const label = role === "i2c" ? "SCL" : block.source === "encoder" ? "DT (B)" : block.kind === "stepper" ? "DIR (směr)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "DIR (směr)" : "IN2") : block.kind === "cover" ? "Relé DOLŮ" : block.source === "hx711" ? "SCK (takt)" : "Echo";
+  const label = role === "i2c" ? "SCL" : block.source === "encoder" ? "DT (B)" : block.kind === "stepper" ? "DIR (směr)" : block.kind === "motor" ? (block.mode === "pwmdir" ? "DIR (směr)" : "IN2") : block.kind === "cover" ? "Relé DOLŮ" : block.source === "hx711" || (block.source || "").startsWith("max") ? "SCK (takt)" : UART_SPI.has(block.source) ? "TX desky → RX čidla" : "Echo";
   return '<label>' + label + '<select data-field="pin2" data-id="' + esc(block.id) + '">' + pinOptions(block, "pin2") + "</select></label>";
 }
 function sensorFields(block) {
@@ -4929,6 +4929,11 @@ function onField(ev) {
     if (field === "bootOff" || field === "feedPause") render();
     return;
   }
+  if (field === "rtd-wires") {
+    if (el.value === "3w") block.mode = "3w"; else delete block.mode;
+    scheduleSave();
+    return;
+  }
   if (field === "feedMin") {
     config.feedMin = clamp(Math.round(Number(el.value) || 10), 1, 120);
     scheduleSave();
@@ -5378,11 +5383,13 @@ function onField(ev) {
       else if (block.source === "as7341") block.scale = clamp(block.scale, 0.1, 10);
       else block.scale = clamp(block.scale, 0.01, 20);
     }
-    if (field === "kh") block.kh = block.source === "hx711" ? clamp(block.kh, -16777216, 16777216) : block.source === "level" ? clamp(block.kh, 1, 5000) : block.source === "do" ? clamp(block.kh, 0, 40) : clamp(block.kh, 0, 30);
+    if (field === "kh") block.kh = block.source === "hx711" ? clamp(block.kh, -16777216, 16777216) : block.source === "level" ? clamp(block.kh, 1, 5000) : block.source === "max31865" ? clamp(block.kh, 100, 5000) : block.source === "do" ? clamp(block.kh, 0, 40) : clamp(block.kh, 0, 30);
     if (field === "offset" && block.source === "hx711") {
       block.offset = clamp(block.offset, -100000, 100000);
     } else if (field === "offset" && (block.source === "orp" || block.source === "level")) {
       block.offset = clamp(block.offset, -500, 500);
+    } else if (field === "offset" && (block.source === "max31855" || block.source === "max31865")) {
+      block.offset = clamp(block.offset, -50, 50);
     } else if (field === "offset" && block.source === "winddir") {
       block.offset = clamp(block.offset, -180, 180);
     } else if (field === "offset") {
@@ -6995,6 +7002,7 @@ const HELP = {
   "cover.what": { t: "Roleta / žaluzie", b: "<p>Motor rolety má dva směry. Deska ho ovládá <b>dvěma relé</b> — jedno pouští nahoru, druhé dolů. Obě nikdy nesepnou současně (to by motor zničilo) a mezi změnou směru je půlvteřinová pauza.</p>" },
   "pulse": { t: "Trvale nebo impulz?", b: "<p><b>Trvale</b> — relé zůstane sepnuté, dokud ho nevypneš (lampa, čerpadlo, topení).</p><p><b>Impulz</b> — relé sepne jen na chvilku a samo pustí, <b>jako když zmáčkneš tlačítko</b>. Hodí se pro garážová vrata, bránu, zvonek nebo bistabilní (impulzní) relé.</p><p>Automatizace pak cvakne jen jednou, když podmínka začne platit — ne pořád dokola.</p>", ex: "Ovladač vrat potřebuje stisk na půl sekundy → impulz 0,5 s." },
   "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
+  "spi.cs": { t: "Piny SPI", b: "<p>Modul s MAX31855/MAX31865 komunikuje po sběrnici SPI: <b>SO/SDO</b> posílá data do desky, <b>CLK</b> je takt, <b>CS</b> vybírá čidlo a <b>SDI</b> (jen MAX31865) posílá data do čidla.</p><p>Můžeš použít libovolné volné piny — deska je ovládá programově. Každé čidlo potřebuje vlastní CS.</p>" },
   "feed": { t: "Krmení / údržba", b: "<p>Při krmení ryb nebo čištění akvária je potřeba na chvíli zastavit filtr a proudová čerpadla — jinak krmení odplave do filtru.</p><p>U karet, které mají zastavit, zaškrtni <b>Při krmení zastavit</b>. Na přehledu se objeví tlačítko <b>🐟 Krmení</b>: jedno klepnutí vše zastaví, po nastavené době (výchozí 10 min) se vše samo rozjede. Druhé klepnutí krmení ukončí hned.</p><p>Když deska mezitím restartuje, krmení se zruší a vše jede normálně.</p>", ex: "Filtr + proudové čerpadlo stop na 10 min, světlo svítí dál." },
   "daymax": { t: "Denní limit chodu", b: "<p>Pojistka: výstup smí za jeden den běžet nejvýš tolik minut, kolik zadáš. Pak se do půlnoci vypne — ani automatizace ani tlačítko ho nezapnou — a v Hlášení se objeví upozornění.</p><p>Chrání před zaplavením nebo vyčerpáním nádrže, když se pokazí plovák nebo čidlo a automatizace by čerpadlo nechala běžet.</p><p>Jak zvolit číslo: změř, kolik minut čerpadlo běží v normální den, a dej asi dvojnásobek.</p><p>Minuty se počítají od půlnoci (podle hodin desky). Po restartu desky se počítá znovu od nuly.</p>", ex: "Dolévání vody běží běžně 3 min denně → limit 6 min." },
   "bootOff": { t: "Po výpadku proudu", b: "<p>Co se stane, když vypadne proud nebo se deska restartuje a zase naběhne.</p><ul><li><b>Zaškrtnuto (doporučeno pro čerpadlo, topení, ventil):</b> co bylo zapnuté ručně, zůstane vypnuté. Nic se samo nerozjede, zatímco nejsi doma.</li><li><b>Nezaškrtnuto:</b> deska obnoví poslední ruční stav — hodí se pro světlo, které má svítit dál.</li></ul><p>Automatizace a časy fungují v obou případech normálně: když podmínka platí, výstup zapnou.</p><p>Proč deska naběhla (výpadek proudu, slabý zdroj, zamrznutí), uvidíš v Hlášení na přehledu.</p>" },
@@ -7234,6 +7242,16 @@ function sensorFieldsV3(block) {
     '<p class="muted">Kalibrace: osušenou sondu nech asi 2 minuty na vzduchu, opiš napětí a teplotu vody/vzduchu. Na pinu teď: <b data-live="extra:' + esc(block.id) + '">—</b> V. ' + analogPinsText() + '.</p>';
   if (s === "winddir") return numField(block, "offset", "Korekce severu (°)", "22.5", "-180", "180") +
     '<p class="muted">Šipku směrovky natoč na sever — když karta neukazuje S, zadej sem rozdíl. Na pinu: <b data-live="extra:' + esc(block.id) + '">—</b> V. ' + analogPinsText() + '.</p>';
+  if (s === "pzem") return numField(block, "offset", "Korekce (+/−)", "0.1", "-20", "20") +
+    '<p class="bad">⚠️ Strana 230 V (svorky, cívka) patří jen elektrikáři. Deska je s modulem spojená jen 4 vodiči TTL (5V, GND, TX, RX).</p><p class="muted">Napětí, proud, kWh, frekvenci a účiník přidej jako další karty se stejnými piny. Nová hodnota asi každé 2,5 s.</p>';
+  if (s === "pms5003") return '<p class="muted">PM2,5: do 25 µg/m³ dobré, 25–50 zhoršené, nad 50 špatné. Čidlo posílá hodnotu asi každou sekundu.</p>';
+  if (s === "ld2410") return '<p class="muted">Vzdálenost 0 = nikdo. Citlivost a dosah nastavíš v mobilní aplikaci HLKRadarTool (Bluetooth).</p>';
+  if (s === "max31855") return extraPinSelect(block, "pin3", "CS (výběr čidla)", "spi.cs") + numField(block, "offset", "Korekce (°C)", "0.1", "-50", "50") +
+    '<p class="muted">Když při ohřevu teplota klesá, prohoď dráty termočlánku. Chyba čidla: <b data-live="extra:' + esc(block.id) + '">—</b> (0 = v pořádku, 1 = termočlánek odpojený, 2/4 = zkrat na GND/VCC, 8 = modul neodpovídá).</p>';
+  if (s === "max31865") return extraPinSelect(block, "pin3", "CS (výběr čidla)", "spi.cs") + extraPinSelect(block, "pin4", "SDI (data do čidla)", "spi.cs") +
+    '<label>Zapojení sondy<select data-field="rtd-wires" data-id="' + esc(block.id) + '"><option value=""' + (block.mode !== "3w" ? " selected" : "") + '>2 nebo 4 vodiče</option><option value="3w"' + (block.mode === "3w" ? " selected" : "") + ">3 vodiče</option></select></label>" +
+    numField(block, "kh", "Referenční odpor (Ω): PT100 = 430, PT1000 = 4300", "1", "100", "5000") + numField(block, "offset", "Korekce (°C)", "0.1", "-50", "50") +
+    '<p class="muted">Chyba čidla: <b data-live="extra:' + esc(block.id) + '">—</b> (0 = v pořádku, 1 = sonda odpojená nebo zkrat, 8 = modul neodpovídá).</p>';
   if (s === "ltr390") return numField(block, "scale", "Korekce (1 = bez)", "0.01", "0.1", "10") + '<p class="muted">LTR390 na I²C (0x53). UV index 0–2 nízký, 3–5 střední, 6–7 vysoký, 8+ velmi vysoký. Za sklem je UV skoro nulový.</p>';
   if (s === "ina226") return numField(block, "scale", "Korekce proudu (1 = bez, R010 = 10)", "0.01", "0.1", "20") + '<p class="muted">Modul s bočníkem 0,1 Ω (R100): do 36 V a ±0,8 A. Měřený obvod veď přes VIN+ a VIN−.</p>';
   if (s === "orp") return numField(block, "offset", "Korekce (mV, +/−)", "1", "-500", "500") +

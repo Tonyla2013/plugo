@@ -286,6 +286,221 @@ static const float kDoSat[41] = {14.46f, 14.22f, 13.82f, 13.44f, 13.09f, 12.74f,
 // Směrovka větru (SparkFun/Misol, 10 kΩ na 3,3 V): napětí → stupně
 static const float kVaneV[16] = {2.53f, 1.31f, 1.49f, 0.27f, 0.30f, 0.21f, 0.59f, 0.41f, 0.93f, 0.79f, 2.03f, 1.93f, 3.05f, 2.67f, 2.86f, 2.26f};
 
+// ---------- Čidla na sériové lince (UART): PZEM-004T, PMS5003, LD2410 ----------
+// pin = RX desky (TX čidla), pin2 = TX desky (RX čidla). Nejvýš 2 zařízení (UART1, UART2 kde je).
+struct UartDev {
+  String type;
+  int rx = -1, tx = -1;
+  HardwareSerial *ser = nullptr;
+  uint8_t buf[64];
+  int len = 0;
+  float v[6] = {0, 0, 0, 0, 0, 0};
+  uint32_t okAt = 0;
+};
+static UartDev uarts[2];
+static HardwareSerial *uartPorts[2] = {nullptr, nullptr};
+static const int kUartMax = SOC_UART_NUM > 2 ? 2 : 1;
+
+static bool isUartSource(const String &s) { return s == "pzem" || s == "pms5003" || s == "ld2410"; }
+
+static uint16_t modbusCrc(const uint8_t *d, int n) {
+  uint16_t crc = 0xFFFF;
+  for (int i = 0; i < n; i++) {
+    crc ^= d[i];
+    for (int k = 0; k < 8; k++) crc = (crc & 1) ? (crc >> 1) ^ 0xA001 : crc >> 1;
+  }
+  return crc;
+}
+
+static void bindUarts() {
+  for (int i = 0; i < 2; i++) {
+    if (uarts[i].ser) uarts[i].ser->end();
+    uarts[i] = UartDev();
+  }
+  int n = 0;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Sensor || !isUartSource(b.source) || b.pin < 0 || b.pin2 < 0) continue;
+    bool dup = false;
+    for (int i = 0; i < n; i++) if (uarts[i].rx == b.pin) dup = true;
+    if (dup || n >= kUartMax) continue;
+    UartDev &u = uarts[n];
+    u.type = b.source;
+    u.rx = b.pin;
+    u.tx = b.pin2;
+    if (!uartPorts[n]) uartPorts[n] = new HardwareSerial(n + 1);
+    u.ser = uartPorts[n];
+    u.ser->setRxBufferSize(512);
+    uint32_t baud = b.source == "ld2410" ? 256000 : 9600;
+    u.ser->begin(baud, SERIAL_8N1, u.rx, u.tx);
+    Serial.printf("UART%d %s RX%d TX%d\n", n + 1, b.source.c_str(), u.rx, u.tx);
+    n++;
+  }
+}
+
+static void pollPzem(UartDev &u) {
+  while (u.ser->available() && u.len < (int)sizeof(u.buf)) u.buf[u.len++] = u.ser->read();
+  // odpověď na minulý dotaz: F8 04 14 + 20 bajtů + CRC
+  if (u.len >= 25 && u.buf[1] == 0x04 && u.buf[2] == 0x14) {
+    uint16_t crc = modbusCrc(u.buf, 23);
+    if ((crc & 0xFF) == u.buf[23] && (crc >> 8) == u.buf[24]) {
+      auto reg = [&](int i) { return (uint32_t)((u.buf[3 + i * 2] << 8) | u.buf[4 + i * 2]); };
+      u.v[0] = reg(0) * 0.1f;                         // V
+      u.v[1] = (reg(1) | (reg(2) << 16)) * 0.001f;    // A
+      u.v[2] = (reg(3) | (reg(4) << 16)) * 0.1f;      // W
+      u.v[3] = (reg(5) | (reg(6) << 16)) / 1000.0f;   // kWh
+      u.v[4] = reg(7) * 0.1f;                         // Hz
+      u.v[5] = reg(8) * 0.01f;                        // účiník
+      u.okAt = millis();
+    }
+  }
+  while (u.ser->available()) u.ser->read();
+  u.len = 0;
+  uint8_t q[8] = {0xF8, 0x04, 0x00, 0x00, 0x00, 0x0A, 0, 0};
+  uint16_t crc = modbusCrc(q, 6);
+  q[6] = crc & 0xFF;
+  q[7] = crc >> 8;
+  u.ser->write(q, 8);
+}
+
+static void pollPms(UartDev &u) {
+  // bere poslední celý rámec 42 4D (32 bajtů) z toho, co přišlo
+  uint8_t f[32];
+  int have = 0;
+  while (u.ser->available()) {
+    uint8_t c = u.ser->read();
+    if (have == 0 && c != 0x42) continue;
+    if (have == 1 && c != 0x4D) { have = 0; continue; }
+    f[have++] = c;
+    if (have < 32) continue;
+    have = 0;
+    uint16_t sum = 0;
+    for (int i = 0; i < 30; i++) sum += f[i];
+    if (sum != ((f[30] << 8) | f[31])) continue;
+    u.v[0] = (f[12] << 8) | f[13];  // PM2,5 (atmosférické)
+    u.v[1] = (f[10] << 8) | f[11];  // PM1
+    u.v[2] = (f[14] << 8) | f[15];  // PM10
+    u.okAt = millis();
+  }
+}
+
+static void pollLd2410(UartDev &u) {
+  // základní rámec: F4 F3 F2 F1, délka, 02 AA, stav, pohyb cm, energie, klid cm, energie, cíl cm, 55 00, F8 F7 F6 F5
+  static const uint8_t head[4] = {0xF4, 0xF3, 0xF2, 0xF1};
+  uint8_t f[24];
+  int have = 0;
+  while (u.ser->available()) {
+    uint8_t c = u.ser->read();
+    if (have < 4) {
+      if (c == head[have]) f[have++] = c;
+      else have = c == head[0] ? 1 : 0;
+      continue;
+    }
+    f[have++] = c;
+    if (have < 23) continue;
+    have = 0;
+    if (f[6] != 0x02 || f[7] != 0xAA || f[17] != 0x55) continue;
+    uint8_t st = f[8];
+    u.v[0] = st ? (float)(f[15] | (f[16] << 8)) : 0;  // vzdálenost cíle cm (0 = nikdo)
+    u.v[1] = st ? 1 : 0;                              // někdo je tu
+    u.v[2] = (st & 1) ? 1 : 0;                        // pohyb
+    u.okAt = millis();
+  }
+}
+
+static void pollUarts() {
+  for (auto &u : uarts) {
+    if (!u.ser) continue;
+    if (u.type == "pzem") pollPzem(u);
+    else if (u.type == "pms5003") pollPms(u);
+    else if (u.type == "ld2410") pollLd2410(u);
+  }
+}
+
+static UartDev *uartOf(const Block &b) {
+  for (auto &u : uarts) if (u.ser && u.rx == b.pin) return &u;
+  return nullptr;
+}
+
+// ---------- Termočlánek MAX31855 a PT100/PT1000 MAX31865 (SPI programově) ----------
+// pin = SO (data z čidla), pin2 = SCK, pin3 = CS, pin4 = SDI (jen MAX31865)
+static void spiPins(const Block &b) {
+  pinMode(b.pin, INPUT);
+  pinMode(b.pin2, OUTPUT);
+  pinMode(b.pin3, OUTPUT);
+  if (b.pin4 >= 0) pinMode(b.pin4, OUTPUT);
+  digitalWrite(b.pin3, HIGH);
+}
+
+static bool readMax31855(const Block &b, float &tc, uint8_t &fault) {
+  if (b.pin < 0 || b.pin2 < 0 || b.pin3 < 0) return false;
+  spiPins(b);
+  digitalWrite(b.pin2, LOW);
+  digitalWrite(b.pin3, LOW);
+  delayMicroseconds(2);
+  uint32_t d = 0;
+  for (int i = 0; i < 32; i++) {
+    digitalWrite(b.pin2, LOW);
+    delayMicroseconds(2);
+    d = (d << 1) | (digitalRead(b.pin) ? 1 : 0);
+    digitalWrite(b.pin2, HIGH);
+    delayMicroseconds(2);
+  }
+  digitalWrite(b.pin2, LOW);
+  digitalWrite(b.pin3, HIGH);
+  if (d == 0 || d == 0xFFFFFFFF) { fault = 8; return false; }  // nic nepřipojeno
+  fault = d & 0x07;
+  if (d & 0x10000) return false;
+  tc = ((int32_t)d >> 18) * 0.25f;
+  return true;
+}
+
+static uint8_t spi65Byte(const Block &b, uint8_t out) {
+  uint8_t in = 0;
+  for (int i = 7; i >= 0; i--) {
+    digitalWrite(b.pin2, HIGH);
+    digitalWrite(b.pin4, (out >> i) & 1);
+    delayMicroseconds(2);
+    digitalWrite(b.pin2, LOW);
+    delayMicroseconds(2);
+    in = (in << 1) | (digitalRead(b.pin) ? 1 : 0);
+  }
+  return in;
+}
+
+static bool readMax31865(const Block &b, float &tc, uint8_t &fault) {
+  if (b.pin < 0 || b.pin2 < 0 || b.pin3 < 0 || b.pin4 < 0) return false;
+  spiPins(b);
+  digitalWrite(b.pin2, LOW);
+  // konfigurace: VBIAS, automatické měření, 50 Hz filtr, 3vodič podle mode, smazat chyby
+  uint8_t cfg = 0xC1 | 0x02 | (b.mode == "3w" ? 0x10 : 0);
+  digitalWrite(b.pin3, LOW);
+  spi65Byte(b, 0x80);
+  spi65Byte(b, cfg);
+  digitalWrite(b.pin3, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(b.pin3, LOW);
+  spi65Byte(b, 0x01);
+  uint8_t hi = spi65Byte(b, 0xFF);
+  uint8_t lo = spi65Byte(b, 0xFF);
+  digitalWrite(b.pin3, HIGH);
+  uint16_t raw = ((uint16_t)hi << 8) | lo;
+  if (raw == 0xFFFF || raw == 0) { fault = 8; return false; }
+  fault = raw & 1;
+  if (fault) return false;
+  float rref = b.kh > 1 ? b.kh : 430.0f;
+  float r0 = rref > 2000 ? 1000.0f : 100.0f;
+  float rt = (raw >> 1) * rref / 32768.0f;
+  const float A = 3.9083e-3f, B = -5.775e-7f;
+  float z = A * A - 4 * B * (1 - rt / r0);
+  float t = z > 0 ? (-A + sqrtf(z)) / (2 * B) : -300;
+  if (t < 0) {  // pod nulou polynom (Callendar–Van Dusen přibližně)
+    float rp = rt / r0 * 100.0f;
+    t = -242.02f + 2.2228f * rp + 2.5859e-3f * rp * rp - 4.8260e-6f * rp * rp * rp - 2.8183e-8f * rp * rp * rp * rp + 1.5243e-10f * rp * rp * rp * rp * rp;
+  }
+  tc = t;
+  return true;
+}
+
 // ---------- HX711 — váha (DT = pin, SCK = pin2) ----------
 static float hxEma[32];
 
@@ -499,9 +714,11 @@ static void v3Rebind() {
   for (int i = 0; i < 32; i++) hxEma[i] = NAN;
   bindFlow();
   bindEnc();
+  bindUarts();
 }
 
 static void v3PollShared() {
+  pollUarts();
   if (wantBme) bmeValid = readBme();
   if (wantScd) readScd();
   if (wantSht4) {
@@ -566,6 +783,28 @@ static bool v3Read(Block &b, int ix, Reading &r) {
     else r.value = ec;
     r.extra = volts;
     r.hasExtra = true;
+    r.valid = true;
+    return true;
+  }
+  if (isUartSource(s)) {
+    UartDev *u = uartOf(b);
+    if (!u || !u->okAt || millis() - u->okAt > 15000) return true;  // nic nepřišlo
+    const String &m = b.metric;
+    if (s == "pzem") r.value = m == "volt" ? u->v[0] : m == "curr" ? u->v[1] : m == "energy" ? u->v[3] : m == "freq" ? u->v[4] : m == "pf" ? u->v[5] : u->v[2];
+    else if (s == "pms5003") r.value = m == "pm1" ? u->v[1] : m == "pm10" ? u->v[2] : u->v[0];
+    else r.value = m == "pres" ? u->v[1] : m == "move" ? u->v[2] : u->v[0];
+    if (s == "pzem" && (m == "volt" || m == "curr" || m == "power")) r.value += b.offset;
+    r.valid = true;
+    return true;
+  }
+  if (s == "max31855" || s == "max31865") {
+    float t = 0;
+    uint8_t fault = 0;
+    bool ok = s == "max31855" ? readMax31855(b, t, fault) : readMax31865(b, t, fault);
+    r.extra = fault;
+    r.hasExtra = true;
+    if (!ok) return true;
+    r.value = t + b.offset;
     r.valid = true;
     return true;
   }
@@ -714,6 +953,10 @@ static const char *v3Unit(const Block &b) {
   if (s == "counter" && b.mode == "rain") return b.metric == "hour" ? "mm/h" : "mm";
   if (s == "counter" && b.mode == "wind") return b.metric == "total" ? "m" : "m/s";
   if (s == "ltr390") return "UVI";
+  if (s == "max31855" || s == "max31865") return "C";
+  if (s == "pms5003") return "ug/m3";
+  if (s == "ld2410") return b.metric == "pres" || b.metric == "move" ? "" : "cm";
+  if (s == "pzem") return b.metric == "volt" ? "V" : b.metric == "curr" ? "A" : b.metric == "energy" ? "kWh" : b.metric == "freq" ? "Hz" : b.metric == "pf" ? "" : "W";
   if (s == "level") return b.metric == "pct" ? "%" : "cm";
   if (s == "do") return b.metric == "pct" ? "%" : "mg/l";
   if (s == "winddir") return "deg";

@@ -155,6 +155,7 @@ export function pinMayBeInputOnly(b, which) {
     if (["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "level", "do", "winddir", "flow", "counter"].includes(s)) return which === 1;
     if (s === "encoder") return true;
     if (s === "hx711") return which === 1;
+    if (UART_SPI.has(s)) return which === 1;  // RX / SO
     if (s === "hcsr04") return which === 2;
   }
   return false;
@@ -175,7 +176,7 @@ export function pinsInvalidFor(config, boardId) {
     if (blk.kind === "board_rgb") { if (!b.rgb.length) bad.push({ block: blk, field: "pin", pin: Number(blk.pin) }); continue; }
     const fields = ["pin"];
     if (role === "i2c" || role === "dual") fields.push("pin2");
-    for (const f of ["pin3", "pin4"]) if (Number(blk[f]) >= 0 && (blk.kind === "stepper" || blk.source === "encoder")) fields.push(f);
+    for (const f of ["pin3", "pin4"]) if (Number(blk[f]) >= 0 && (blk.kind === "stepper" || blk.source === "encoder" || blk.source === "max31855" || blk.source === "max31865")) fields.push(f);
     for (const f of fields) {
       const p = Number(blk[f]);
       const which = { pin: 1, pin2: 2, pin3: 3, pin4: 4 }[f];
@@ -271,6 +272,7 @@ export const MOTION_KINDS = new Set(["servo", "cover", "motor", "stepper"]);
 /** Další vlastní piny prvku navíc k pin/pin2 (krokový motor: EN, koncák nuly). */
 export function extraPins(b) {
   if (b && b.kind === "sensor" && b.source === "encoder") return Number(b.pin3) >= 0 ? [Number(b.pin3)] : [];
+  if (b && b.kind === "sensor" && (b.source === "max31855" || b.source === "max31865")) return (b.source === "max31865" ? [Number(b.pin3), Number(b.pin4)] : [Number(b.pin3)]).filter((p) => Number.isFinite(p) && p >= 0);
   if (!b || b.kind !== "stepper") return [];
   return [Number(b.pin3), Number(b.pin4)].filter((p) => Number.isFinite(p) && p >= 0);
 }
@@ -859,6 +861,31 @@ export const PRESETS = [
     block: sensorBlock("Knoflík", "encoder", 4, { pin2: 5, pin3: -1, inMin: 0, inMax: 100, scale: 5, offset: 50, v4: 4, invert: false })
   },
   {
+    id: "pzem-power", group: "Čidla", name: "Elektroměr PZEM-004T (230 V)",
+    text: "Výkon spotřebiče ve W; napětí, proud a kWh jako další karty.",
+    block: sensorBlock("Výkon", "pzem", 15, { pin2: 16, metric: "power" })
+  },
+  {
+    id: "pms5003", group: "Čidla", name: "Prach PM2,5 (PMS5003)",
+    text: "Jemný prach ve vzduchu v µg/m³ — smog, kouř.",
+    block: sensorBlock("Prach PM2,5", "pms5003", 38, { pin2: 39, metric: "value" })
+  },
+  {
+    id: "ld2410-dist", group: "Čidla", name: "Radar LD2410 (vzdálenost)",
+    text: "Jak daleko je člověk (cm) — i když sedí v klidu.",
+    block: sensorBlock("Vzdálenost osoby", "ld2410", 40, { pin2: 41, metric: "value" })
+  },
+  {
+    id: "max31855", group: "Čidla", name: "Termočlánek K (MAX31855)",
+    text: "Teplota až 1300 °C — pec, udírna, gril.",
+    block: sensorBlock("Teplota pece", "max31855", 13, { pin2: 12, pin3: 11, metric: "temp" })
+  },
+  {
+    id: "max31865", group: "Čidla", name: "PT100 (MAX31865)",
+    text: "Přesný teploměr −200…600 °C — bojler, kotel.",
+    block: sensorBlock("Teplota kotle", "max31865", 13, { pin2: 12, pin3: 10, pin4: 11, kh: 430, metric: "temp" })
+  },
+  {
     id: "level-press", group: "Čidla", name: "Tlaková hladina (0–5 V)",
     text: "Ponorná sonda — výška vody v nádrži nebo studni v cm.",
     block: sensorBlock("Hladina", "level", 4, { v7: 0.33, v4: 3, kh: 100 })
@@ -1431,6 +1458,26 @@ export const SENSOR_SPECS = {
   vl53l0x: { name: "VL53L0X (laserový dálkoměr)", what: "Změří vzdálenost laserem — hladina, přítomnost, otevřené dveře.", bus: "i2c", addrs: [0x29], wires: W.i2c, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 200, step: 0.1, def: 30, def2: 100 } } },
   vl53l1x: { name: "VL53L1X (laserový dálkoměr)", what: "Laserový dálkoměr s delším dosahem (až 4 m).", bus: "i2c", addrs: [0x29], wires: W.i2c, metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 50, def2: 200 } } },
   as7341: { name: "AS7341 (spektrum/PAR)", what: "Měří světlo pro rostliny (PAR).", bus: "i2c", addrs: [0x39], wires: W.i2c, metrics: { value: { unit: "µmol", label: "PAR", min: 0, max: 4000, step: 1, def: 100, def2: 500 } } },
+  pzem: { untested: true, name: "Elektroměr PZEM-004T (230 V)", what: "Měří spotřebu spotřebiče na 230 V: výkon, napětí, proud, kWh, frekvenci a účiník. Z výroby kalibrovaný.", bus: "uart",
+    wires: [{ label: "5V", to: "5V", color: "#e5484d" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "TX", to: "pin", color: "#30c48d", note: "do RX desky" }, { label: "RX", to: "pin2", color: "#f5c542", note: "z TX desky" }],
+    notes: ["⚠️ Svorky modulu a cívka jsou na 230 V. Zapojení do sítě smí dělat jen elektrikář s oprávněním (vyhláška 50). Deska je připojená jen přes 4 bezpečné vodiče TTL.", "Proud měří přes cívku (klešťový transformátor) — tou provlékneš jen fázový vodič.", "Verze v3.0 (100 A s cívkou). Komunikuje rychlostí 9600 Bd."],
+    metrics: { power: { unit: "W", label: "Výkon", min: 0, max: 23000, step: 1, def: 1000, def2: 2000 }, volt: { unit: "V", label: "Napětí", min: 80, max: 260, step: 0.1, def: 210, def2: 245 }, curr: { unit: "A", label: "Proud", min: 0, max: 100, step: 0.01, def: 5, def2: 10 }, energy: { unit: "kWh", label: "Spotřeba od výroby", min: 0, max: 10000000, step: 0.01, def: 1, def2: 10 }, freq: { unit: "Hz", label: "Frekvence", min: 45, max: 65, step: 0.1, def: 49.8, def2: 50.2 }, pf: { unit: "", label: "Účiník", min: 0, max: 1, step: 0.01, def: 0.8, def2: 0.95 } } },
+  pms5003: { untested: true, name: "Prach PMS5003 / PMS7003", what: "Jemný prach ve vzduchu (PM2,5, PM1, PM10) — smog, kouř z krbu, dílna.", bus: "uart",
+    wires: [{ label: "VCC", to: "5V", color: "#e5484d", note: "potřebuje 5 V (~100 mA) kvůli větráčku" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "TX", to: "pin", color: "#30c48d", note: "do RX desky (3,3 V)" }, { label: "RX", to: "pin2", color: "#f5c542", note: "z TX desky" }],
+    notes: ["Hodnoty v µg/m³. Do 25 dobré, nad 50 špatné ovzduší (PM2,5).", "Větráček se opotřebí — kdo chce delší život, zapíná ho jen občas."],
+    metrics: { value: { unit: "µg/m³", label: "PM2,5", min: 0, max: 1000, step: 1, def: 25, def2: 50 }, pm1: { unit: "µg/m³", label: "PM1", min: 0, max: 1000, step: 1, def: 20, def2: 40 }, pm10: { unit: "µg/m³", label: "PM10", min: 0, max: 1000, step: 1, def: 40, def2: 80 } } },
+  ld2410: { untested: true, name: "Radar LD2410 (vzdálenost)", what: "Pozná člověka i v klidu a řekne, jak daleko je (cm).", bus: "uart",
+    wires: [{ label: "VCC", to: "5V", color: "#e5484d" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "TX", to: "pin", color: "#30c48d", note: "do RX desky" }, { label: "RX", to: "pin2", color: "#f5c542", note: "z TX desky" }],
+    notes: ["Jen pro přítomnost ano/ne stačí výstup OUT → „Přítomnost (radar)“. Tahle karta čte i vzdálenost přes sériovou linku (256000 Bd).", "Citlivost se nastavuje mobilní aplikací HLKRadarTool přes Bluetooth."],
+    metrics: { value: { unit: "cm", label: "Vzdálenost člověka", min: 0, max: 800, step: 1, def: 100, def2: 300 }, pres: { unit: "", label: "Přítomnost (1 = někdo je)", min: 0, max: 1, step: 1, def: 1, def2: 1 }, move: { unit: "", label: "Pohyb (1 = hýbe se)", min: 0, max: 1, step: 1, def: 1, def2: 1 } } },
+  max31855: { untested: true, name: "Termočlánek K (MAX31855)", what: "Vysoké teploty až do ~1300 °C — pec, udírna, gril, výfuk.", bus: "spi",
+    wires: [{ label: "VIN", to: "3V3", color: "#e5484d" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "DO (SO)", to: "pin", color: "#30c48d" }, { label: "CLK", to: "pin2", color: "#f5c542" }, { label: "CS", to: "pin3", color: "#FFB547" }],
+    notes: ["Termočlánek má polaritu — když teplota při ohřevu klesá, prohoď žlutý a červený drát.", "MAX6675 je starší a už se nevyrábí — kupuj MAX31855."],
+    metrics: { temp: { ...M_TEMP, min: -200, max: 1350, def: 200, def2: 250 } } },
+  max31865: { untested: true, name: "PT100 / PT1000 (MAX31865)", what: "Velmi přesný odporový teploměr −200…+600 °C — bojler, kotel, varna, laboratoř.", bus: "spi",
+    wires: [{ label: "VIN", to: "3V3", color: "#e5484d" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "SDO", to: "pin", color: "#30c48d" }, { label: "CLK", to: "pin2", color: "#f5c542" }, { label: "CS", to: "pin3", color: "#FFB547" }, { label: "SDI", to: "pin4", color: "#FF8A7A" }],
+    notes: ["Na modulu je třeba propájet propojky podle 2/3/4 vodičů (návod Adafruit).", "Referenční odpor: modul pro PT100 má 430 Ω, pro PT1000 4300 Ω."],
+    metrics: { temp: { ...M_TEMP, min: -200, max: 600, def: 60, def2: 80 } } },
   ina226: { untested: true, name: "INA226 (proud a napětí)", what: "Přesnější měřič napětí a proudu — solár, baterie 24 V.", bus: "i2c", addrs: [0x40, 0x41, 0x44, 0x45], wires: W.i2c, notes: ["Měřený obvod vedeš přes svorky VIN+ a VIN−.", "Měří do 36 V. Počítá s bočníkem 0,1 Ω (R100 na modulu) — s R010 nastav korekci proudu 10."], metrics: { volt: { unit: "V", label: "Napětí", min: 0, max: 36, step: 0.01, def: 11.5, def2: 12.5 }, curr: { unit: "mA", label: "Proud", min: -800, max: 800, step: 1, def: 100, def2: 500 }, power: { unit: "mW", label: "Výkon", min: 0, max: 28800, step: 1, def: 1000, def2: 5000 } } },
   ina219: { name: "INA219 (proud a napětí)", what: "Měří napětí, proud a spotřebu — baterie, solár, čerpadlo.", bus: "i2c", addrs: [0x40, 0x41, 0x44, 0x45], wires: W.i2c, notes: ["Měřený obvod vedeš přes svorky VIN+ a VIN−.", "Měří do 26 V a ±3,2 A (bočník 0,1 Ω)."], metrics: { volt: { unit: "V", label: "Napětí", min: 0, max: 26, step: 0.01, def: 11.5, def2: 12.5 }, curr: { unit: "mA", label: "Proud", min: -3200, max: 3200, step: 1, def: 100, def2: 1000 }, power: { unit: "mW", label: "Výkon", min: 0, max: 83200, step: 1, def: 1000, def2: 5000 } } },
   ph: { name: "pH sonda (PH-4502C)", what: "Kyselost vody — akvárium, bazén, hydroponie.", bus: "analog", wires: [{ label: "V+", to: "5V", color: "#e5484d" }, { label: "G", to: "GND", color: "#3b3f46" }, { label: "Po", to: "pin", color: "#b57bff", note: "max 3,3 V — trimrem nastav Po" }], metrics: { value: { unit: "pH", label: "pH", min: 0, max: 14, step: 0.01, def: 7, def2: 7.5 } } },
@@ -1504,7 +1551,9 @@ export function specMetric(block) {
 }
 
 /** Zdroje, které jsou nové ve v3 — staré mají vlastní větve ve watchProfile. */
-export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec", "level", "do", "winddir", "ltr390", "ina226"]);
+export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec", "level", "do", "winddir", "ltr390", "ina226", "pzem", "pms5003", "ld2410", "max31855", "max31865"]);
+/** Čidla na sériové lince (pin = RX, pin2 = TX) a na programovém SPI (pin = SO, pin2 = SCK, pin3 = CS, pin4 = SDI). */
+export const UART_SPI = new Set(["pzem", "pms5003", "ld2410", "max31855", "max31865"]);
 
 /** Vzdálená karta ESP-NOW: „AA:BB:CC:DD:EE:FF/idKarty“. */
 export const REMOTE_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}\/[^\s\/]{1,16}$/;
@@ -2166,7 +2215,7 @@ export function pinRole(block) {
     if (source === "sht31" || source === "aht10" || source === "htu21" || source === "ds3231" || source === "bh1750" || source === "veml7700" || source === "vl53l0x" || source === "vl53l1x" || source === "as7341") return "i2c";
     if (source === "ph" || source === "tds" || source === "ntc") return "exclusive";
     if (source === "bme280" || source === "scd40" || source === "ina219" || source === "sht4x" || source === "ina226" || source === "ltr390") return "i2c";
-    if (source === "hx711" || source === "hcsr04" || source === "encoder") return "dual";
+    if (source === "hx711" || source === "hcsr04" || source === "encoder" || UART_SPI.has(source)) return "dual";
     if (source === "soil" || source === "mq" || source === "orp" || source === "ec" || source === "level" || source === "do" || source === "winddir" || source === "flow" || source === "counter") return "exclusive";
     return "none";
   }
@@ -2182,7 +2231,9 @@ export function isTempSource(block) {
   if (block.kind === "temperature") return true;
   if (block.kind !== "sensor" || block.metric === "hum") return false;
   if (block.source === "bme280" || block.source === "scd40" || block.source === "ble" || block.source === "espnow") return block.metric === "temp";
-  return block.source === "dht11" || block.source === "dht22" || block.source === "sht31" || block.source === "aht10" || block.source === "htu21" || block.source === "ntc";
+  if (block.source === "sht4x") return block.metric === "temp";
+  return block.source === "dht11" || block.source === "dht22" || block.source === "sht31" || block.source === "aht10" || block.source === "htu21" || block.source === "ntc" ||
+    block.source === "max31855" || block.source === "max31865";
 }
 
 export function isValueSource(block) {
