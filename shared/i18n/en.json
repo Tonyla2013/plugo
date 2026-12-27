@@ -2833,10 +2833,10 @@
  "\">Zrušit návrh (zpět na řádky)</button></div></div></div>": "\">Cancel layout (back to lines)</button></div></div></div>",
  "<h2>Celý návrh</h2><p class=\"muted\">Smaže všechny karty a automatizace najednou — třeba když chceš začít od nuly místo ukázky. Wi‑Fi a nastavení desky zůstanou. Vrátíš to tlačítkem ↶ nahoře.</p>": "<h2>Whole design</h2><p class=\"muted\">Deletes all cards and automations at once — for example when you want to start from scratch instead of the demo. Wi‑Fi and board settings stay. Undo it with the ↶ button at the top.</p>",
  ">Smazat všechny karty a automatizace</button></div>": ">Delete all cards and automations</button></div>",
- "<div class=\"banner\">Ukázka Plugo v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky.": "<div class=\"banner\">Plugo demo in the browser — add cards and automations. The design is saved only in your browser. Upload it to the board over USB in System → Upload to the board.",
  " <button type=\"button\" class=\"banner-btn\" data-act=\"clear-design\">Začít s prázdným návrhem</button>": " <button type=\"button\" class=\"banner-btn\" data-act=\"clear-design\">Start with an empty design</button>",
  "Návrh je už prázdný.": "The design is already empty.",
  "Smazat všechny karty a automatizace (": "Delete all cards and automations (",
  ")?\nWi‑Fi a nastavení desky zůstanou. Vrátíš to tlačítkem ↶.": ")?\nWi‑Fi and board settings stay. Undo it with the ↶ button.",
- "Návrh je prázdný — začni tlačítkem Přidat. ↶ vrátí původní.": "The design is empty — start with the Add button. ↶ brings the old one back."
+ "Návrh je prázdný — začni tlačítkem Přidat. ↶ vrátí původní.": "The design is empty — start with the Add button. ↶ brings the old one back.",
+ "<div class=\"banner\">Ukázka Plugo v prohlížeči — přidávej karty a automatizace. Návrh se ukládá jen u tebe v prohlížeči. Do desky ho nahraješ přes USB v části Systém → Nahrát do desky. <a href=\"https://github.com/Tonyla2013/plugo\" target=\"_blank\" rel=\"noopener\">Zdrojový kód na GitHubu</a>": "<div class=\"banner\">Plugo demo in the browser — add cards and automations. The design is saved only in your browser. Upload it to the board over USB in System → Upload to the board. <a href=\"https://github.com/Tonyla2013/plugo\" target=\"_blank\" rel=\"noopener\">Source code on GitHub</a>"
 }

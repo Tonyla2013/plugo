@@ -6,6 +6,18 @@
 
 👉 **Web, ukázka a nahrání do desky:** https://plugo.nomix.cz/
 
+![Přidat prvek — vyber, co chceš udělat](dokumentace/github/pridat.png)
+
+![Automatizace](dokumentace/github/automatizace.png)
+
+## Jak začít
+
+1. Otevři https://plugo.nomix.cz/ a vyzkoušej ukázku přímo v prohlížeči.
+2. Připoj desku ESP32 přes USB a v části **Systém → Nahrát do desky** do ní Plugo nahraj (Chrome nebo Edge).
+3. Deska vytvoří Wi‑Fi síť, přes ni ji připojíš k domácí Wi‑Fi — dál už vše nastavuješ v prohlížeči.
+
+Chyby a nápady piš do [Issues](https://github.com/Tonyla2013/plugo/issues). Když se ti Plugo líbí, dej mu ⭐.
+
 ## Co umí
 
 - karty pro čidla (teplota, vlhkost, světlo, vzdálenost, pH, TDS, …), relé, PWM, časy a rozvrhy
