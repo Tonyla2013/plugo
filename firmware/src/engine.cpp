@@ -1067,7 +1067,7 @@ static void applyAction(const Act &a) {
   if (target->manual && (pwm || target->kind == Kind::DigitalSchedule)) return;
   if (a.act == "own") return;
   if (a.act == "dose" && doser) {
-    float ml = a.doseMl > 0 ? a.doseMl : a.value;
+    float ml = a.doseMl > 0 ? a.doseMl : (a.value > 0 ? a.value : 0);
     doserRequest(target->id, ml);
     lv->output = true;
     lv->flags = (uint8_t)(lv->flags | HasOutput);

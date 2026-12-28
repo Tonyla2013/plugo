@@ -750,7 +750,6 @@ body.help-off .help-dot { display: none; }
   position: fixed; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(8, 8, 8, .68);
   outline: 3px solid #FFB547; transition: all .2s ease;
 }
-.help-toggle.on { outline: 2px solid #8AB4FF; }
 .explain { background: rgba(138, 180, 255, .08); border: 1px solid rgba(138, 180, 255, .3); border-radius: 14px; padding: 10px 12px; font-size: 14px; line-height: 1.45; }
 .explain b { color: #B5CCFF; }
 .wiring-box { background: #1A1A19; border: 1px solid #2E2E2C; border-radius: 14px; padding: 10px 12px; }
@@ -978,7 +977,6 @@ header > div:first-child { display: flex; align-items: center; gap: 22px; }
 .head-actions button.cur { color: #FFB547; box-shadow: inset 0 -2px 0 #FFB547; }
 .head-actions button[data-act="undo"], .head-actions button[data-act="redo"] { font-size: 18px; letter-spacing: 0; padding: 10px 4px; }
 .head-actions button:disabled { opacity: .6; }  /* ↶ ↷ bez historie byly skoro neviditelné */
-.head-actions .help-toggle.on { color: #8AB4FF; box-shadow: none; }
 button, select, input:not([type]), input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="time"] { border-radius: 3px; }
 button { background: #2A2A28; border-color: #2A2A28; font-weight: 600; }
 button:hover:not(:disabled) { background: #333331; }
@@ -2321,6 +2319,7 @@ function ruleActText(list) {
   return rows.map((a) => {
     if (isBoardRgbBlock(blockById(a.id))) return ruleName(a.id) + " · " + rgbActLine(a);
     if (isNotifyBlock(blockById(a.id))) return "pošli zprávu „" + ruleName(a.id) + "“";
+    if (motionActUi(blockById(a.id))) return ruleName(a.id) + " " + actValueText(a, true);
     if (a.act === "on") return ruleName(a.id) + " zapnout";
     if (a.act === "off") return ruleName(a.id) + " vypnout";
     if (a.act === "own") return ruleName(a.id) + " svoji úroveň";
@@ -2839,6 +2838,7 @@ function actNodeText(row) {
     return { title: ruleName(row.id), line: row.act === "off" ? "vypni" : "zapni" };
   }
   if (isNotifyBlock(blockById(row.id))) return { title: ruleName(row.id), line: "📱 pošli zprávu" };
+  if (motionActUi(blockById(row.id))) return { title: ruleName(row.id), line: actValueText(row, true) };
   const line = row.act === "on" ? "zapni" : row.act === "off" ? "vypni" : row.act === "own" ? "svoje" : (row.value + " %");
   return { title: ruleName(row.id), line: line };
 }
@@ -2890,7 +2890,7 @@ function ruleActBox(row) {
   }
   const line = isSwitchBlock(blockById(row.id))
     ? (row.act === "off" ? "= vypnuto" : "= zapnuto")
-    : row.act === "on" ? "= zapnuto" : row.act === "off" ? "= vypnuto" : row.act === "own" ? "= svoji úroveň" : "= " + row.value + " %";
+    : "= " + actValueText(row);
   return '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>" + esc(line) + "</span></div>";
 }
 function ruleStack(rows, box, glue) {
@@ -2904,10 +2904,7 @@ function ruleMathBits(rows, cond, join) {
   const sign = cond ? ruleJoinSign(join) : "∧";
   return list.map((row) => {
     if (!cond) {
-      if (row.act === "on") return ruleName(row.id) + " = zapnuto";
-      if (row.act === "off") return ruleName(row.id) + " = vypnuto";
-      if (row.act === "own") return ruleName(row.id) + " = svoji úroveň";
-      return ruleName(row.id) + " = " + row.value + " %";
+      return ruleName(row.id) + " = " + actValueText(row);
     }
     const name = (row.not ? "¬" : "") + ruleName(row.id);
     if (row.op === "on" || row.op === "off") return name + " " + ruleOpSign(row.op);
@@ -3177,14 +3174,51 @@ function condMenuHtml(n) {
   body += '<button type="button" class="danger" data-act="del-graph-node" data-nid="' + esc(n.id) + '">Smazat vstup</button>';
   return sheetWrap("cond", title, body, n.id);
 }
+/** Co „Tak“ umí u pohybu a zvuku a v jakých jednotkách. Hodnota v pravidle zůstává 0–100 % rozsahu
+ *  (motor −100…100) — jen servo se zadává a ukazuje ve stupních mezi jeho mezními úhly. */
+function motionActUi(t) {
+  if (!t) return null;
+  if (t.kind === "servo") {
+    const lo = Math.round(servoAngle(t, 0)), hi = Math.round(servoAngle(t, 100));
+    return {
+      labels: { pwm: "natoč na úhel", on: "natoč na " + hi + "°", off: "natoč na " + lo + "°", own: "nech, jak je" },
+      sec: "Úhel", field: "Úhel (°)", min: Math.min(lo, hi), max: Math.max(lo, hi),
+      toUi: (v) => Math.round(servoAngle(t, v)), fromUi: (x) => Math.round(servoPct(t, x) * 10) / 10,
+      text: (v) => Math.round(servoAngle(t, v)) + "°", on: "na " + hi + "°", off: "na " + lo + "°"
+    };
+  }
+  const pct = { min: 0, max: 100, toUi: (v) => Math.round(Number(v) || 0), fromUi: (x) => Number(x), text: (v) => Math.round(Number(v) || 0) + " %" };
+  if (t.kind === "cover") return Object.assign(pct, { labels: { pwm: "otevři na %", on: "otevři", off: "zavři", own: "nech, jak je" }, sec: "Poloha", field: "Otevřeno (%)", on: "otevřít", off: "zavřít" });
+  if (t.kind === "stepper") return Object.assign(pct, { labels: { pwm: "jeď na polohu %", on: "jeď na konec", off: "jeď na začátek", own: "nech, jak je" }, sec: "Poloha", field: "Poloha (% dráhy)", on: "na konec", off: "na začátek" });
+  if (t.kind === "motor") return Object.assign(pct, { min: -100, labels: { pwm: "nastav rychlost", on: "rozjeď naplno", off: "zastav", own: "nech, jak je" }, sec: "Rychlost", field: "Rychlost (%, minus = pozpátku)", text: (v) => Math.round(Number(v) || 0) + " %", on: "naplno", off: "stop" });
+  if (t.kind === "buzzer") return { labels: { on: "zahraj", off: "ticho" }, on: "zahraj", off: "ticho" };
+  return null;
+}
+/** Krátký popis akce („80°“, „otevřít“, „zapnout“…) podle druhu karty. */
+function actValueText(row, verb) {
+  const m = motionActUi(blockById(row.id));
+  if (m) {
+    if (row.act === "on") return m.on;
+    if (row.act === "off") return m.off;
+    if (row.act === "own") return "beze změny";
+    return m.text ? m.text(row.value) : row.value + " %";
+  }
+  if (row.act === "on") return verb ? "zapnout" : "zapnuto";
+  if (row.act === "off") return verb ? "vypnout" : "vypnuto";
+  if (row.act === "own") return "svoji úroveň";
+  return row.value + " %";
+}
 function actMenuHtml(n) {
   const mark = ' data-nid="' + esc(n.id) + '"';
   const target = blockById(n.cardId);
   const switchCard = isSwitchBlock(target);
   const doserCard = isDoserBlock(target);
   const notifyCard = isNotifyBlock(target);
+  const mUi = motionActUi(target);
   const actLabels = notifyCard
     ? { on: "📱 pošli zprávu" }
+    : mUi
+    ? mUi.labels
     : doserCard
     ? { dose: "nadávkuj ml", own: "nech být" }
     : switchCard
@@ -3192,12 +3226,13 @@ function actMenuHtml(n) {
       : { pwm: "nastav jas %", own: "nech na své úrovni", on: "zapni", off: "vypni" };
   let act = n.act || "on";
   if ((switchCard || notifyCard) && act !== "on" && act !== "off") act = "on";
+  if (mUi && !mUi.labels[act]) act = "on";
   if (notifyCard) act = "on";
   const rule = current();
   const conflicts = n.cardId ? cardDriveConflicts(n.cardId, rule && rule.id, n.id) : [];
   const title = n.cardId ? ruleName(n.cardId) : "Vyber, co ovládat";
   let body = '<div class="sheet-section"><span class="sec-label">1 · Co ovládat</span>' + ruleCardListHtml(n.cardId, true, n.id) + "</div>";
-  if (!config.blocks.some((b) => b.kind === "board_rgb")) {
+  if (!n.cardId && !config.blocks.some((b) => b.kind === "board_rgb")) {
     body += '<p class="muted">Signalní LED (WS2812) tu bude, až ji přidáš z katalogu <b>Signál</b>.</p>';
   }
   if (conflicts.length) {
@@ -3232,9 +3267,12 @@ function actMenuHtml(n) {
         '<button type="button" data-act="graph-set" data-nid="' + esc(n.id) + '" data-key="act" data-val="' + id + '" class="' + (act === id ? "on" : "") + '">' + actLabels[id] + "</button>"
       ).join("") + "</div></div>";
     if (notifyCard) body += '<p class="muted">Zpráva odejde ve chvíli, kdy podmínka <b>začne</b> platit. Dokud platí, další nechodí (a mezi zprávami je pauza nastavená na kartě zprávy).</p>';
-    if (!switchCard && !notifyCard && act === "pwm") {
-      body += '<div class="sheet-section"><span class="sec-label">3 · ' + (isMotionKind(target) ? "Poloha" : "Jas") + '</span><label>Procenta</label>' +
-        '<input type="number" data-field="graph-value"' + mark + ' min="' + motionMin(target) + '" max="100" step="1" value="' + esc(String(n.value ?? 50)) + '"></div>';
+    if (mUi && mUi.field && act === "pwm") {
+      body += '<div class="sheet-section"><span class="sec-label">3 · ' + mUi.sec + '</span><label>' + mUi.field +
+        '<input type="number" data-field="graph-value"' + mark + ' data-unit="' + (target.kind === "servo" ? "deg" : "pct") + '" min="' + mUi.min + '" max="' + mUi.max + '" step="1" value="' + mUi.toUi(n.value ?? 50) + '"></label></div>';
+    } else if (!switchCard && !notifyCard && !mUi && act === "pwm") {
+      body += '<div class="sheet-section"><span class="sec-label">3 · ' + "Jas" + "</span><label>" + "Procenta" +
+        '<input type="number" data-field="graph-value"' + mark + ' min="0" max="100" step="1" value="' + esc(String(n.value ?? 50)) + '"></label></div>';
     }
   }
   body += '<button type="button" class="danger" data-act="del-graph-node" data-nid="' + esc(n.id) + '">Smazat Tak</button>';
@@ -4639,6 +4677,7 @@ function systemHtml() {
   return healthHtml(false) + shareHtml() + '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Systém</h2><button type="button" data-act="dash">Plocha</button></div>' +
     "<p>Plocha běží v tomto prohlížeči. Křivky, termostat i spínače běží dál v desce, i když stránku zavřeš.</p>" +
     '<div class="muted" id="sys-meta"></div>' +
+    '<label class="inline"><input type="checkbox" data-field="help-on"' + (helpEnabled() ? " checked" : "") + "> " + "Ukazovat modré otazníky s nápovědou" + "</label>" +
     (DEMO ? '<h2>Nahrát do desky přes USB</h2><p class="muted">Připoj ESP32 kabelem a nahraj do ní Plugo i tenhle návrh (Wi‑Fi, prvky, automatizace) přímo z prohlížeče — nic se neinstaluje. Funguje v Chrome a Edge.</p>' +
       '<div class="actions"><button type="button" class="primary" data-act="usb-install">Nahrát do desky</button></div>' : "") +
     (HOST ? boardPickHtml() : "") +
@@ -4805,7 +4844,7 @@ function shell() {
     panelTabsHeader() +
     '<nav class="head-actions">' + navBtn("dash", "Přehled", "") + navBtn("kdyz", "Automatizace", ' data-tour="rules"') + navBtn("add", "Přidat", ' data-tour="add"') + navBtn("pins", "Zapojení", "") + navBtn("guide", "Návod", "") + navBtn("system", "Systém", "") +
     '<button type="button" data-act="undo" title="Vrátit poslední změnu (Ctrl+Z)"' + (undoStack.length ? "" : " disabled") + '>↶</button><button type="button" data-act="redo" title="Zopakovat (Ctrl+Y)"' + (redoStack.length ? "" : " disabled") + '>↷</button>' +
-    '<button type="button" class="help-toggle' + (helpEnabled() ? " on" : "") + '" data-act="help-toggle" data-tour="help" title="Zapnout / vypnout otazníky s vysvětlením">? Nápověda</button></nav></header><main>' +
+    "</nav></header><main>" +
     main + '</main><div id="toast"' + (ui.toast ? ' class="show"' : "") + ">" + esc(ui.toast) + "</div>";
 }
 // Překreslení vymění všechna pole za nová. Pole, do kterého se právě píše, znovu zaměříme
@@ -5084,6 +5123,11 @@ function onField(ev) {
   const el = ev.target;
   if (!el || !el.dataset || !el.dataset.field) return;
   const field = el.dataset.field;
+  if (field === "help-on") {
+    try { localStorage.setItem("espos-help", el.checked ? "on" : "off"); } catch (e) {}
+    applyHelpMode();
+    return;
+  }
   if (!config.wifi) config.wifi = { ssid: "", password: "", static: false, ip: "", gateway: "", mask: "255.255.255.0", dns: "" };
   if (field === "import-file") {
     const file = el.files && el.files[0];
@@ -5644,8 +5688,15 @@ function onField(ev) {
       n.rgbBlinkMs = Math.round(clamp(el.value, 100, 10000));
       normalizeRgbAct(n);
     } else if (field === "graph-value" || field === "graph-value2") {
-      let lo = n.kind === "act" ? 0 : -1000;
+      let lo = n.kind === "act" ? motionMin(blockById(n.cardId)) : -1000;
       let hi = n.kind === "act" ? 100 : 10000;
+      const tgt = n.kind === "act" ? blockById(n.cardId) : null;
+      if (field === "graph-value" && tgt && tgt.kind === "servo" && el.dataset.unit === "deg") {
+        n.value = clamp(servoPct(tgt, Number(el.value)), 0, 100);  // zadáno ve stupních, uloží se % rozsahu
+        syncLegacyFromGraph(block);
+        scheduleSave();
+        return;
+      }
       if (n.kind === "cond") {
         const p = watchProfile(blockById(n.cardId));
         if (p.mode === "number") { lo = p.min; hi = p.max; }
@@ -5941,14 +5992,6 @@ async function onClick(ev) {
     return;
   }
   const act = el.dataset.act;
-  if (act === "help-toggle") {
-    const on = !helpEnabled();
-    try { localStorage.setItem("espos-help", on ? "on" : "off"); } catch (e) {}
-    applyHelpMode();
-    render();
-    toast(on ? "Nápověda zapnuta — klepni na modrý otazník." : "Nápověda schovaná. Zapneš ji stejným tlačítkem.");
-    return;
-  }
   if (act === "tour") { tourStart(); return; }
   if (act === "discover") { runDiscover(); return; }
   if (act === "undo") { undo(); return; }
@@ -7543,7 +7586,6 @@ const HELP = {
   "app.add": { t: "Přidat", b: "<p>Tady přidáš na plochu novou věc: čidlo (teploměr, vlhkoměr…), světlo, zásuvku přes relé nebo displej.</p><p>Nebo zvolíš <b>recept</b> — hotové řešení, které přidá všechno potřebné najednou.</p>" },
   "app.guide": { t: "Návod", b: "<p>Podrobný návod k celé aplikaci. Najdeš tam i tlačítko, které znovu spustí <b>prohlídku</b> pro nováčky.</p>" },
   "app.system": { t: "Systém", b: "<p>Nastavení samotné desky: připojení k domácí Wi-Fi, čas, aktualizace, záloha a obnovení návrhu.</p>" },
-  "app.help": { t: "Nápověda zapnuta / vypnuta", b: "<p>Tímto tlačítkem schováš nebo ukážeš modré otazníky <span class=\"help-dot\" style=\"pointer-events:none\">?</span> po celé aplikaci.</p><p>Až se v aplikaci vyznáš, můžeš je vypnout, ať tě neruší.</p>" },
   "deck.day": { t: "Dnešek", b: "<p>Každý řádek je jedna věc, kterou deska spíná — od půlnoci (vlevo) do půlnoci (vpravo).</p><ul><li><b>Plné pruhy</b> = opravdu to běželo. Deska si to pamatuje 24 hodin (do restartu).</li><li><b>Světlé pruhy</b> = plán podle času (křivka světla, časový spínač) — co teprve přijde.</li><li>U světla je výška plochy jas v %.</li><li><b>Svislá čára</b> je teď.</li></ul><p>Tlačítka pod tím přepnou spínač, nebo otevřou nastavení.</p>" },
   "app.dash": { t: "Plocha", b: "<p>Plocha je tvoje „nástěnka“. Každá karta je jedna věc: teploměr, světlo, spínač…</p><ul><li>Kartu přesuneš <b>tažením za horní okraj</b>.</li><li>Velikost změníš <b>tažením za roh</b>.</li><li><b>Skrýt</b> kartu jen schová z plochy — v návrhu zůstane.</li></ul>" },
   "card.live": { t: "Živá hodnota", b: "<p>Číslo se obnovuje samo každou chvíli. Když je tu napsáno <b>„čidlo na desce“</b>, jsi v náhledu na počítači — skutečnou hodnotu uvidíš, až návrh nahraješ do desky.</p>" },
@@ -9756,7 +9798,6 @@ const TOUR = [
   { sel: '[data-tour="add"]', t: "Krok 1: Přidej věc", b: "<p>Tady přidáš čidlo, světlo nebo spínač. Nejjednodušší je zvolit <b>recept</b> — např. „Hlídat teplotu v akváriu“ — a aplikace přidá všechno sama a ukáže ti, jak to zapojit.</p>" },
   { sel: '[data-tour="rules"]', t: "Krok 2: Řekni, co má dělat", b: "<p>Automatizace je pravidlo ve tvaru věty: <b>Když</b> se něco stane, <b>tak</b> udělej tohle. Deska ho pak hlídá sama, ve dne v noci.</p>" },
   { sel: '[data-tour="board"]', t: "Plocha", b: "<p>Tady vidíš všechny své věci a jejich <b>živé hodnoty</b>. Kartu přesuneš tažením, zvětšíš tažením za roh.</p>" },
-  { sel: '[data-tour="help"]', t: "Modré otazníky", b: "<p>Kdekoli uvidíš <span class=\"help-dot\" style=\"pointer-events:none\">?</span>, klepni na něj a já ti danou věc vysvětlím. Tímhle tlačítkem je můžeš schovat.</p><p>Prohlídku spustíš znovu v <b>Návodu</b>. Hodně zdaru! 🚀</p>" }
 ];
 let tourIx = -1;
 function tourTarget(step) {

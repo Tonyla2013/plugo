@@ -378,8 +378,9 @@ static bool readActs(JsonVariant list, std::vector<Act> &out, const String &name
     a.id = cleanText(row["id"] | "", 16);
     a.act = cleanText(row["act"] | "pwm", 8);
     if (a.act != "pwm" && a.act != "on" && a.act != "off" && a.act != "own" && a.act != "rgb" && a.act != "dose") a.act = "pwm";
-    a.doseMl = clampRange(row["doseMl"] | a.value, 0, 5000);
-    a.value = clampRange(row["value"] | 0.0f, 0, 100);
+    // −100…100: záporná = DC motor pozpátku (světla a spínače si hodnotu ořežou samy na 0–100)
+    a.value = clampRange(row["value"] | 0.0f, -100, 100);
+    a.doseMl = clampRange(row["doseMl"] | (a.value > 0 ? a.value : 0.0f), 0, 5000);  // dřív se četlo před načtením value
     a.rgbR = (int)clampRange(row["r"] | 64.0f, 0, 255);
     a.rgbG = (int)clampRange(row["g"] | 128.0f, 0, 255);
     a.rgbB = (int)clampRange(row["b"] | 255.0f, 0, 255);
