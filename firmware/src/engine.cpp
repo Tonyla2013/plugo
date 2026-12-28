@@ -339,7 +339,7 @@ static void boardRgbIdleUnlessConfigured() {
 
 static bool boardRgbNeedsFastTick() {
   for (auto &b : gCfg.blocks) {
-    if (b.kind != Kind::BoardRgb) continue;
+    if (b.kind != Kind::BoardRgb && b.kind != Kind::PixelStrip) continue;  // animace pásku taky 25 Hz
     const String &fx = b.rgbEffect.length() ? b.rgbEffect : "solid";
     if (boardRgbEffectAnimated(fx)) return true;
   }
@@ -1042,7 +1042,8 @@ static void applyAction(const Act &a) {
     lv->rgbB = outB;
     lv->manual = true;
     lv->flags = (uint8_t)(lv->flags | HasRgb | HasManual);
-    writeBoardRgbStrip(*target, outR, outG, outB, target->rgbBrightness, !boardRgbEffectAnimated(fx));
+    // na pásek píše jen jeho vlastník — druhá RGB karta by přepsala jeho barvy
+    if (target->id == gStripOwner) writeBoardRgbStrip(*target, outR, outG, outB, target->rgbBrightness, !boardRgbEffectAnimated(fx));
     return;
   }
   bool pwm = target->kind == Kind::PwmCurve || target->kind == Kind::PwmMap;
@@ -1432,6 +1433,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     st->hasPrev = true;
     int target = (int)(gn.value > 0 ? gn.value : 5);
     if (target < 1) target = 1;
+    if (target > 255) target = 255;  // počítadlo je 8bitové — dřív při cíli > 255 nikdy nedopočítalo
     if (st->phase >= target) { st->phase = 0; return 1; }
     return 0;
   }
@@ -1450,7 +1452,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     if (!src || !lv) return -1;
     float reading = NAN;
     // vadné / odpojené čidlo = neznámá hodnota (dřív 0 °C → topení na hysterezi jelo pořád)
-    if ((src->kind == Kind::Temperature || src->kind == Kind::Sensor) && (lv->flags & HasTemp)) {
+    if ((src->kind == Kind::Temperature || src->kind == Kind::Sensor || src->kind == Kind::AnalogChannel) && (lv->flags & HasTemp)) {
       if (!lv->valid) return -1;
       reading = lv->temp;
     }
@@ -1462,7 +1464,8 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
       return (reading >= lo && reading <= hi) ? 1 : 0;
     }
     if (!st->q && reading <= gn.value) st->q = true;
-    if (st->q && reading >= (gn.value2 != 0 ? gn.value2 : gn.value + 1)) st->q = false;
+    // horní mez: value2, když je nad dolní (i 0 °C při dolní −5 °C); jinak dolní + 1
+    if (st->q && reading >= (gn.value2 > gn.value ? gn.value2 : gn.value + 1)) st->q = false;
     return st->q ? 1 : 0;
   }
   return gateLevel(n > 0 ? "and" : "and", bits, n);
@@ -1862,6 +1865,7 @@ void engineTick() {
   memset(pend, 0, sizeof(pend));
   memset(ruleWrote, 0, sizeof(ruleWrote));
   deferOut = true;
+  deferExpander = true;  // výstupy na PCF: zapsat jednou na konci kroku, jen když se změnily
   float simSeconds = now / 1000.0f;
   int sod = engineSecondOfDay();
   bool timeOk = sod >= 0;
@@ -2010,9 +2014,9 @@ void engineTick() {
       }
       lv.temp = temp;
       lv.valid = valid;
-      lv.output = thermos[ti].on;
+      lv.output = thermos[ti].on && !guardOff(b);  // při krmení / blokaci relé stojí — stav má odpovídat
       lv.flags = HasTemp | HasOutput;
-      writeDigOut(b, lv.output);
+      writeDigOut(b, thermos[ti].on);
     } else if (b.kind == Kind::Doser) {
       lv.output = false;
       lv.flags = HasOutput;
@@ -2055,6 +2059,8 @@ void engineTick() {
   guardTick(now);
   motionTick(now);
   buzzTick(now);
+  deferExpander = false;
+  expanderCommit();
   // v3: zprávy na mobil — po vyhodnocení automatizací
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::Notify) continue;

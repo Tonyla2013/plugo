@@ -22,7 +22,7 @@ void wsBegin() {
     String h = s >= 0 ? value.substring(s + 3) : value;
     int slash = h.indexOf('/');
     if (slash >= 0) h = h.substring(0, slash);
-    return value != "null" && webHostAllowed(h);
+    return value != "null" && webOriginAllowed(h);
   }, nullptr, 0);
   ws->begin();
   ws->onEvent([](uint8_t num, WStype_t type, uint8_t *payload, size_t length) {

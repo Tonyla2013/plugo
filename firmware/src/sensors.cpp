@@ -385,6 +385,7 @@ static void tryInits(bool force) {
   }
 }
 
+static bool resolveI2cFromBus(const Block &b, int &sda, int &scl);
 void sensorsRebind() {
   scanWants();
   v3ScanWants();
@@ -402,11 +403,18 @@ void sensorsRebind() {
   v3Rebind();
   bindDht();
   for (auto &b : gCfg.blocks) {
-    if ((b.kind == Kind::Sensor && sensorIsI2c(b.source)) || b.kind == Kind::Display || b.kind == Kind::I2cExpander) {
-      sdaPin = b.pin;
-      sclPin = b.pin2;
-      break;
-    }
+    // první prvek, který opravdu má I2C piny (karta sběrnice, čidlo, displej I2C, PCF, ADS1115);
+    // TM1637 a prvek bez pinů ho dřív „zabraly“ a všechna I2C zařízení zůstala mrtvá
+    bool i2c = b.kind == Kind::I2cBus || b.kind == Kind::Ads1115 || b.kind == Kind::I2cExpander ||
+               (b.kind == Kind::Sensor && sensorIsI2c(b.source)) || (b.kind == Kind::Display && (b.source == "ssd1306" || b.source == "lcd1602" || b.source == "lcd2004" || b.source.length() == 0));
+    if (!i2c) continue;
+    int sda, scl;
+    if (b.kind == Kind::I2cBus) { sda = b.pin; scl = b.pin2; }
+    else if (!resolveI2cFromBus(b, sda, scl)) continue;
+    if (sda < 0 || scl < 0) continue;
+    sdaPin = sda;
+    sclPin = scl;
+    break;
   }
   if (sdaPin >= 0 && sclPin >= 0) i2cRestore();
   tryInits(true);
@@ -999,7 +1007,15 @@ static bool readDs3231(int &sod) {
   if (Wire.requestFrom((uint8_t)0x68, (uint8_t)3) != 3) return false;
   uint8_t sec = bcd(Wire.read() & 0x7F);
   uint8_t min = bcd(Wire.read());
-  uint8_t hr = bcd(Wire.read() & 0x3F);
+  uint8_t hreg = Wire.read();
+  uint8_t hr;
+  if (hreg & 0x40) {  // 12h režim: bit 5 = odpoledne, hodiny 1–12
+    hr = bcd(hreg & 0x1F) % 12;
+    if (hreg & 0x20) hr += 12;
+  } else {
+    hr = bcd(hreg & 0x3F);
+  }
+  if (sec > 59 || min > 59 || hr > 23) return false;
   sod = hr * 3600 + min * 60 + sec;
   rtcOk = true;
   return true;
@@ -1007,7 +1023,18 @@ static bool readDs3231(int &sod) {
 
 bool sensorsRtcSecond(int &sod) {
   if (!wantRtc) return false;
-  return readDs3231(sod);
+  // čte se nejvýš 1× za 10 s (dřív při každém dotazu na čas — desítkykrát za vteřinu na I2C),
+  // mezi tím se dopočítá z millis(); během měření BH1750 se nečte
+  static int baseSod = -1;
+  static uint32_t baseMs = 0;
+  uint32_t now = millis();
+  if (baseSod < 0 || (now - baseMs >= 10000 && !sensorsI2cQuiet())) {
+    int s;
+    if (readDs3231(s)) { baseSod = s; baseMs = now; }
+    else if (baseSod < 0 || now - baseMs > 60000) { baseSod = -1; return false; }
+  }
+  sod = (int)((baseSod + (now - baseMs) / 1000) % 86400);
+  return true;
 }
 
 static bool readAht() {
@@ -1150,7 +1177,7 @@ static void muxSelect(const Block &mux, int ch) {
     pinMode(p, OUTPUT);
     digitalWrite(p, h ? HIGH : LOW);
   };
-  if (en >= 0) drive(en, !mux.invert);
+  if (en >= 0) drive(en, mux.invert);  // CD74HC4067: EN aktivní v LOW (dřív HIGH = čip vypnutý)
   drive(s0, (ch & 1) != 0);
   drive(s1, (ch & 2) != 0);
   drive(s2, (ch & 4) != 0);
@@ -1180,7 +1207,20 @@ bool sensorsAnalogRead(const Block &b, float &value, bool &valid) {
       i2cRestore();
     }
     uint8_t addr = (uint8_t)((int)hub->offset);
-    if (!ads1115Read(addr, b.channel, raw)) return false;
+    // Čte se nejvýš 2× za vteřinu a ne během měření BH1750 (dřív každých 100 ms → rušilo světlo)
+    struct AdsMem { String id; float raw; uint32_t at; bool ok; };
+    static AdsMem mem[8];
+    AdsMem *m = nullptr;
+    for (auto &x : mem) if (x.id == b.id) m = &x;
+    if (!m) for (auto &x : mem) if (!x.id.length()) { x.id = b.id; x.ok = false; m = &x; break; }
+    if (!m) { mem[0] = AdsMem{b.id, 0, 0, false}; m = &mem[0]; }
+    bool fresh = m->ok && (millis() - m->at < 500 || sensorsI2cQuiet());
+    if (!fresh) {
+      if (sensorsI2cQuiet()) return false;
+      if (!ads1115Read(addr, b.channel, raw)) { m->ok = false; return false; }
+      m->raw = raw; m->at = millis(); m->ok = true;
+    }
+    raw = m->raw;
   } else if (hub->kind == Kind::AnalogMux) {
     if (hub->pin < 0) return false;
     muxSelect(*hub, b.channel);

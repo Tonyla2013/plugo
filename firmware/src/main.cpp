@@ -67,6 +67,7 @@ void setup() {
   mqttBegin();
   // BLE provisioning po Wi‑Fi (NimBLE + SoftAP koexistence).
   bleProvBegin();
+  webReady();
   startWatchdog();
 }
 

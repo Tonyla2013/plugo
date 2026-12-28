@@ -105,8 +105,8 @@ static void onRecv(const uint8_t *, const uint8_t *data, int len) {
   copyStr(e.id, sizeof(e.id), p.id);
   copyStr(e.name, sizeof(e.name), p.name);
   copyStr(e.unit, sizeof(e.unit), p.unit);
-  e.value = p.value;
-  e.valid = p.valid;
+  e.value = isfinite(p.value) ? p.value : 0.0f;
+  e.valid = p.valid && isfinite(p.value);  // NaN od cizí desky = neplatné čidlo (termostat jinak zamrzne)
   e.onOff = p.isOnOff;
   e.lastMs = now;
   portEXIT_CRITICAL(&mux);

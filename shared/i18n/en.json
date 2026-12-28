@@ -3388,5 +3388,20 @@
  "Poloha": "Position",
  "Procenta": "Percent",
  "> Ukazovat modré otazníky s nápovědou</label>": "",
- "Ukazovat modré otazníky s nápovědou": "Show blue help question marks"
+ "Ukazovat modré otazníky s nápovědou": "Show blue help question marks",
+ "PIN má 4–8 číslic.": "The PIN has 4–8 digits.",
+ "Moc špatných pokusů o PIN — zkus to za ": "Too many wrong PIN attempts — try again in ",
+ "Počet LED ve stripu <span class=\"muted\">(deska má 1)</span>": "",
+ "Dávka": "Dose",
+ "Množství (ml)": "Amount (ml)",
+ "Soubor z náhledu obsahuje i hesla a tokeny (Wi‑Fi, MQTT, zprávy) — nikomu ho neposílej.": "A file from the preview also contains passwords and tokens (Wi‑Fi, MQTT, messages) — don't send it to anyone.",
+ "Hledání sítí potřebuje PIN — odemkni v Systému → Zámek PINem.": "Searching for networks needs the PIN — unlock it in System → PIN lock.",
+ "•••••• uložená v desce — vyplň jen při změně": "•••••• stored on the board — fill in only to change it",
+ "prázdné = všechny desky": "empty = all boards",
+ "https://…": "https://…",
+ "Špatný PIN. Zadej PIN desky:": "Wrong PIN. Enter the board PIN:",
+ "Moc špatných pokusů o PIN — chvíli počkej.": "Too many wrong PIN attempts — wait a moment.",
+ "Bez PINu sítě nevyhledám — napiš název ručně.": "Without the PIN I can't search for networks — type the name by hand.",
+ "Počet LED ve stripu": "Number of LEDs in the strip",
+ "(deska má 1)": "(the board has 1)"
 }

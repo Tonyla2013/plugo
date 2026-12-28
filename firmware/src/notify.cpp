@@ -67,6 +67,9 @@ static String jsonEscape(const String &s) {
     char c = s[i];
     if (c == '"' || c == '\\') { out += '\\'; out += c; }
     else if (c == '\n') out += "\\n";
+    else if (c == '\r') out += "\\r";
+    else if (c == '\t') out += "\\t";
+    else if ((unsigned char)c < 0x20) { char u[7]; snprintf(u, sizeof u, "\\u%04x", (unsigned char)c); out += u; }
     else out += c;
   }
   return out;
@@ -157,18 +160,18 @@ bool notifySendNow(const Block &b, const String &text) {
   job->title = b.name;
   job->text = text;
   job->code = m ? &m->lastCode : nullptr;
-  if (m) {
-    m->lastCode = 0;
-    m->sent++;
-    m->lastSentMs = millis();
-    m->everSent = true;
-  }
+  if (m) m->lastCode = 0;
   if (xTaskCreate(sendTask, "notify", 8192, job, 1, nullptr) != pdPASS) {
     delete job;
     portENTER_CRITICAL(&sendMux);
     sendRunning = sendRunning - 1;
     portEXIT_CRITICAL(&sendMux);
-    return false;
+    return false;  // nic neodešlo — bez pauzy mezi zprávami, příště se zkusí znovu
+  }
+  if (m) {
+    m->sent++;
+    m->lastSentMs = millis();
+    m->everSent = true;
   }
   return true;
 }

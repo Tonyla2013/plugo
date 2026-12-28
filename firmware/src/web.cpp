@@ -113,6 +113,19 @@ bool webHostAllowed(const String &hostHeader) {
   for (const char *e : localEnds) if (h.endsWith(e)) return true;
   return false;
 }
+/** Původ stránky pro WebSocket: jako u Host, ale číselná adresa jen soukromá / tento počítač —
+ *  cizí web na veřejné IP (http://203.0.113.5/) se k desce připojit nesmí. */
+bool webOriginAllowed(const String &origin) {
+  String h = hostOnly(origin);
+  if (h.length() == 0) return false;
+  bool ip = true;
+  for (size_t i = 0; i < h.length(); i++) if (!isdigit((unsigned char)h[i]) && h[i] != '.') { ip = false; break; }
+  if (!ip) return webHostAllowed(h);
+  IPAddress a;
+  if (!a.fromString(h)) return false;
+  if (a == WiFi.localIP() || a == WiFi.softAPIP()) return true;
+  return a[0] == 10 || a[0] == 127 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31) || (a[0] == 192 && a[1] == 168) || (a[0] == 169 && a[1] == 254);
+}
 static bool requestAllowed() {
   if (!hostAllowed(server.hostHeader())) return false;
   if (server.method() == HTTP_GET) return true;
@@ -162,6 +175,22 @@ static String tokens[6];
 static uint8_t tokenNext = 0;
 static uint8_t pinFails = 0;
 static uint32_t pinLockUntil = 0;
+// Počet špatných PINů přežije i restart (watchdog, pád) — jinak by šlo desku shodit a počítadlo vynulovat.
+RTC_NOINIT_ATTR static uint32_t rtcPinMagic;
+RTC_NOINIT_ATTR static uint32_t rtcPinFails;
+static constexpr uint32_t kPinMagic = 0x504C5047;  // "PLPG"
+static uint32_t pinWaitFor(uint8_t fails) {
+  if (fails < 5) return 0;
+  uint32_t wait = 30000UL << (fails - 5 > 5 ? 5 : fails - 5);
+  return wait > 900000UL ? 900000UL : wait;
+}
+static void pinFailsSave() { rtcPinFails = pinFails; rtcPinMagic = kPinMagic; }
+static void pinFailsRestore() {
+  if (rtcPinMagic != kPinMagic || rtcPinFails > 250) { pinFails = 0; pinFailsSave(); return; }
+  pinFails = (uint8_t)rtcPinFails;
+  uint32_t wait = pinWaitFor(pinFails);
+  if (wait) { pinLockUntil = millis() + wait; if (!pinLockUntil) pinLockUntil = 1; }
+}
 static uint32_t pinWaitSec() {
   if (!pinLockUntil) return 0;
   int32_t left = (int32_t)(pinLockUntil - millis());
@@ -177,11 +206,10 @@ static bool pinCheck(const String &pin) {
   if (pinWaitSec()) return false;
   String salt = gCfg.pinHash.substring(0, gCfg.pinHash.indexOf(':'));
   bool stretched = gCfg.pinHash.indexOf(":k:") > 0;
-  if (sameText(stretched ? pinHashFor(salt, pin) : legacyPinHash(salt, pin), gCfg.pinHash)) { pinFails = 0; pinLockUntil = 0; return true; }
-  pinFails++;
-  if (pinFails >= 5) {
-    uint32_t wait = 30000UL << (pinFails - 5 > 5 ? 5 : pinFails - 5);
-    if (wait > 900000UL) wait = 900000UL;
+  if (sameText(stretched ? pinHashFor(salt, pin) : legacyPinHash(salt, pin), gCfg.pinHash)) { pinFails = 0; pinLockUntil = 0; pinFailsSave(); return true; }
+  if (pinFails < 250) pinFails++;
+  pinFailsSave();
+  if (uint32_t wait = pinWaitFor(pinFails)) {
     pinLockUntil = millis() + wait;
     if (!pinLockUntil) pinLockUntil = 1;
   }
@@ -222,26 +250,25 @@ static void sendForbidden() {
   sendJson(403, L("{\"ok\":false,\"error\":\"Požadavek z cizí stránky — deska ho odmítla.\"}", "{\"ok\":false,\"error\":\"Request from another site — the board refused it.\"}"));
 }
 /** Obal obsluhy: nejdřív kontrola, kdo se ptá. */
+// PIN, tokeny i deník sdílí web s automatikou — kontrola PINu proto až pod zámkem.
+static void runLocked(void (*fn)(), bool needAuth) {
+  stateLock();
+  lockedByWeb = true;
+  if (needAuth && !authOk()) sendNeedPin();
+  else fn();
+  lockedByWeb = false;
+  stateUnlock();
+}
 static std::function<void()> guarded(void (*fn)()) {
   return [fn]() {
     if (!requestAllowed()) { sendForbidden(); return; }
-    if (server.method() != HTTP_GET && !authOk()) { sendNeedPin(); return; }
-    stateLock();
-    lockedByWeb = true;
-    fn();
-    lockedByWeb = false;
-    stateUnlock();
+    runLocked(fn, server.method() != HTTP_GET);
   };
 }
 static std::function<void()> guardedAuth(void (*fn)()) {
   return [fn]() {
     if (!requestAllowed()) { sendForbidden(); return; }
-    if (!authOk()) { sendNeedPin(); return; }
-    stateLock();
-    lockedByWeb = true;
-    fn();
-    lockedByWeb = false;
-    stateUnlock();
+    runLocked(fn, true);
   };
 }
 static bool otaRefused = false;
@@ -328,9 +355,25 @@ static void handleConfigPost() {
     JsonDocument filter, f;
     filter["wifi"]["apPassClear"] = true;
     filter["apPassClear"] = true;
-    if (!deserializeJson(f, body, DeserializationOption::Filter(filter)) &&
-        ((f["wifi"]["apPassClear"] | false) || (f["apPassClear"] | false)))
+    filter["espnow"]["groupSet"] = true;
+    filter["blocks"][0]["id"] = true;
+    filter["blocks"][0]["targetSet"] = true;
+    bool fok = !deserializeJson(f, body, DeserializationOption::Filter(filter));
+    if (fok && ((f["wifi"]["apPassClear"] | false) || (f["apPassClear"] | false)))
       next.apPass = "";
+    // Skupinu ESP-NOW a adresu webhooku stránka bez PINu nedostává — „…Set“ a prázdné = beze změny.
+    if (fok && next.espnowGroup.length() == 0 && (f["espnow"]["groupSet"] | false)) next.espnowGroup = gCfg.espnowGroup;
+    if (fok) {
+      for (JsonObject fb : f["blocks"].as<JsonArray>()) {
+        if (!(fb["targetSet"] | false)) continue;
+        String id = fb["id"] | "";
+        for (auto &nb : next.blocks) {
+          if (nb.id != id || nb.kind != Kind::Notify || nb.nTarget.length()) continue;
+          for (auto &ob : gCfg.blocks)
+            if (ob.id == nb.id && ob.kind == Kind::Notify && ob.source == nb.source) { nb.nTarget = ob.nTarget; break; }
+        }
+      }
+    }
   }
   if (next.mqttPass.length() == 0 && next.mqttUser == gCfg.mqttUser && next.mqttHost == gCfg.mqttHost) next.mqttPass = gCfg.mqttPass;
   // token Telegramu stránka nedostává — prázdný u stejné karty = beze změny
@@ -398,7 +441,10 @@ static void csvRow(uint32_t t, float v, void *c) {
   x->buf += val;
   x->buf += "\r\n";
   if (x->buf.length() > 1400) {
+    // Pomalý klient nesmí držet zámek stavu (automatika, watchdog) — posílá se bez něj.
+    if (lockedByWeb) stateUnlock();
     server.sendContent(x->buf);
+    if (lockedByWeb) stateLock();
     x->buf = "";
   }
 }
@@ -411,7 +457,9 @@ static void handleLogCsv() {
   for (size_t i = 0; i < safe.length(); i++) if (!isalnum((unsigned char)safe[i])) safe[i] = (char)95;
   server.sendHeader("Content-Disposition", "attachment; filename=\"zaznam-" + safe + ".csv\"");
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  if (lockedByWeb) stateUnlock();
   server.send(200, "text/csv; charset=utf-8", "");
+  if (lockedByWeb) stateLock();
   CsvCtx ctx;
   String head = b->name;  // Excel: =,+,-,@ na začátku = vzorec; ; a konce řádků rozbijí sloupce
   head.replace(";", ",");
@@ -421,8 +469,10 @@ static void handleLogCsv() {
   if (head.length() && strchr("=+-@\t", head[0])) head = "'" + head;
   ctx.buf = String("\xEF\xBB\xBF") + L("čas;", "time;") + head + "\r\n";
   datalogEach(id, csvRow, &ctx);
+  if (lockedByWeb) stateUnlock();
   if (ctx.buf.length()) server.sendContent(ctx.buf);
   server.sendContent("");
+  if (lockedByWeb) stateLock();
 }
 static void handleLogClear() {
   bool ok = datalogClear(server.arg("id"));
@@ -500,7 +550,8 @@ static void handleTime() {
 static void handleWifi() {
   JsonDocument doc;
   String err;
-  if (readBody(doc, err)) {
+  if (!readBody(doc, err)) { sendJson(400, "{\"ok\":false,\"error\":\"" + err + "\"}"); return; }  // dřív „ok“ i na nesmysl
+  {
     String oldSsid = gCfg.ssid;
     if (!doc["ssid"].isNull()) gCfg.ssid = doc["ssid"].as<String>().substring(0, 32);
     if (!doc["password"].isNull()) {
@@ -676,9 +727,12 @@ static void handleReboot() {
 static void handleReset() {
   cancelSave();
   LittleFS.remove("/config.json");
-  sendJson(200, "{\"ok\":true}");
+  // odpověď bez puštění zámku — jinak by ukládání v hlavní smyčce stihlo návrh zapsat znovu
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
   delay(200);
   datalogFlushAll();
+  LittleFS.remove("/config.json");
   ESP.restart();
 }
 
@@ -701,11 +755,14 @@ static void handleOtaUpload() {
   HTTPUpload &up = server.upload();
   if (up.status == UPLOAD_FILE_START) {
     otaStarted = true;
+    stateLock();  // PIN a tokeny sdílí s automatikou
     otaRefused = !requestAllowed() || !authOk();
+    stateUnlock();
   }
   if (otaRefused) return;  // nahrání z cizí stránky se nezapíše
   if (up.status == UPLOAD_FILE_ABORTED) {
     Update.abort();  // přerušené nahrání — nic nepřepnout
+    otaStarted = false;
     Serial.println("OTA preruseno");
     return;
   }
@@ -724,6 +781,7 @@ static void handleOtaUpload() {
 
 static void webTask(void *);
 void webBegin() {
+  pinFailsRestore();
   dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
   dnsServer.setTTL(0);
   dnsServer.start(53, "*", WiFi.softAPIP());
@@ -761,30 +819,39 @@ void webBegin() {
     // PIN a původ se ověřily už na začátku nahrávání (handleOtaUpload) — podruhé by se špatný PIN počítal 2×
     bool started = otaStarted, refused = otaRefused;
     otaStarted = false;
+    otaRefused = false;
     if (!requestAllowed()) { sendForbidden(); return; }
     if (refused) { sendNeedPin(); return; }
+    // příznaky mohou zbýt z přerušeného nahrávání — tento požadavek musí mít oprávnění sám
+    // (správný PIN/token se tu nepočítá jako další pokus; špatný se dřív odmítl už na začátku)
     if (!started) {  // prázdný požadavek bez souboru dřív vrátil „OK“ a restartoval desku
       sendJson(400, L("{\"ok\":false,\"error\":\"Chybí soubor firmwaru.\"}", "{\"ok\":false,\"error\":\"The firmware file is missing.\"}"));
       return;
     }
-    stateLock();
-    handleOtaDone();
-    stateUnlock();
+    runLocked([]() {
+      if (!authOk()) { Update.abort(); sendNeedPin(); return; }
+      handleOtaDone();
+    }, false);
   }, handleOtaUpload);
   server.on("/api/logout", HTTP_POST, []() {  // „Zamknout tenhle prohlížeč“ zruší i token v desce
     if (!requestAllowed()) { sendForbidden(); return; }
-    String t = server.header("X-Plugo-Token");
-    for (String &k : tokens) if (k.length() && t.length() == 32 && sameText(k, t)) k = "";
-    sendJson(200, "{\"ok\":true}");
+    runLocked([]() {
+      String t = server.header("X-Plugo-Token");
+      for (String &k : tokens) if (k.length() && t.length() == 32 && sameText(k, t)) k = "";
+      sendJson(200, "{\"ok\":true}");
+    }, false);
   });
   server.on("/api/login", HTTP_POST, []() {
     if (!requestAllowed()) { sendForbidden(); return; }
-    JsonDocument doc;
-    String err;
-    String pin = readBody(doc, err) ? String(doc["pin"] | "") : String();
-    if (!pinOn()) { sendJson(200, "{\"ok\":true,\"token\":\"\"}"); return; }
-    if (!pinCheck(pin)) { sendNeedPin(); return; }
-    sendJson(200, String("{\"ok\":true,\"token\":\"") + newToken() + "\"}");
+    runLocked([]() {
+      JsonDocument doc;
+      String err;
+      String pin = readBody(doc, err) ? String(doc["pin"] | "") : String();
+      if (!pinOn()) { sendJson(200, "{\"ok\":true,\"token\":\"\"}"); return; }
+      if (pin.length() == 0) { sendJson(400, L("{\"ok\":false,\"error\":\"Zadej PIN.\"}", "{\"ok\":false,\"error\":\"Enter the PIN.\"}")); return; }
+      if (!pinCheck(pin)) { sendNeedPin(); return; }
+      sendJson(200, String("{\"ok\":true,\"token\":\"") + newToken() + "\"}");
+    }, false);
   });
   server.on("/api/pin", HTTP_POST, guarded([]() {
     JsonDocument doc;
@@ -800,6 +867,7 @@ void webBegin() {
     for (String &k : tokens) k = "";  // starý PIN → všichni se přihlásí znovu
     pinFails = 0;  // nový PIN = čisté počítadlo špatných pokusů
     pinLockUntil = 0;
+    pinFailsSave();
     if (pin.length()) {
       String salt = randomHex(8);
       gCfg.pinHash = pinHashFor(salt, pin);
@@ -827,8 +895,11 @@ void webBegin() {
   });
   server.begin();
   if (!gLock) gLock = xSemaphoreCreateRecursiveMutex();
+  stateLock();  // web čeká, než setup() dokončí start (čidla, automatika, MQTT) — pustí ho webReady()
   xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, 1, nullptr, ARDUINO_RUNNING_CORE);
 }
+
+void webReady() { stateUnlock(); }
 
 /** Web ve vlastním vlákně: pomalý nebo zaseklý prohlížeč už nezdrží automatiku (dřív 3 spojení = >30 s stání). */
 static void webTask(void *) {

@@ -3,6 +3,8 @@
 #include <Wire.h>
 #include <vector>
 
+#include "sensors.h"
+
 struct ExpBind {
   String id;
   uint8_t addr;
@@ -11,6 +13,8 @@ struct ExpBind {
   bool is8575;
   uint16_t mask;
   uint16_t shadow;
+  uint16_t sent;   // co je v čipu — zapisuje se jen změna (dřív 10×/s, relé cvakalo)
+  bool sentOk;
 };
 
 static std::vector<ExpBind> binds;
@@ -55,24 +59,34 @@ void expanderRebind() {
     e.addr = i2cAddr(b);
     e.sda = b.pin;
     e.scl = b.pin2;
+    if (b.busId.length()) {  // karta „I2C sběrnice“ nese SDA/SCL
+      for (auto &bus : gCfg.blocks)
+        if (bus.id == b.busId && bus.kind == Kind::I2cBus) { e.sda = bus.pin; e.scl = bus.pin2; }
+    }
     e.is8575 = b.source == "pcf8575";
     e.mask = e.is8575 ? 0xFFFF : 0x00FF;
     e.shadow = e.mask;
+    e.sent = e.mask;
+    e.sentOk = false;
+    if (e.sda < 0 || e.scl < 0) continue;
     binds.push_back(e);
-    ensureWire(e.sda, e.scl);
-    Wire.beginTransmission(e.addr);
-    if (e.is8575) {
-      Wire.write((uint8_t)(e.shadow & 0xFF));
-      Wire.write((uint8_t)((e.shadow >> 8) & 0xFF));
+    ExpBind &nb = binds.back();
+    ensureWire(nb.sda, nb.scl);
+    Wire.beginTransmission(nb.addr);
+    if (nb.is8575) {
+      Wire.write((uint8_t)(nb.shadow & 0xFF));
+      Wire.write((uint8_t)((nb.shadow >> 8) & 0xFF));
     } else {
-      Wire.write((uint8_t)e.shadow);
+      Wire.write((uint8_t)nb.shadow);
     }
-    Wire.endTransmission();
+    nb.sentOk = Wire.endTransmission() == 0;
     Serial.printf("PCF %s 0x%02X\n", e.is8575 ? "8575" : "8574", e.addr);
   }
 }
 
 static void flush(ExpBind &e) {
+  if (e.sentOk && e.shadow == e.sent) return;  // beze změny — sběrnice zůstane volná
+  if (sensorsI2cQuiet()) return;               // BH1750 právě měří — zapíše se za chvíli (expanderCommit)
   ensureWire(e.sda, e.scl);
   Wire.beginTransmission(e.addr);
   if (e.is8575) {
@@ -81,7 +95,12 @@ static void flush(ExpBind &e) {
   } else {
     Wire.write((uint8_t)e.shadow);
   }
-  Wire.endTransmission();
+  e.sentOk = Wire.endTransmission() == 0;
+  if (e.sentOk) e.sent = e.shadow;
+}
+
+void expanderCommit() {
+  for (auto &e : binds) flush(e);
 }
 
 void expanderWrite(const Block &exp, int channel, bool logicalOn, bool activeLow) {
@@ -95,8 +114,10 @@ void expanderWrite(const Block &exp, int channel, bool logicalOn, bool activeLow
   bool level = logicalOn ^ activeLow;
   if (level) e->shadow &= (uint16_t)~bit;
   else e->shadow |= bit;
-  flush(*e);
+  if (!deferExpander) flush(*e);
 }
+
+bool deferExpander = false;
 
 bool expanderRead(const Block &exp, int channel) {
   ExpBind *e = bindOf(exp.id);

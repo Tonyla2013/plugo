@@ -78,7 +78,7 @@ export const MAX_CONFIG_BYTES = 65536;
 export function fmtBytes(n) {
   if (n < 1024) return n + " B";
   if (n < 1024 * 1024) return Math.round(n / 1024) + " kB";
-  return (Math.round(n / 1024 / 1024 * 10) / 10).toString().replace(".", ",") + " MB";
+  return (Math.round(n / 1024 / 1024 * 10) / 10).toString().replace(".", decSep()) + " MB";
 }
 export function logEveryText(sec) {
   sec = Number(sec);
@@ -387,6 +387,10 @@ export function buzzSounding(b, m, t) {
 }
 export function isMotionKind(block) { return !!block && MOTION_KINDS.has(block.kind); }
 /** Servo: % → úhel ve stupních (mezi mezními úhly). */
+/** Desetinný oddělovač podle jazyka stránky (EN tečka, CZ čárka). */
+export function decSep() {
+  try { return typeof LANG !== "undefined" && LANG === "en" ? "." : ","; } catch (e) { return ","; }
+}
 export function servoAngle(block, pct) {
   const lo = Number(block.angleMin != null ? block.angleMin : 0);
   const hi = Number(block.angleMax != null ? block.angleMax : 180);
@@ -2598,9 +2602,9 @@ export function validate(config) {
     const role = pinRole(b);
     if (role !== "none") {
       const pin = Number(b.pin);
-      const pinOk = b.kind === "board_rgb" ? currentBoard().rgb.includes(pin) : USABLE.includes(pin);
+      const pinOk = b.kind === "board_rgb" ? currentBoard().rgb.includes(pin) : USABLE.includes(pin) || (b.kind === "pixel_strip" && currentBoard().rgb.includes(pin));
       if (!pinOk) return "GPIO " + b.pin + " u „" + b.name + "“ na desce " + currentBoard().name + " nelze použít. Volné jsou GPIO " + pinListText(USABLE) + ".";
-      if (b.kind !== "board_rgb") {
+      if (b.kind !== "board_rgb" && !(b.kind === "pixel_strip" && currentBoard().rgb.includes(pin))) {
         if (pinInputOnly(pin) && !pinMayBeInputOnly(b, 1)) return "GPIO " + pin + " umí jen vstup — „" + b.name + "“ potřebuje pin, který umí i výstup.";
         if ((role === "dual" || role === "i2c") && pinInputOnly(b.pin2) && !pinMayBeInputOnly(b, 2)) return "GPIO " + b.pin2 + " umí jen vstup — u „" + b.name + "“ nejde.";
         if (pinNeedsAnalog(b) && !pinAnalog(pin)) return "„" + b.name + "“ měří napětí — na desce " + currentBoard().name + " to jde jen na " + analogPinsText() + ".";
@@ -2862,7 +2866,7 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
         out[b.id] = { output: until > (Number(simSeconds) || 0), pulse: true };
       } else out[b.id] = { output: !!b.on };
     } else if (b.kind === "digital_schedule") {
-      const auto = scheduleOn(b.windows || [], Math.floor(minute), 127);
+      const auto = scheduleOn(b.windows || [], Math.floor(minute), b.weekdays != null ? b.weekdays : 127, new Date());
       out[b.id] = { output: b.manual ? !!b.on : auto, manual: !!b.manual };
     } else if (b.kind === "schedule") {
       const auto = scheduleOn(b.windows || [], Math.floor(minute), b.weekdays, new Date());
@@ -3188,7 +3192,7 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
   if (join === "window" || join === "hyst") {
     const src = config.blocks.find((b) => b.id === g.cardId);
     const n = blockReading(src, out[g.cardId]);
-    if (n == null) return null;
+    if (n == null) { if (join === "hyst") st.q = false; return null; }  // výpadek čidla: jako deska — neplatí
     const lo = Number(g.value);
     const hi = Number(g.value2);
     if (join === "window") {
@@ -3197,7 +3201,7 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
       return n >= min && n <= max;
     }
     const onBelow = lo;
-    const offAbove = hi || (lo + 1);
+    const offAbove = hi > lo ? hi : lo + 1;
     if (st.q === undefined) st.q = false;
     if (!st.q && n <= onBelow) st.q = true;
     if (st.q && n >= offAbove) st.q = false;
@@ -3239,10 +3243,11 @@ function evalSmartGate(join, bits, g, rule, memory, nowSec, secondOfDay, config,
 
 function blockReading(block, live) {
   if (!block || !live) return null;
-  if (block.kind === "temperature" || block.kind === "sensor") {
+  if (block.kind === "temperature" || block.kind === "sensor" || block.kind === "analog_channel") {
     if (!live.valid || live.temp == null) return null;
     return Number(live.temp);
   }
+  if (isMotionKind(block)) return live.out != null ? Number(live.out) : live.target != null ? Number(live.target) : null;  // poloha / rychlost
   if (block.kind === "board_rgb") {
     const c = scaleBoardRgb(block);
     return (c.r + c.g + c.b) / 3;
@@ -3326,7 +3331,7 @@ function applyRgbAction(act, target, out) {
 function applyAction(act, blocks, out) {
   const target = blocks.find((b) => b.id === act.id);
   if (!target) return;
-  if (target.kind === "board_rgb") {
+  if (target.kind === "board_rgb" || target.kind === "pixel_strip") {  // náhled: i LED pásek
     if (act.act === "own") return;
     applyRgbAction(act, target, out);
     return;
@@ -3563,7 +3568,7 @@ export const SENTENCE_TYPES = [
 /** Délka v sekundách → „30 s“, „2 min“, „1,5 h“ (pro věty). */
 export function fmtDur(sec) {
   const v = Number(sec) || 0;
-  const r = (n) => (Math.round(n * 10) / 10).toString().replace(".", ",");
+  const r = (n) => (Math.round(n * 10) / 10).toString().replace(".", decSep());
   if (v >= 3600 && v % 360 === 0) return r(v / 3600) + " h";
   if (v >= 60 && v % 6 === 0) return r(v / 60) + " min";
   return r(v) + " s";
@@ -3704,7 +3709,7 @@ export function sentenceToGraph(s) {
 function fmtNum(n) {
   const v = Number(n);
   if (!Number.isFinite(v)) return "?";
-  return (Math.round(v * 10) / 10).toString().replace(".", ",");
+  return (Math.round(v * 10) / 10).toString().replace(".", decSep());
 }
 
 /** Lidská věta z věty-dat (pro kartu a náhled). */
@@ -4374,8 +4379,10 @@ export function shareableConfig(cfg) {
   delete c.wifi;
   delete c.mqtt;
   delete c.bakeId;
+  delete c.security;  // otisk PINu
+  if (c.espnow) { c.espnow.group = ""; delete c.espnow.groupSet; c.espnow.share = false; }
   for (const b of c.blocks || []) {
-    if (b.kind === "notify") { b.target = ""; b.token = ""; }
+    if (b.kind === "notify") { b.target = ""; b.token = ""; delete b.targetSet; delete b.tokenSet; }
   }
   return c;
 }
@@ -4389,10 +4396,19 @@ export function importConfig(current, incoming) {
   if (current.wifi) next.wifi = JSON.parse(JSON.stringify(current.wifi)); else delete next.wifi;
   if (current.mqtt) next.mqtt = JSON.parse(JSON.stringify(current.mqtt)); else delete next.mqtt;
   if (current.bakeId) next.bakeId = current.bakeId;
+  if (current.security) next.security = JSON.parse(JSON.stringify(current.security)); else delete next.security;
+  if (current.espnow && next.espnow && !next.espnow.group && (current.espnow.group || current.espnow.groupSet)) {
+    next.espnow.group = current.espnow.group || "";
+    if (current.espnow.groupSet) next.espnow.groupSet = true;
+  }
   for (const b of next.blocks) {
     if (b.kind !== "notify") continue;
     const mine = (current.blocks || []).find((x) => x.id === b.id && x.kind === "notify");
-    if (mine && !b.target) { b.target = mine.target; b.token = mine.token; b.service = mine.service; }
+    if (mine && !b.target) {
+      b.target = mine.target; b.token = mine.token; b.service = mine.service;
+      if (mine.targetSet) b.targetSet = true; else delete b.targetSet;
+      if (mine.tokenSet) b.tokenSet = true; else delete b.tokenSet;
+    }
   }
   const err = validate(next);
   if (err) return { config: null, error: "Návrh nejde použít: " + err };

@@ -352,7 +352,7 @@ bool bleSensorsGet(const String &addr, BleReading &out) {
 String bleSensorsJson() {
   discoverUntil = (millis() + kDiscoverMs) | 1;
   bleSensorsLoop();
-  Dev copy[kMaxDev];
+  static Dev (&copy)[kMaxDev] = *new Dev[1][kMaxDev]();  // ~1,3 kB na haldě, ne na zásobníku webu
   portENTER_CRITICAL(&devLock);
   memcpy(copy, devs, sizeof(devs));
   portEXIT_CRITICAL(&devLock);

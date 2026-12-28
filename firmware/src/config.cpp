@@ -171,6 +171,7 @@ static bool needsAnalog(const Block &b) {
 }
 
 static float clampRange(float v, float lo, float hi) {
+  if (!isfinite(v)) return lo < 0 && hi > 0 ? 0.0f : lo;  // „NaN“/nekonečno z JSONu nesmí projít
   if (v < lo) return lo;
   if (v > hi) return hi;
   return v;
@@ -291,8 +292,9 @@ static PinUse pinUse(const Block &b) {
     return PinUse::None;
   }
   if (b.kind == Kind::BoardRgb) return PinUse::Exclusive;
-  if (b.kind == Kind::Display && b.source != "tm1637") return PinUse::I2c;
-  if (b.kind == Kind::Display && b.source == "tm1637") return PinUse::Exclusive;
+  // jen OLED a LCD s převodníkem jsou na I2C; TM1637, ST7735 (SPI) a paralelní LCD mají vlastní piny
+  if (b.kind == Kind::Display && (b.source == "ssd1306" || b.source == "lcd1602" || b.source == "lcd2004" || b.source.length() == 0)) return PinUse::I2c;
+  if (b.kind == Kind::Display) return PinUse::Exclusive;
   if (b.kind == Kind::Temperature) return b.source == "ds18b20" ? PinUse::Exclusive : PinUse::None;
   if (b.kind == Kind::Sensor) {
     if (b.source == "dht11" || b.source == "dht22") return PinUse::SharedDht;
@@ -312,6 +314,8 @@ static int ownExtraPins(const Block &b, int *out) {
     return n;
   }
   if (b.kind == Kind::Cover || b.kind == Kind::Motor || b.kind == Kind::Stepper) out[n++] = b.pin2;
+  // displej mimo I2C a sběrnice SPI: druhý pin je vlastní (dřív se nehlídal proti kolizím)
+  if ((b.kind == Kind::Display || b.kind == Kind::SpiBus) && pinUse(b) == PinUse::Exclusive && b.pin2 >= 0) out[n++] = b.pin2;
   if (b.kind == Kind::Sensor && b.source == "encoder" && b.pin3 >= 0) out[n++] = b.pin3;
   if (b.kind == Kind::Sensor && (b.source == "max31855" || b.source == "max31865")) {
     if (b.pin3 >= 0) out[n++] = b.pin3;
@@ -832,7 +836,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pixelCount = (int)clampRange(item["pixelCount"] | 8.0f, 1, 64);
       b.pixelIndex = (int)clampRange(item["pixelIndex"] | 0.0f, 0, (float)(b.pixelCount - 1));
       b.rgbAll = item["rgbAll"] | false;
-      const char *ord = item["pixelOrder"] | "grb";
+      const char *ord = item["pixelOrder"] | (item["metric"] | "grb");  // stránka posílá „metric“
       b.metric = (!strcmp(ord, "rgb")) ? "rgb" : "grb";
     }
     if (b.kind == Kind::I2cBus) {
@@ -1024,7 +1028,10 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pin2 = -1;
     } else {
       b.pin = item["pin"] | -1;
-      b.pin2 = (use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source)) || b.kind == Kind::Cover || b.kind == Kind::Motor || b.kind == Kind::Stepper) ? (item["pin2"] | -1) : -1;
+      // druhý pin: I2C (SCL), dvoupinová čidla, pohony, displeje (TM1637 DIO, ST7735 DC, LCD) a SPI (MOSI)
+      bool two = use == PinUse::I2c || (b.kind == Kind::Sensor && sensorIsDual(b.source)) || b.kind == Kind::Cover || b.kind == Kind::Motor ||
+                 b.kind == Kind::Stepper || b.kind == Kind::Display || b.kind == Kind::SpiBus;
+      b.pin2 = two ? (b.kind == Kind::SpiBus ? (item["pin2"] | item["mosi"] | -1) : (item["pin2"] | -1)) : -1;
       if (b.kind == Kind::Sensor && sensorIsDual(b.source) && (b.pin2 < 0 || b.pin2 == b.pin)) {
         err = L("„", "“") + b.name + L("“ potřebuje dva různé piny.", "” needs two different pins.");
         return false;
@@ -1055,7 +1062,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   std::vector<String> dropIds;
   bool converted = false;
   for (auto &b : next.blocks) {
-    if (b.pin != kBoardPin) continue;
+    if (kBoardPin < 0 || b.pin != kBoardPin) continue;  // ESP32 bez RGB LED: -1 = jen „pin nevybrán“
     if (b.kind != Kind::PwmCurve && b.kind != Kind::PwmMap) continue;
     if (haveRgb) {
       dropIds.push_back(b.id);
@@ -1115,7 +1122,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     }
     PinUse use = pinUse(b);
     if (use == PinUse::None) continue;
-    if (!pinOk(b.pin)) {
+    if (!pinOk(b.pin) && !(b.kind == Kind::PixelStrip && boardRgbPinOk(b.pin))) {  // pásek smí i na LED desky
       err = "GPIO " + String(b.pin) + L(" u „", " in “") + b.name + L("“ na desce ", "” on the board ") + boardChipName() + L(" nelze použít. Volné jsou: ", " can't be used. Free ones are: ") + boardPinsText() + ".";
       return false;
     }
@@ -1205,7 +1212,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         if (o.id != b.id && ou != PinUse::None) {
           hit = o.pin == p || (ou == PinUse::I2c && o.pin2 == p) || (o.kind == Kind::Sensor && sensorIsDual(o.source) && o.pin2 == p);
         }
-        int ox[4];
+        int ox[6];
         int on = ownExtraPins(o, ox);
         for (int j = 0; j < on && !hit; j++) if (ox[j] == p && (o.id != b.id || j != i)) hit = true;
         if (!hit) continue;
@@ -1408,7 +1415,10 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
     }
   }
   en["name"] = cfg.espnowName;
-  en["group"] = cfg.espnowGroup;
+  // skupina ESP-NOW = sdílené tajemství desek; bez PINu ji čtenář nedostane
+  bool hideGroup = hideSecrets && cfg.espnowGroup.length();
+  en["group"] = hideGroup ? String() : cfg.espnowGroup;
+  if (hideGroup) en["groupSet"] = true;
   JsonArray blocks = doc["blocks"].to<JsonArray>();
   for (auto &b : cfg.blocks) {
     JsonObject o = blocks.add<JsonObject>();
@@ -1462,7 +1472,7 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
       o["pixelIndex"] = b.pixelIndex;
       o["rgbAll"] = b.rgbAll;
       o["manual"] = true;
-      if (b.kind == Kind::PixelStrip) o["pixelOrder"] = b.metric == "rgb" ? "rgb" : "grb";
+      if (b.kind == Kind::PixelStrip) { o["pixelOrder"] = b.metric == "rgb" ? "rgb" : "grb"; o["metric"] = o["pixelOrder"]; }
     }
     if (b.busId.length()) o["busId"] = b.busId;
     if (b.kind == Kind::Schedule) {
@@ -1481,7 +1491,7 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
       if (b.source.length() && b.source != "sim") o["source"] = b.source;
     }
     if (b.kind == Kind::Ads1115) {
-      o["i2cAddr"] = (int)b.offset;
+      o["offset"] = (int)b.offset;  // stránka čte „offset“ (dřív „i2cAddr“ → po načtení prázdné pole)
       o["pin2"] = b.pin2;
     }
     if (b.kind == Kind::AnalogMux) {
@@ -1553,7 +1563,10 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
     if ((b.kind == Kind::Temperature || b.kind == Kind::Sensor) && b.place.length()) o["place"] = b.place;
     if (b.kind == Kind::Notify) {
       o["service"] = b.source;
-      o["target"] = b.nTarget;
+      // adresa webhooku nese tajný klíč (Discord, Slack, Home Assistant) — stránka ji nedostane
+      bool hideTarget = hideSecrets && b.source == "webhook" && b.nTarget.length();
+      o["target"] = hideTarget ? String() : b.nTarget;
+      if (hideTarget) o["targetSet"] = true;
       // token bota Telegramu je tajný — stránka (i bez PINu) ho nedostane, jen že je uložený
       bool hideTok = hideSecrets && b.source == "telegram" && b.nToken.length();
       o["token"] = hideTok ? String() : b.nToken;
@@ -1595,7 +1608,7 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
     }
     if (b.kind == Kind::I2cExpander) {
       o["source"] = b.source;
-      o["i2cAddr"] = (int)b.offset;
+      o["offset"] = (int)b.offset;  // stránka čte „offset“ (dřív „i2cAddr“ → po načtení prázdné pole)
       o["pin2"] = b.pin2;
     }
     if (b.kind == Kind::Doser) {

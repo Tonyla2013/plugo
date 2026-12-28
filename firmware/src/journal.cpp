@@ -1,4 +1,5 @@
 #include "journal.h"
+#include "web.h"
 
 #include <LittleFS.h>
 #include <time.h>
@@ -51,8 +52,10 @@ void journalInit() {
 }
 
 void journalPush(const char *type, const char *msg) {
+  stateLock();  // píše web i automatika (zámek je rekurzivní)
   pushOne(type, msg);
   dirty = true;
+  stateUnlock();
 }
 
 void journalWriteJson(JsonArray arr, int maxItems) {

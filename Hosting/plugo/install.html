@@ -34,6 +34,7 @@
   label.check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
   label.check input { margin-top: 4px; accent-color: #FFB547; }
   details.why { margin-top: 4px; }
+  details.why-out { margin: -6px 0 10px 34px; }  /* pod volbou „Víc místa“, mimo label — klik už ji nepřepne */
   details.why summary { cursor: pointer; color: #FFB547; font-size: 14px; }
   details.why p { margin: 6px 0 0; }
   button { font: inherit; font-weight: 600; color: #E8E6E1; background: #2A2A28; border: 1px solid #2A2A28; border-radius: 3px; padding: 10px 16px; min-height: 44px; cursor: pointer; }
@@ -98,8 +99,8 @@
     <h2>Možnosti</h2>
     <label class="check"><input type="checkbox" id="opt-fw" checked><span><b>Nahrát firmware Plugo</b><br><span class="muted">Vypni, pokud deska už Plugo má a chceš jen poslat nový návrh.</span></span></label>
     <label class="check"><input type="checkbox" id="opt-erase" checked><span><b>Smazat celou paměť desky</b><br><span class="muted">Doporučeno při první instalaci. Smaže i uložené záznamy čidel.</span></span></label>
-    <label class="check"><input type="checkbox" id="opt-noota"><span><b>Víc místa — bez zálohy programu</b><br><span class="muted" id="noota-text">Úložiště pro záznamy čidel dostane i místo, které je jinak vyhrazené pro aktualizace přes Wi‑Fi. Nový firmware pak nahraješ jen kabelem, tady na této stránce.</span>
-      <details class="why"><summary>Proč jsou v desce dva programy?</summary><p class="muted">Při aktualizaci přes Wi‑Fi nejde přepsat program, který zrovna běží — deska z něj čte instrukce, a kdyby vypadl proud nebo Wi‑Fi uprostřed, nezbylo by nic, co by se dalo spustit. Proto se nová verze nahraje do druhého místa, zkontroluje se a teprve pak deska přepne; když se něco pokazí, naběhne dál ta stará. Když nahráváš jen kabelem (jako tady), druhé místo zůstává prázdné.</p></details></span></label>
+    <label class="check"><input type="checkbox" id="opt-noota"><span><b>Víc místa — bez zálohy programu</b><br><span class="muted" id="noota-text">Úložiště pro záznamy čidel dostane i místo, které je jinak vyhrazené pro aktualizace přes Wi‑Fi. Nový firmware pak nahraješ jen kabelem, tady na této stránce.</span></span></label>
+      <details class="why why-out"><summary>Proč jsou v desce dva programy?</summary><p class="muted">Při aktualizaci přes Wi‑Fi nejde přepsat program, který zrovna běží — deska z něj čte instrukce, a kdyby vypadl proud nebo Wi‑Fi uprostřed, nezbylo by nic, co by se dalo spustit. Proto se nová verze nahraje do druhého místa, zkontroluje se a teprve pak deska přepne; když se něco pokazí, naběhne dál ta stará. Když nahráváš jen kabelem (jako tady), druhé místo zůstává prázdné.</p></details>
     <label class="check" id="ble-row"><input type="checkbox" id="opt-ble"><span><b>S Bluetooth (ESP32‑C3)</b><br><span class="muted">Firmware s Bluetooth teploměry. Na deskách se 4 MB se vejde jen jako jeden velký program: bez aktualizací přes Wi‑Fi, úložiště 1,4 MB. Při přechodu se deska celá smaže. ESP32‑S3 Bluetooth umí vždy; ESP32‑S2 ho nemá a na klasickém ESP32 se firmware s Bluetooth zatím nevejde.</span></span></label>
     <label class="check"><input type="checkbox" id="opt-cfg" checked><span><b>Nahrát můj návrh</b><br><span class="muted">Bez něj deska naběhne s výchozím návrhem a vlastní Wi‑Fi sítí.</span></span></label>
     <div class="row" style="margin-top:12px">
@@ -206,12 +207,12 @@ function setStorage(val) {
 }
 $("opt-ble").onchange = () => {
   const on = $("opt-ble").checked;
-  if (on) { $("opt-fw").checked = true; $("opt-noota").checked = false; }
+  if (on) { $("opt-fw").checked = true; $("opt-noota").checked = false; $("opt-erase").disabled = false; }
   setStorage(on ? "ble" : $("opt-noota").checked ? "noota" : "");
 };
 $("opt-noota").onchange = () => {
   const on = $("opt-noota").checked;
-  if (on) { $("opt-fw").checked = true; $("opt-ble").checked = false; }  // rozdělení paměti se mění jen s firmwarem
+  if (on) { $("opt-fw").checked = true; $("opt-ble").checked = false; $("opt-erase").disabled = false; }  // rozdělení paměti se mění jen s firmwarem
   if (config) {
     if (on) config.storage = "noota"; else delete config.storage;
     if (configSource === BROWSER_SOURCE) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch (e) {} }

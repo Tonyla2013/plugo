@@ -11,6 +11,11 @@ struct DoseJob {
   uint32_t startMs;  // od kdy čerpadlo běží
   uint32_t runMs;    // jak dlouho má běžet (odečet millis() přežije přetečení po ~49 dnech)
   bool active;
+  // kam čerpadlo zapnula — po změně návrhu (smazaná karta, jiný pin) ho musí jít vypnout
+  int pin = -1;
+  bool activeLow = false;
+  String expId;
+  int ch = 0;
 };
 
 struct DoseLog {
@@ -73,23 +78,25 @@ static void pushLog(const String &id, float ml) {
   }
 }
 
-static void writeOut(const Block &b, bool on) {
-  if (b.expanderId.length()) {
-    const Block *exp = nullptr;
-    for (auto &x : gCfg.blocks) {
-      if (x.id == b.expanderId && x.kind == Kind::I2cExpander) exp = &x;
-    }
-    if (exp) expanderWrite(*exp, b.channel >= 0 ? b.channel : 0, on, b.activeLow);
+static void writeRaw(int pin, bool activeLow, const String &expId, int ch, bool on) {
+  if (expId.length()) {
+    for (auto &x : gCfg.blocks)
+      if (x.id == expId && x.kind == Kind::I2cExpander) { expanderWrite(x, ch >= 0 ? ch : 0, on, activeLow); return; }
     return;
   }
-  if (b.pin >= 0) {
-    pinMode(b.pin, OUTPUT);
-    int level = (on ^ b.activeLow) ? HIGH : LOW;
-    digitalWrite(b.pin, level);
-  }
+  if (pin >= 0) outPinInit(pin, (on ^ activeLow) ? HIGH : LOW);  // úroveň dřív než výstup — bez zákmitu
+}
+static void writeOut(const Block &b, bool on) {
+  writeRaw(b.pin, b.activeLow, b.expanderId, b.channel, on);
+}
+static void jobOff(DoseJob &j) {
+  if (j.active) writeRaw(j.pin, j.activeLow, j.expId, j.ch, false);
+  j = DoseJob();
 }
 
 void doserBegin() {
+  // čerpadla po startu vypnutá (i aktivní LOW) — jinak by do prvního zápisu mohla běžet
+  for (auto &b : gCfg.blocks) if (b.kind == Kind::Doser) writeOut(b, false);
   if (!LittleFS.begin(true)) return;
   if (!LittleFS.exists("/dose.json")) return;
   File f = LittleFS.open("/dose.json", "r");
@@ -107,7 +114,20 @@ void doserBegin() {
 }
 
 void doserRebind() {
-  for (int i = 0; i < 4; i++) jobs[i] = {};
+  // Uložený návrh: dávka, jejíž čerpadlo zůstalo stejné, běží dál; jinak se čerpadlo VYPNE
+  // (dřív se dávka jen zapomněla a čerpadlo mohlo běžet, dokud nevyčerpalo nádrž).
+  for (int i = 0; i < 4; i++) {
+    if (!jobs[i].active) { jobs[i] = DoseJob(); continue; }
+    const Block *b = findDoser(jobs[i].id);
+    bool same = b && b->pin == jobs[i].pin && b->activeLow == jobs[i].activeLow && b->expanderId == jobs[i].expId && b->channel == jobs[i].ch;
+    if (!same) jobOff(jobs[i]);
+  }
+  for (auto &b : gCfg.blocks) {
+    if (b.kind != Kind::Doser) continue;
+    bool running = false;
+    for (int i = 0; i < 4; i++) if (jobs[i].active && jobs[i].id == b.id) running = true;
+    if (!running) writeOut(b, false);
+  }
 }
 
 bool doserRequest(const String &id, float ml) {
@@ -131,6 +151,10 @@ bool doserRequest(const String &id, float ml) {
   jobs[slot].active = true;
   jobs[slot].startMs = millis();
   jobs[slot].runMs = (uint32_t)(ml / rate * 1000.0f);
+  jobs[slot].pin = b->pin;
+  jobs[slot].activeLow = b->activeLow;
+  jobs[slot].expId = b->expanderId;
+  jobs[slot].ch = b->channel;
   writeOut(*b, true);
   *used += ml;
   pushLog(id, ml);
@@ -143,12 +167,11 @@ void doserTick(uint32_t now) {
     if (!jobs[i].active) continue;
     const Block *b = findDoser(jobs[i].id);
     if (!b) {
-      jobs[i].active = false;
+      jobOff(jobs[i]);
       continue;
     }
     if (now - jobs[i].startMs >= jobs[i].runMs) {
-      writeOut(*b, false);
-      jobs[i].active = false;
+      jobOff(jobs[i]);
     } else {
       writeOut(*b, true);
     }

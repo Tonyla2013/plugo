@@ -720,7 +720,12 @@ static void v3Rebind() {
 
 static void v3PollShared() {
   pollUarts();
-  if (wantBme) bmeValid = readBme();
+  if (wantBme) {
+    bmeValid = readBme();
+    static uint8_t bmeFails = 0;  // po výpadku (odpojený kabel, restart čidla) ho znovu najít a nastavit
+    bmeFails = bmeValid ? 0 : (bmeFails < 255 ? bmeFails + 1 : 255);
+    if (bmeOk && bmeFails >= 3) { bmeOk = false; bmeFails = 0; }
+  }
   if (wantScd) readScd();
   if (wantSht4) {
     sht4Valid = readSht4();

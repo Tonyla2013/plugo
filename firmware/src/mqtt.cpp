@@ -11,6 +11,7 @@
 #include "engine.h"
 #include "net.h"
 #include "sensors.h"
+#include "web.h"
 
 static WiFiClient wifiClient;
 static PubSubClient mqtt(wifiClient);
@@ -173,7 +174,9 @@ static void onMessage(char *topicName, byte *payload, unsigned int len) {
       requestSave();
     } else if ((b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap)) {
       if (sub == "bri") {
-        b.manualValue = constrain(val.toFloat(), 0.0f, 100.0f);
+        float bri = val.toFloat();
+        if (!isfinite(bri)) return;
+        b.manualValue = constrain(bri, 0.0f, 100.0f);
       } else if (val.equalsIgnoreCase("OFF")) {
         b.manualValue = 0;
       } else if (val.equalsIgnoreCase("ON")) {
@@ -200,7 +203,12 @@ void mqttBegin() {
   mqttOnConfig();
 }
 
+static volatile bool connecting = false;
+static bool cfgPending = false;
+static String serverHost;  // PubSubClient si drží jen ukazatel — kopie nesmí zmizet s přepsaným gCfg
+
 void mqttOnConfig() {
+  if (connecting) { cfgPending = true; return; }  // právě se připojuje (bez zámku) — použije se potom
   discoverySent = false;
   // jiný server, účet nebo předpona témat → odpojit, ať se znovu přihlásí a odebírá správná témata
   static String prev;
@@ -208,7 +216,8 @@ void mqttOnConfig() {
   if (prev.length() && now != prev && mqtt.connected()) mqtt.disconnect();
   prev = now;
   if (!gCfg.mqttEnabled || !gCfg.mqttHost.length()) return;
-  mqtt.setServer(gCfg.mqttHost.c_str(), gCfg.mqttPort > 0 ? gCfg.mqttPort : 1883);
+  serverHost = gCfg.mqttHost;
+  mqtt.setServer(serverHost.c_str(), gCfg.mqttPort > 0 ? gCfg.mqttPort : 1883);
 }
 
 void mqttLoop() {
@@ -216,13 +225,27 @@ void mqttLoop() {
   if (!netConnected()) return;
   if (!mqtt.connected()) {
     // nepokoušet se při každém průchodu — connect() čeká na odpověď a brzdil by web i automatiku
-    static uint32_t lastTry = 0;
-    if (lastTry && millis() - lastTry < 10000) return;
-    lastTry = millis();
+    static uint32_t lastTry = 0, waitMs = 10000;
+    if (lastTry && millis() - lastTry < waitMs) return;
     String clientId = topic("bridge");
-    bool ok = gCfg.mqttUser.length()
-                  ? mqtt.connect(clientId.c_str(), gCfg.mqttUser.c_str(), gCfg.mqttPass.c_str())
-                  : mqtt.connect(clientId.c_str());
+    String user = gCfg.mqttUser, pass = gCfg.mqttPass;
+    mqtt.setSocketTimeout(4);
+    wifiClient.setTimeout(4000);
+    // Připojení (DNS, TCP) může trvat i desítky sekund u nedostupného serveru — zámek stavu se
+    // mezitím pustí, ať web i automatika běží dál (a jde MQTT vypnout).
+    connecting = true;
+    stateUnlock();
+    bool ok = user.length() ? mqtt.connect(clientId.c_str(), user.c_str(), pass.c_str()) : mqtt.connect(clientId.c_str());
+    stateLock();
+    connecting = false;
+    lastTry = millis();
+    waitMs = ok ? 10000 : (waitMs < 60000 ? waitMs * 2 : 60000);  // nedostupný server: zkoušet čím dál řidčeji
+    if (cfgPending) {
+      cfgPending = false;
+      mqttOnConfig();
+      if (!gCfg.mqttEnabled || !gCfg.mqttHost.length()) { if (mqtt.connected()) mqtt.disconnect(); return; }
+      if (ok && mqtt.connected()) { mqtt.disconnect(); waitMs = 10000; lastTry = 0; return; }  // nastavení se změnilo — přihlásit znovu
+    }
     if (ok) {
       Serial.println("MQTT OK");
       mqtt.subscribe(topic("set/#").c_str());  // bez odběru příkazy z HA nikdy nedorazily
