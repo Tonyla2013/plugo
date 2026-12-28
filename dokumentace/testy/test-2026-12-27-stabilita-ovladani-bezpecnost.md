@@ -65,3 +65,13 @@ Ověřeno v kódu a opraveno:
 Ověřeno, že **už neplatí**: duplicitní podmínka v `evalTimedGate` (v kódu jen jednou), ořezávání pravých okrajů karet (na 1440 i 1024 px nic nepřetéká — staré snímky).
 
 Ponecháno: krátké čekání čidel AHT/HTU/SHT (20–80 ms) — web už běží zvlášť, týká se jen automatiky; staré snímky v `dokumentace/` s názvem ESP OS; README a binárky v GitHub Releases.
+
+## Třetí kolo — audit (Antigravity), 28. 12. 2026
+
+Opraveno ve třech skupinách, každá ověřená na desce ESP32-S3 (návrh 12 karet beze změny, 120 souběžných požadavků bez chyby, WebSocket a změny z cizího webu odmítnuté, prázdný OTA bez pádu).
+
+1. **Bezpečnost a pády** (b1c4e7c): topení s vadným čidlem, XSS v polích a grafu, PIN 4000× SHA‑256 + odhlášení, sken jen s PINem, OTA (prázdný POST shazoval desku), atomický zápis návrhu, síť desky se sama neotevře, host jen z tohoto počítače.
+2. **Ovládání, čidla, časovače** (ddd97a4): zákmity výstupů 10 Hz, rolety/serva po startu, krokový motor (směr, EN), aktivní‑LOW relé, přetečení `millis()` (časovače, motory, BLE/ESP‑NOW), ovladače ADS1115/HTU21D/NTC/BME280, LED pásek + RGB, ESP‑NOW souběh, limit zpráv, ntfy s diakritikou, portál s PINem, install.html.
+3. **Stránka a angličtina**: tažení grafu skupiny světel, editor automatizací nabízí pásky/bzučák/serva/rolety/motory, připomínky údržby vidět vždy, EN lite bez češtiny, mobil (navigace, hlavička, tlačítka 44 px), návrat nahoru při přepnutí pohledu, tlačítka „cvaknout“/„zkusit“, „+ vstup“ nepadá přes blok, bez vnořených tlačítek, hláška nad panely, fokus, smazání karty uklidí odkazy, WebSocket se znovu připojí, ukládání po sobě, chyby desky se ukážou, import nepřepíše Wi‑Fi, čísla podle jazyka.
+
+Nechané na později: analogový kanál (stránka mluví o ADC, deska počítá ve voltech — změna by zasáhla hotové návrhy); položky 24–27 z auditu (párování pravidel s AND, MAX31865, zpětný chod DC motoru v pravidlech, víc pH čidel, rychlost krokáče, DS3231) — každá potřebuje vlastní ověření na hardwaru.

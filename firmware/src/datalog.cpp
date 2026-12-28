@@ -101,7 +101,7 @@ void datalogRebind() {
   LittleFS.mkdir(kDir);
   // 1) připrav řady pro všechna čidla se záznamem
   bool used[kSlots] = {false};
-  static LogSer next[kSlots];  // ~3 kB — ne na zásobníku (volá se z ukládání návrhu)
+  static LogSer (&next)[kSlots] = *new LogSer[1][kSlots]();  // ~3 kB — ne na zásobníku (ukládání návrhu) ani ve statické RAM (S2)
   for (auto &x : next) x = LogSer();
   int k = 0;
   for (auto &b : gCfg.blocks) {

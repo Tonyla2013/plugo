@@ -2518,6 +2518,8 @@ export function validate(config) {
   let bus = null;
   for (const b of config.blocks) {
     if (!b.id || ids.has(b.id)) return "Duplicitní nebo prázdný prvek.";
+    // jen písmena, číslice, _ a - (stránka id vkládá do výběrů CSS — uvozovka nebo ] by ji shodila)
+    if (!/^[A-Za-z0-9_-]{1,16}$/.test(String(b.id))) return "Prvek „" + (b.name || b.id) + "“ má neplatné označení.";
     ids.add(b.id);
     if (!b.name || !String(b.name).trim()) return "Prvek nemá název.";
     if (!kinds.has(b.kind)) return "Neznámý typ prvku.";
@@ -4121,7 +4123,7 @@ export function applyRecipe(config, recipe, answers, newId) {
   const mkId = newId || recipeId;
   const before = JSON.stringify(config.blocks);
   const plan = recipePlan(recipe, answers);
-  const refs = {};
+  const refs = Object.create(null);
   const added = [];
   const reused = [];
   const fail = (error) => { config.blocks = JSON.parse(before); return { error, added: [], rules: [], reused: [] }; };
@@ -4597,7 +4599,7 @@ export function aiApply(config, plan, helpers) {
   const lines = [];
   const warn = (t) => lines.push("⚠️ " + t);
   const added = [];
-  const refs = {};
+  const refs = Object.create(null);  // odkaz „constructor“ by jinak vrátil funkci
   const ids = new Set(cfg.blocks.map((b) => b.id));
   const resolve = (x) => refs[x] || (ids.has(x) ? x : "");
   let order = cfg.blocks.reduce((m, b) => Math.max(m, Number(b.order) || 0), 0);

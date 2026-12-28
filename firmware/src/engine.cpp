@@ -665,7 +665,7 @@ struct PendOut {
   float pct;
   int fadeMs, fadeStep, fadeStepMs;
 };
-static PendOut pend[64];
+static PendOut (&pend)[64] = *new PendOut[1][64]();  // na haldě — ESP32-S2 má málo statické RAM
 
 static void writePwm(int pin, float percent, bool invert, int fadeMs, int fadeStep = 0, int fadeStepMs = 0) {
   if (pin < 0 || pin > 63) return;

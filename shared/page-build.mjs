@@ -95,7 +95,7 @@ function shortText(jsString, lang) {
     const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
     text = end > 60 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, "") + "…";
   }
-  return "<p>" + text + "</p><p class='muted'>Podrobně s obrázky: <a href='" + WEB_URL + "' target='_blank' rel='noopener'>plugo.nomix.cz</a></p>";
+  return "<p>" + text + "</p><p class='muted'>" + (MORE[lang] || MORE.cs) + ": <a href='" + WEB_URL + (lang === "cs" ? "" : lang + "/") + "' target='_blank' rel='noopener'>plugo.nomix.cz</a></p>";
 }
 function shortenBodies(block, lang) {
   // řádky typu  "klíč": { t: "…", b: "…" },   nebo  { sel: '…', t: "…", b: "…" },

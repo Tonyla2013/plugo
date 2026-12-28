@@ -50,7 +50,7 @@ def write_page():
         if LANG != "cs":
             raise SystemExit("Anglicky firmware potrebuje Node.js (preklad stranky)")
         variant = "full"
-        page = html.replace("/*__LOGIC__*/", strip_export(logic), 1).replace("__ESP_OS_MODE__", "device", 1).replace("__PLUGO_LANG__", "cs", 1)
+        page = html.replace("/*__LOGIC__*/", strip_export(logic), 1).replace("__ESP_OS_MODE__", "device", 1).replace("__PLUGO_LANG__", "cs", 1).replace("__ESP_OS_VARIANT__", "full", 1)
     if ")HTML" in page:
         raise SystemExit("HTML obsahuje oddelovac )HTML")
     # v3.2: stránka jde do desky zkomprimovaná (gzip, ~160 kB místo ~600 kB),

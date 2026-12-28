@@ -86,7 +86,7 @@ async function loadNets() {
     if (!data.scanning) break;
     await new Promise((r) => setTimeout(r, 800));
   }
-  const best = {};
+  const best = Object.create(null);  // síť jménem „constructor“ by jinak narazila na vlastnosti objektu
   for (const n of data.networks || []) if (n.ssid && (!best[n.ssid] || best[n.ssid].rssi < n.rssi)) best[n.ssid] = n;
   const list = Object.values(best).sort((a, b) => b.rssi - a.rssi);
   $("nets").innerHTML = list.length ? "" : '<p class="muted">Žádná síť se nenašla. Zkus Hledat znovu, nebo napiš název ručně.</p>';

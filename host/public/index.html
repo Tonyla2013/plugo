@@ -96,7 +96,9 @@ const installEl = document.getElementById("install");
 let lastLog = "";
 
 async function refresh() {
-  const status = await fetch("/api/status").then((r) => r.json());
+  let status;
+  try { status = await fetch("/api/status").then((r) => r.json()); }
+  catch (e) { stateEl.textContent = "Nástroj na počítači neodpovídá — běží ještě okno s hostem?"; return; }
   if (status.log !== lastLog) {
     lastLog = status.log || "";
     logEl.textContent = lastLog || "Zatím nic nesestaveno.";
@@ -123,9 +125,13 @@ buildBtn.addEventListener("click", async () => {
   refresh();
 });
 
-document.getElementById("ota").addEventListener("click", async () => {
+const otaBtn = document.getElementById("ota");
+otaBtn.addEventListener("click", async () => {
+  if (otaBtn.disabled) return;
+  otaBtn.disabled = true;  // dvojklik = dvě nahrání naráz
   const note = document.getElementById("ota-note");
   note.textContent = "Nahrávám…";
+  try {
   const push = (pin) => fetch("/api/ota-push", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -138,7 +144,15 @@ document.getElementById("ota").addEventListener("click", async () => {
     const pin = prompt("Deska je zamčená PINem. Zadej PIN:");
     if (pin) { res = await push(pin); body = await res.json().catch(() => ({})); }
   }
-  note.textContent = body.ok ? "Deska se restartuje s novým firmware." : (body.error || "Nahrání selhalo.");
+  // text chyby od desky je v body.body (JSON s „error“) — dřív se zahodil
+  let boardErr = "";
+  try { boardErr = JSON.parse(body.body || "{}").error || ""; } catch (e) { boardErr = ""; }
+  note.textContent = body.ok ? "Deska se restartuje s novým firmware." : (body.error || boardErr || "Nahrání selhalo.");
+  } catch (e) {
+    note.textContent = "Nástroj na počítači neodpovídá.";
+  } finally {
+    otaBtn.disabled = false;
+  }
 });
 
 refresh();

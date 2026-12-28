@@ -264,9 +264,11 @@ label input[type="checkbox"] { width: auto; min-height: 0; }
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%) translateY(12px);
   background: #1A1A19; border: 1px solid #2E2E2C; border-radius: 999px;
   padding: 10px 16px; opacity: 0; pointer-events: none; transition: .2s ease;
+  z-index: 10000;  /* nad spodními panely a PIN oknem (dřív se chybové hlášky schovaly za ně) */
+  bottom: calc(18px + env(safe-area-inset-bottom));
 }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-main { overflow-x: auto; }
+main { overflow-x: clip; }  /* clip, ne auto — auto vypínalo „přilepení“ lišty katalogu a náhledu OLED */
 .section-title { margin: 18px 0 8px; color: #A3A19B; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; }
 .guide h2 { margin-top: 22px; }
 .guide ol, .guide ul { margin: 8px 0; padding-left: 1.2em; }
@@ -715,8 +717,10 @@ input[type="range"] { width: 100%; accent-color: #FFB547; }
   border-radius: 50%; border: 1px solid rgba(138, 180, 255, .55);
   background: rgba(138, 180, 255, .14); color: #B5CCFF;
   font-size: 13px; font-weight: 800; line-height: 1; vertical-align: middle; flex: 0 0 auto;
+  cursor: pointer; user-select: none;
 }
-.help-dot:hover, .help-dot:focus-visible { background: rgba(138, 180, 255, .32); outline: none; }
+.help-dot:hover { background: rgba(138, 180, 255, .32); }
+.help-dot:focus-visible { background: rgba(138, 180, 255, .32); outline: 2px solid #8AB4FF; outline-offset: 1px; }
 body.help-off .help-dot { display: none; }
 .lbl { display: inline-flex; align-items: center; gap: 2px; }
 #balloon {
@@ -973,15 +977,16 @@ header > div:first-child { display: flex; align-items: center; gap: 22px; }
 .head-actions button:hover:not(:disabled) { color: #E8E6E1; }
 .head-actions button.cur { color: #FFB547; box-shadow: inset 0 -2px 0 #FFB547; }
 .head-actions button[data-act="undo"], .head-actions button[data-act="redo"] { font-size: 18px; letter-spacing: 0; padding: 10px 4px; }
-.head-actions .help-toggle.on { color: #8AB4FF; box-shadow: none; outline: none; }
+.head-actions button:disabled { opacity: .6; }  /* ↶ ↷ bez historie byly skoro neviditelné */
+.head-actions .help-toggle.on { color: #8AB4FF; box-shadow: none; }
 button, select, input:not([type]), input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="time"] { border-radius: 3px; }
 button { background: #2A2A28; border-color: #2A2A28; font-weight: 600; }
 button:hover:not(:disabled) { background: #333331; }
 button.primary { background: #FFB547; border-color: #FFB547; color: #1c1408; }
 button.primary:hover:not(:disabled) { background: #FFC266; }
 button.on, .choice.on { outline: none; box-shadow: inset 0 -3px 0 #FFB547; }
-input, select { background: #1E1E1D; border-color: #3A3A38; }
-input:focus, select:focus, button:focus-visible { outline: 2px solid #FFB547; outline-offset: 1px; }
+input, select, textarea { background: #1E1E1D; border-color: #3A3A38; color: #E8E6E1; }
+input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid #FFB547; outline-offset: 1px; }
 .card, .panel, .choice { background: #1C1C1B; border-color: #262625; border-radius: 4px; }
 .panel { padding: 22px 24px; gap: 14px; }
 .panel h2, main > h2, .panel > .inline > h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: #A3A19B; font-weight: 600; }
@@ -1003,8 +1008,12 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #FFB547; ou
   #app { padding-left: 14px; padding-right: 14px; }
   header { margin-bottom: 16px; gap: 4px; padding-bottom: 0; }
   header > div:first-child { align-items: baseline; }
-  .head-actions { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 0 18px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
-  .head-actions::-webkit-scrollbar { display: none; }
+  /* na mobilu se položky zalomí — dřív byly vodorovně posuvné bez náznaku a „Návod“, „Systém“, ↶ ↷ nebyly vidět */
+  .head-actions { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+  /* hlavička se na mobilu nelepí nahoru — byla vysoká přes 230 px a zakrývala obsah po skoku */
+  header { position: static; }
+  /* palubní deska na mobilu: tlačítka aspoň 44 px na prst (dřív 30 px) */
+  .deck button { min-height: 44px; }
   .head-actions button { width: auto; flex: none; justify-content: flex-start; }
 }
 
@@ -1047,7 +1056,8 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #FFB547; ou
 .due { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: rgba(255, 181, 71, .12); }
 .due button { flex: none; }
 .cal-box { border: 1px solid var(--line, #3a3f47); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
-.rem-row { display: grid; grid-template-columns: 1fr 90px auto auto; gap: 6px; align-items: center; margin: 4px 0; }
+.rem-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 6px; align-items: center; margin: 4px 0; }
+@media (max-width: 520px) { .rem-row { grid-template-columns: 1fr auto; } }
 .deck-log div { display: flex; gap: 14px; }
 .deck-log time { color: #A3A19B; width: 44px; flex: none; }
 .deck-log .bad { color: #FF8A7A; } .deck-log .good { color: #7DD3A0; }
@@ -1075,13 +1085,16 @@ const WEB_GUIDE = "https://plugo.nomix.cz/";
  * Na webu jsou dvě verze: / (česky) a /en/ (anglicky). Kdo nemá prohlížeč v češtině
  * ani slovenštině a jazyk si ještě nevybral, jde rovnou na anglickou. */
 const LANG = "__PLUGO_LANG__";
+const LOCALE = LANG === "en" ? "en-GB" : "cs-CZ";  // formát čísel a data podle jazyka (dřív vždy česky i v anglické verzi)
 (function pickLang() {
   if (ESP_OS_MODE !== "demo" || location.protocol === "file:") return;
   let chosen = null;
   try { chosen = localStorage.getItem("plugo-lang"); } catch (e) {}
   const want = chosen || (/^(cs|sk)/i.test(navigator.language || "") ? "cs" : "en");
-  if (want === "en" && LANG === "cs") location.replace("en/" + location.hash);
-  else if (chosen === "cs" && LANG === "en") location.replace("../" + location.hash);
+  // absolutní cesta — relativní „en/“ / „../“ se rozbila u adresy bez lomítka na konci (…/en)
+  const path = location.pathname;
+  if (want === "en" && LANG === "cs") location.replace(path.replace(/[^/]*$/, "") + "en/" + location.hash);
+  else if (chosen === "cs" && LANG === "en") location.replace(path.replace(/en(\/[^/]*)?$/, "") + location.hash);
   document.addEventListener("click", (ev) => {
     const a = ev.target.closest && ev.target.closest("[data-lang]");
     if (a) try { localStorage.setItem("plugo-lang", a.dataset.lang); } catch (e) {}
@@ -1527,7 +1540,15 @@ function loadDemoConfig() {
   } catch (e) {}
   return cloneDemoDefault();
 }
-async function save(quiet) {
+// Ukládání jedno po druhém: dřív mohly dva POSTy doběhnout v opačném pořadí a v desce zůstal starší návrh.
+// Obsah se bere až v okamžiku odeslání — poslední uložení vždy nese nejnovější stav.
+let saveChain = Promise.resolve(true);
+function save(quiet) {
+  const run = saveChain.then(() => saveNow(quiet), () => saveNow(quiet));
+  saveChain = run;
+  return run;
+}
+async function saveNow(quiet) {
   const err = validate(config);
   if (err) { toast(err); return false; }
   if (DEMO) {
@@ -2307,7 +2328,7 @@ function ruleActText(list) {
   }).join(", ");
 }
 function ruleCanDrive(block) {
-  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "board_rgb" || block.kind === "notify" || block.kind === "buzzer" || isMotionKind(block));
+  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "board_rgb" || block.kind === "pixel_strip" || block.kind === "notify" || block.kind === "buzzer" || isMotionKind(block));
 }
 function isNotifyBlock(block) { return !!block && block.kind === "notify"; }
 function isSwitchBlock(block) {
@@ -2637,7 +2658,7 @@ function ruleWatchGroup(block) {
 }
 function ruleCardOptions(selected, writable) {
   const groups = writable
-    ? [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule")], ["Upozornění", config.blocks.filter((b) => b.kind === "notify")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]]
+    ? ruleWritableGroups(false)
     : ["Čidla", "Světla", "Spínače", "Termostat", "Jiná pravidla"].map((name) => [name, config.blocks.filter((b) => b.kind !== "display" && ruleWatchGroup(b) === name)]);
   const opts = groups.filter(([, list]) => list.length).map(([name, list]) =>
     '<optgroup label="' + name + '">' + list.map((b) =>
@@ -3043,9 +3064,20 @@ function portCenter(node, port, g, edgeId) {
   }
   return { x: x, y: y + h * 0.5 };
 }
+/** Karty, které automatizace umí ovládat. Dřív chyběly LED pásky, bzučáky, serva, rolety a motory,
+ *  i když je deska umí — v editoru nešly vybrat. */
+function ruleWritableGroups(withDoser) {
+  return [
+    ["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")],
+    ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule" || (withDoser && b.kind === "doser"))],
+    ["Pohyb a zvuk", config.blocks.filter((b) => isMotionKind(b) || b.kind === "buzzer")],
+    ["Upozornění", config.blocks.filter((b) => b.kind === "notify")],
+    ["Signál", config.blocks.filter((b) => b.kind === "board_rgb" || b.kind === "pixel_strip")]
+  ];
+}
 function ruleCardGroups(writable, numericOnly) {
   if (writable) {
-    return [["Světla", config.blocks.filter((b) => b.kind === "pwm_curve" || b.kind === "pwm_map")], ["Spínače", config.blocks.filter((b) => b.kind === "digital_out" || b.kind === "digital_schedule" || b.kind === "doser")], ["Upozornění", config.blocks.filter((b) => b.kind === "notify")], ["Signál", config.blocks.filter((b) => b.kind === "board_rgb")]];
+    return ruleWritableGroups(true);
   }
   if (numericOnly) {
     return [
@@ -3612,7 +3644,7 @@ function editHtml() {
         (block.source !== "ds18b20" ? '<option value="sim" selected>Simulace na desce neběží</option>' : "")) +
       '<option value="ds18b20"' + (block.source === "ds18b20" ? " selected" : "") + ">DS18B20</option></select></label>" +
       (!HOST && block.source !== "ds18b20" ? '<p class="muted">Na desce se nic nepředstírá. Přidej opravdové čidlo, třeba DS18B20, DHT nebo SHT31.</p>' : "") +
-      pinSelect(block) + numField(block, "offset", "Posun čidla (°C)", "0.1", "-30", "30") + helpDot("offset") + placeSelect(block);
+      pinSelect(block) + numField(block, "offset", "Posun čidla (°C)", "0.1", "-20", "20") + helpDot("offset") + placeSelect(block);
   } else if (block.kind === "sensor") {
     extra = untestedNote(block) + sclSelect(block) + metricSelect(block) + placeSelect(block) + sensorFields(block) + calHtml(block);
   } else if (block.kind === "display") {
@@ -4269,7 +4301,7 @@ function stepperEditorHtml(block) {
     '<label>Kroků/otáčku <input type="number" data-field="step-spr" data-id="' + id + '" value="200" min="1" step="1"></label>' +
     '<label>Mikrokrok <select data-field="step-micro" data-id="' + id + '">' + [1, 2, 4, 8, 16, 32].map((m) => '<option value="' + m + '"' + (m === 16 ? " selected" : "") + ">" + m + "×</option>").join("") + "</select></label>" +
     '<label>Otáček <input type="number" data-field="step-turns" data-id="' + id + '" value="' + turns + '" min="0.01" step="0.01"></label></div>' +
-    '<p class="muted">Celá dráha = <b data-live="step-total:' + id + '">' + total.toLocaleString("cs-CZ") + "</b> kroků. Nebo zadej přímo:</p>" +
+    '<p class="muted">Celá dráha = <b data-live="step-total:' + id + '">' + total.toLocaleString(LOCALE) + "</b> kroků. Nebo zadej přímo:</p>" +
     numField(block, "stepCount", "Kroků na celou dráhu", "1", "10", "1000000") +
     "<h3>Rychlost " + helpDot("stepper.speed") + "</h3>" +
     numField(block, "speed", "Nejvyšší rychlost (kroků/s)", "10", "10", "10000") +
@@ -4551,7 +4583,7 @@ function pinsHtml() {
 }
 function pinsText() {
   const d = pinsData();
-  const lines = ["Plugo — zapojení", "Vytvořeno: " + new Date().toLocaleString("cs-CZ"), "", "PIN      DRÁTEK         PRVEK                             KDE"];
+  const lines = ["Plugo — zapojení", "Vytvořeno: " + new Date().toLocaleString(LOCALE), "", "PIN      DRÁTEK         PRVEK                             KDE"];
   const pad = (t, n) => (String(t) + " ".repeat(n)).slice(0, n);
   for (const gpio of d.pins) for (const it of d.byPin.get(gpio)) {
     lines.push(pad("GPIO " + gpio, 9) + pad(it.u.label, 15) + pad(it.b.name + " — " + pinsWhat(it.b), 34) + whereOf(it.b));
@@ -4798,11 +4830,16 @@ function restoreFocus(snap) {
   el.focus({ preventScroll: true });
   try { if (snap.start != null) el.setSelectionRange(snap.start, snap.end); } catch (e) {}
 }
+let lastViewKey = null;
 function render() {
   syncBoard();
   const keepFocus = focusSnapshot();
   document.getElementById("app").innerHTML = shell();
   restoreFocus(keepFocus);
+  // jiný pohled / jiná karta → začni nahoře (dřív se nový pohled otevřel odrolovaný a nadpis s „Plocha“ byl skrytý)
+  const viewKey = ui.view + "|" + (ui.view === "edit" ? ui.editId : "");
+  if (lastViewKey !== null && viewKey !== lastViewKey) window.scrollTo(0, 0);
+  lastViewKey = viewKey;
   applyBoard();
   paintLive();
   balloonAfterRender();
@@ -5325,7 +5362,7 @@ function onField(ev) {
     if (total >= 10) {
       block.stepCount = total;
       normalizeStepper(block);
-      document.querySelectorAll('[data-live="step-total:' + block.id + '"]').forEach((x) => { x.textContent = block.stepCount.toLocaleString("cs-CZ"); });
+      document.querySelectorAll('[data-live="step-total:' + block.id + '"]').forEach((x) => { x.textContent = block.stepCount.toLocaleString(LOCALE); });
       scheduleSave();
     }
     if (ev.type === "change") render();
@@ -5570,6 +5607,7 @@ function onField(ev) {
     ui.oledSel = ix;
     scheduleSave();
     oledRedraw(block);
+    if (ev.type === "change" && (key === "x" || key === "y")) el.value = it[key];  // ukaž oříznutou hodnotu (ne −50 / 99999)
     if (ev.type === "change" && key !== "text" && key !== "x" && key !== "y") render();
     return;
   }
@@ -5845,6 +5883,23 @@ function clearRuleMenus() {
   wireDrag = null;
   return had;
 }
+/** Volné místo pro nový blok ve sloupci x — pod nejnižším blokem v tom sloupci (dřív padal přes existující „Vstup“). */
+function freeNodeY(g, x) {
+  const col = (g.nodes || []).filter((n) => Math.abs((Number(n.x) || 0) - x) < 200);
+  if (!col.length) return 40;
+  return Math.max(...col.map((n) => Number(n.y) || 0)) + 130;
+}
+/** Odeslat příkaz desce a chybu ukázat (dřív se ignorovala — i 401 skončil hláškou „hotovo“). Vrací true = prošlo. */
+async function boardPost(url, init) {
+  let res;
+  try { res = await fetch(url, Object.assign({ method: "POST" }, init || {})); }
+  catch (e) { toast("Deska neodpověděla — je zapnutá a ve stejné síti?"); return false; }
+  if (res.ok) return true;
+  let msg = "";
+  try { const j = await res.json(); msg = j.error || ""; } catch (e) { /* bez textu */ }
+  toast(msg || ("Deska příkaz odmítla (chyba " + res.status + ")."));
+  return false;
+}
 async function onClick(ev) {
   if (suppressClick) { suppressClick = false; return; }
   if (ev.target.closest && ev.target.closest("[data-resize]")) return;
@@ -5905,7 +5960,7 @@ async function onClick(ev) {
   if (act === "log-clear") {
     const b = blockById(el.dataset.id);
     if (!b || !confirm("Smazat celý uložený záznam „" + b.name + "“? Tohle nejde vrátit.")) return;
-    fetch("/api/log-clear?id=" + encodeURIComponent(b.id), { method: "POST" }).then(() => { toast("Záznam smazán."); loadLog(b.id, (ui.log && ui.log.range) || "1d"); });
+    boardPost("/api/log-clear?id=" + encodeURIComponent(b.id)).then((ok) => { if (!ok) return; toast("Záznam smazán."); loadLog(b.id, (ui.log && ui.log.range) || "1d"); });
     return;
   }
   if (act === "hist") { ui.histAt = Date.now(); loadHistory(el.dataset.id, el.dataset.range); document.querySelectorAll('[data-act="hist"]').forEach((b) => b.classList.toggle("on", b === el)); return; }
@@ -6281,16 +6336,32 @@ async function onClick(ev) {
   }
   if (act === "del") {
     const block = blockById(el.dataset.id);
-    const dep = config.blocks.find((x) => x.input === block.id);
+    if (!block) return;
+    const dep = config.blocks.find((x) => x.input === block.id || (x.expanderId && x.expanderId === block.id) || (x.busId && x.busId === block.id));
     if (dep) { toast("Nejdřív odeber „" + dep.name + "“, ten ho používá."); return; }
     const groupDep = config.blocks.find((x) => x.kind === "pwm_group" && Array.isArray(x.members) && x.members.indexOf(block.id) >= 0);
     if (groupDep) { toast("Nejdřív odeber „" + block.name + "“ ze skupiny „" + groupDep.name + "“."); return; }
     if (!confirm("Odebrat „" + block.name + "“?")) return;
     config.blocks = config.blocks.filter((x) => x.id !== block.id);
+    // uklidit všechny odkazy — dřív zůstaly v displejích a automatizacích a další uložení pak kontrola odmítla
+    const gone = block.id;
+    const keepRow = (r) => !r || r.id !== gone;
     config.blocks.forEach((g) => {
-      if (g.also === block.id) delete g.also;
-      if (g.kind === "pwm_group" && Array.isArray(g.members)) {
-        g.members = g.members.filter((mid) => mid !== block.id);
+      if (g.also === gone) delete g.also;
+      if ((g.kind === "pwm_group" || g.kind === "display") && Array.isArray(g.members)) {
+        g.members = g.members.filter((mid) => mid !== gone);
+      }
+      if (g.kind === "display" && g.layout && Array.isArray(g.layout.items)) {
+        g.layout.items = g.layout.items.filter((it) => !it || it.id !== gone || (it.type !== "value" && it.type !== "name"));
+      }
+      if (g.kind === "rule") {
+        if (g.graph && Array.isArray(g.graph.nodes)) g.graph.nodes.forEach((n) => { if (n && n.cardId === gone) n.cardId = ""; });
+        if (Array.isArray(g.reset)) g.reset = g.reset.filter(keepRow);
+        (g.steps || []).forEach((st) => {
+          for (const k of ["when", "then", "else", "reset"]) if (Array.isArray(st[k])) st[k] = st[k].filter(keepRow);
+        });
+        const sen = g.ux && g.ux.sentence;
+        if (sen) { if (sen.src === gone) sen.src = ""; if (sen.target === gone) sen.target = ""; }
       }
     });
     ui.view = "dash";
@@ -6479,7 +6550,7 @@ async function onClick(ev) {
       return;
     } else if (act === "add-graph-cond") {
       const id = gnid();
-      g.nodes.push({ id, kind: "cond", cardId: "", op: "gt", value: 26, not: false, x: 40, y: 40 + g.nodes.length * 20 });
+      g.nodes.push({ id, kind: "cond", cardId: "", op: "gt", value: 26, not: false, x: 40, y: freeNodeY(g, 40) });
       ui.fnBrowse = null;
       ui.rulePick = null;
       ui.pickQ = "";
@@ -6487,14 +6558,14 @@ async function onClick(ev) {
       const id = gnid();
       g.nodes.push({
         id, kind: "gate", join: "and", value: 5, value2: 5, cardId: "",
-        x: 280, y: 40 + g.nodes.length * 24
+        x: 280, y: freeNodeY(g, 280)
       });
       ui.fnBrowse = null;
       ui.rulePick = null;
       ui.pickQ = "";
     } else if (act === "add-graph-act") {
       const id = gnid();
-      g.nodes.push({ id, kind: "act", cardId: "", act: "on", value: 50, x: 560, y: 40 + g.nodes.length * 20 });
+      g.nodes.push({ id, kind: "act", cardId: "", act: "on", value: 50, x: 560, y: freeNodeY(g, 560) });
       ui.fnBrowse = null;
       ui.rulePick = null;
       ui.pickQ = "";
@@ -6752,6 +6823,7 @@ async function onClick(ev) {
   }
   if (act === "toggle") {
     const block = blockById(el.dataset.id);
+    if (!block) return;
     const live = state.blocks[block.id] || {};
     if (block.kind === "digital_schedule") {
       block.manual = true;
@@ -6787,14 +6859,14 @@ async function onClick(ev) {
   }
   if (act === "wifi-save") {
     if (!config.wifi) config.wifi = {};
+    if (!String(config.wifi.ssid || "").trim()) { toast("Napiš název Wi‑Fi sítě."); return; }
     if (config.wifi.static && !/^\d{1,3}(\.\d{1,3}){3}$/.test(config.wifi.ip || "")) {
       toast("Zadej platnou pevnou IP.");
       return;
     }
     if (HOST) { await save(false); toast("Síť se do desky dostane při sestavení a nahrání."); return; }
     await save(true);
-    await fetch("/api/wifi", {
-      method: "POST",
+    const sent = await boardPost("/api/wifi", {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ssid: config.wifi.ssid || "",
@@ -6806,6 +6878,7 @@ async function onClick(ev) {
         dns: config.wifi.dns || ""
       })
     });
+    if (!sent) return;
     toast(config.wifi.static ? ("Připojuji na " + config.wifi.ip + "…") : "Připojuji…");
     return;
   }
@@ -6813,7 +6886,7 @@ async function onClick(ev) {
     if (HOST) { toast("V náhledu platí čas počítače."); return; }
     const input = document.getElementById("set-time");
     const sod = minutesFromTime(input.value) * 60;
-    await fetch("/api/time", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ secondOfDay: sod }) });
+    if (!(await boardPost("/api/time", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ secondOfDay: sod }) }))) return;
     toast("Čas nastaven");
     return;
   }
@@ -6923,12 +6996,16 @@ async function onClick(ev) {
           toast("Soubor musí obsahovat pole blocks.");
           return;
         }
-        if (!parsed.wifi || typeof parsed.wifi !== "object") {
+        // soubor bez Wi‑Fi / s prázdnou Wi‑Fi (export bez tajných údajů) nesmí smazat síť, ke které je deska připojená
+        if (!parsed.wifi || typeof parsed.wifi !== "object" || !String(parsed.wifi.ssid || "").trim()) {
           parsed.wifi = config.wifi || { ssid: "", password: "" };
         }
         if (!parsed.mqtt || typeof parsed.mqtt !== "object") {
           parsed.mqtt = config.mqtt || { enabled: false, host: "", port: 1883, user: "", password: "", prefix: "esp_os" };
+        } else if (!parsed.mqtt.password && config.mqtt && config.mqtt.password && parsed.mqtt.host === config.mqtt.host) {
+          parsed.mqtt.password = config.mqtt.password;
         }
+        migrateConfig(parsed);  // starší soubor převést na dnešní tvar jako při načtení
         const err = validate(parsed);
         if (err) { toast(err); return; }
         if (!confirm("Nahradit aktuální konfiguraci obsahem souboru?")) return;
@@ -6948,7 +7025,7 @@ async function onClick(ev) {
   }
   if (act === "reboot") {
     if (HOST) { toast("Restart je až na desce."); return; }
-    await fetch("/api/reboot", { method: "POST" });
+    if (!(await boardPost("/api/reboot"))) return;
     toast("Restart…");
     setTimeout(() => location.reload(), 4000);
     return;
@@ -6997,7 +7074,7 @@ async function onClick(ev) {
       render();
       return;
     }
-    await fetch("/api/reset", { method: "POST" });
+    if (!(await boardPost("/api/reset"))) return;
     if (HOST) {
       config = await getJson("/api/config");
       if (!config.wifi) config.wifi = { ssid: "", password: "" };
@@ -7039,7 +7116,8 @@ function onPointerDown(ev) {
   if (pt) {
     const raw = pt.dataset.pt;
     const sep = raw.lastIndexOf(":");
-    drag = { id: raw.slice(0, sep), index: Number(raw.slice(sep + 1)), moved: false };
+    // svg si pamatuj hned — graf skupiny světel má data-composer, ne data-curve (dřív tažení nedělalo nic)
+    drag = { id: raw.slice(0, sep), index: Number(raw.slice(sep + 1)), moved: false, svg: pt.closest("svg") };
     pt.setPointerCapture(ev.pointerId);
     ev.preventDefault();
     return;
@@ -7210,7 +7288,7 @@ function onPointerMove(ev) {
   }
   if (layoutDrag) { moveLayout(ev); return; }
   if (!drag) return;
-  const svg = document.querySelector('svg[data-curve="' + drag.id + '"]');
+  const svg = (drag.svg && drag.svg.isConnected ? drag.svg : null) || document.querySelector('svg[data-curve="' + drag.id + '"]');
   const block = blockById(drag.id);
   if (!svg || !block || !block.points[drag.index]) return;
   const loc = svgPoint(ev, svg);
@@ -7293,7 +7371,9 @@ async function scan() {
   ui.networks = [];
   render();
   for (let i = 0; i < 12; i++) {
-    const res = await getJson("/api/scan");
+    let res;
+    // výpadek spojení během hledání (deska přepíná rádio) — zkusit znovu, ne zaseknout „Hledám sítě…“
+    try { res = await getJson("/api/scan"); } catch (e) { await new Promise((r) => setTimeout(r, 800)); continue; }
     if (!res.scanning) {
       ui.networks = res.networks || [];
       ui.scanning = false;
@@ -7504,7 +7584,8 @@ function lab(text, key) {
 }
 /** Modrý otazník. key = klíč z HELP, nebo vlastní {t,b,ex}. */
 function helpDot(key) {
-  return '<button type="button" class="help-dot" data-help="' + esc(key) + '" aria-label="Vysvětlit">?</button>';
+  // span s rolí tlačítka: otazník bývá uvnitř jiného tlačítka nebo <summary> — vnořené <button> je neplatné HTML
+  return '<span role="button" tabindex="0" class="help-dot" data-help="' + esc(key) + '" aria-label="Vysvětlit">?</span>';
 }
 let balloonAnchor = null;
 let balloonOnClose = null;
@@ -7835,7 +7916,7 @@ function espnowListHtml(block) {
     return head + '<p class="muted">📶 Poslouchám… Desky posílají každých 5 s. Nic? Na druhé desce zapni v Systému <b>Posílat hodnoty jiným deskám</b>' +
       " a zkontroluj, že jsou obě ve stejné domácí Wi‑Fi (nebo obě bez ní) a mají stejnou skupinu.</p>";
   }
-  const groups = {};
+  const groups = Object.create(null);  // deska jménem „toString“ by rozbila seskupení
   for (const it of items) (groups[it.dev] = groups[it.dev] || []).push(it);
   return head + Object.keys(groups).sort().map((dev) =>
     '<p class="muted"><b>' + esc(dev) + "</b></p>" + '<div class="found-list">' + groups[dev].map((it) => {
@@ -7995,8 +8076,10 @@ function discoverHtml() {
 }
 async function runDiscover() {
   const bus = config.blocks.find((b) => pinRole(b) === "i2c");
-  const sda = bus ? Number(bus.pin) : 8;
-  const scl = bus ? Number(bus.pin2) : 9;
+  // výchozí piny podle desky (dřív vždy 8/9 jako S3 — na klasickém ESP32 je I²C na 21/22)
+  const def = (config.board || "esp32s3") === "esp32" ? [21, 22] : [8, 9];
+  const sda = bus ? Number(bus.pin) : def[0];
+  const scl = bus ? Number(bus.pin2) : def[1];
   if (HOST) {
     ui.discover = { result: { sda, scl, found: [0x76, 0x3c, 0x62] }, demo: true };
     render();
@@ -8545,7 +8628,7 @@ function sentenceEditor(rule) {
     '<button type="button" data-act="s-type" data-id="' + id + '" data-type="' + t.id + '" class="' + (s.type === t.id ? "on" : "") + '" title="' + esc(t.hint) + '">' + t.icon + " " + esc(t.name) + "</button>").join("") + "</div>";
   const numeric = config.blocks.filter((b) => canWatchNumeric(b) && b.kind !== "pwm_curve" && b.kind !== "pwm_map");
   const binaries = config.blocks.filter((b) => b.kind === "binary_sensor" || b.kind === "digital_out" || b.kind === "schedule" || b.kind === "thermostat" || b.kind === "rule" && b.id !== rule.id);
-  const targets = config.blocks.filter((b) => ruleCanDrive(b) && b.kind !== "board_rgb");
+  const targets = config.blocks.filter((b) => ruleCanDrive(b) && b.kind !== "board_rgb" && b.kind !== "pixel_strip");  // barvu věta nastavit neumí
   const src = blockById(s.src);
   const unit = src ? unitOf(src) : "";
   const pickSrc = (list) => sentSelect(rule, "src", [["", "— vyber —"]].concat(list.map((b) => [b.id, b.name])), s.src);
@@ -8849,7 +8932,7 @@ function logSpaceHtml(block) {
   const pct = Math.min(100, Math.round(total / budget * 100));
   const mine = logBytes(block);
   return '<div class="log-space"><div class="log-bar"><span style="width:' + pct + '%"></span></div>' +
-    '<p class="muted">' + (mine ? "Tenhle záznam: <b>" + logRecords(block).toLocaleString("cs-CZ") + " hodnot</b> (" + esc(logEveryText(block.logEvery)) + ", " + esc(logKeepText(block.logKeep)) + ") → zabere <b>" + fmtBytes(mine) + "</b>. " : "") +
+    '<p class="muted">' + (mine ? "Tenhle záznam: <b>" + logRecords(block).toLocaleString(LOCALE) + " hodnot</b> (" + esc(logEveryText(block.logEvery)) + ", " + esc(logKeepText(block.logKeep)) + ") → zabere <b>" + fmtBytes(mine) + "</b>. " : "") +
     "Všechny záznamy dohromady: <b>" + fmtBytes(total) + "</b> z " + fmtBytes(budget) + " (" + pct + " %), které na desce " + esc(currentBoard().name) + " pro záznamy jsou.</p></div>";
 }
 function logBox(block) {
@@ -8942,7 +9025,7 @@ function paintLog() {
     return;
   }
   box.innerHTML = svg + historyStats(block, h.points.map((p) => p[1])) +
-    '<p class="muted">' + h.count.toLocaleString("cs-CZ") + " uložených hodnot v tomto rozsahu" + (h.points.length < h.count ? " (graf je zjednodušený na " + h.points.length + " bodů, v souboru Excel je vše)" : "") + ".</p>";
+    '<p class="muted">' + h.count.toLocaleString(LOCALE) + " uložených hodnot v tomto rozsahu" + (h.points.length < h.count ? " (graf je zjednodušený na " + h.points.length + " bodů, v souboru Excel je vše)" : "") + ".</p>";
 }
 function logsOverviewHtml() {
   const list = config.blocks.filter(logOn);
@@ -9053,8 +9136,9 @@ function deckHtml() {
     const t = deckBtnText(b);
     // co řídí automatizace, by ruční klik hned zase přepsala — tlačítko radši vysvětlí proč
     const auto = rulesDriving(b).length > 0;
-    const act = auto ? "why" : b.kind === "digital_out" || b.kind === "digital_schedule" ? "toggle" : "open";
-    const tip = auto ? "Řídí to automatizace — klikni a uvidíš proč" : act === "toggle" ? "Přepnout" : "Otevřít nastavení";
+    // impulzní relé „cvaknout“ a bzučák „zkusit“ — dřív bzučák otevřel nastavení
+    const act = auto ? "why" : isPulseOut(b) ? "pulse" : b.kind === "buzzer" ? "buzz-test" : b.kind === "digital_out" || b.kind === "digital_schedule" ? "toggle" : "open";
+    const tip = auto ? "Řídí to automatizace — klikni a uvidíš proč" : act === "pulse" ? "Cvaknout" : act === "buzz-test" ? "Zkusit zvuk" : act === "toggle" ? "Přepnout" : "Otevřít nastavení";
     return '<button type="button" class="' + (t.on ? "on" : "") + '" data-act="' + act + '" data-id="' + esc(b.id) + '" title="' + tip + '" aria-pressed="' + t.on + '"><span data-deck-btn="' + esc(b.id) + '">' + esc(t.t) + "</span>" + (auto ? "<small>řídí automatika</small>" : "") + "</button>";
   }).join("");
   return '<section class="deck" aria-label="Palubní deska">' +
@@ -9154,7 +9238,8 @@ function deckLogHtml() {
   }
   const due = dueHtml();
   if (!items.length) return due || '<div class="muted">Zatím klid. Tady se objeví, když se něco zapne, vypne nebo čidlo přestane měřit.</div>';
-  return items.map((e) => {
+  // připomínky údržby a kalibrace nahoře i když deník není prázdný (dřív zmizely po prvním záznamu)
+  return (due || "") + items.map((e) => {
     const t = e.ts ? new Date(e.ts) : null;
     const time = t ? String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0") : "—";
     const cls = e.type === "sensor" || e.type === "alarm" ? "bad" : e.type === "ok" ? "good" : "";
@@ -9725,6 +9810,13 @@ function openLesson(id) {
 }
 function helpInit() {
   applyHelpMode();
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const dot = ev.target.closest && ev.target.closest("span[data-help][role=button]");
+    if (!dot) return;
+    ev.preventDefault();
+    dot.click();
+  });
   document.addEventListener("click", (ev) => {
     const dot = ev.target.closest && ev.target.closest("[data-help]");
     if (dot) {
@@ -9840,9 +9932,13 @@ async function boot() {
   setInterval(frame, 250);
   if (!HOST) {
     poll();
-    try {
+    // po výpadku / restartu desky se znovu připojí (dřív živé hodnoty zamrzly do obnovení stránky)
+    let wsWait = 2000;
+    const wsOpen = () => { try {
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       const sock = new WebSocket(proto + "//" + location.hostname + ":81/");
+      sock.onopen = () => { wsWait = 2000; };
+      sock.onclose = () => { ui.wsOk = false; setTimeout(wsOpen, wsWait); wsWait = Math.min(30000, wsWait * 2); };
       sock.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data);
@@ -9860,7 +9956,8 @@ async function boot() {
           }
         } catch (err) {}
       };
-    } catch (err) {}
+    } catch (err) { setTimeout(wsOpen, 10000); } };
+    wsOpen();
   }
 }
 boot();

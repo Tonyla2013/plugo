@@ -297,7 +297,7 @@ String espnowJson() {
   doc["heap"] = ESP.getFreeHeap();
   doc["heapMaxBlock"] = ESP.getMaxAllocHeap();
   JsonArray arr = doc["items"].to<JsonArray>();
-  static Entry copy[MAX_ENTRIES];  // ~3 kB — ne na zásobníku vlákna webu
+  static Entry (&copy)[MAX_ENTRIES] = *new Entry[1][MAX_ENTRIES]();  // ~3 kB — ne na zásobníku vlákna webu ani ve statické RAM (S2)
   portENTER_CRITICAL(&mux);
   memcpy(copy, table, sizeof(table));
   portEXIT_CRITICAL(&mux);
