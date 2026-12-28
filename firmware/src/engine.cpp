@@ -1395,7 +1395,11 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     Live *lv = liveById(gn.cardId);
     if (!src || !lv) return -1;
     float reading = NAN;
-    if ((src->kind == Kind::Temperature || src->kind == Kind::Sensor) && (lv->flags & HasTemp)) reading = lv->temp;
+    // vadné / odpojené čidlo = neznámá hodnota (dřív 0 °C → topení na hysterezi jelo pořád)
+    if ((src->kind == Kind::Temperature || src->kind == Kind::Sensor) && (lv->flags & HasTemp)) {
+      if (!lv->valid) return -1;
+      reading = lv->temp;
+    }
     else if ((src->kind == Kind::PwmCurve || src->kind == Kind::PwmMap) && (lv->flags & HasOut)) reading = lv->out;
     else return -1;
     if (join == "window") {
@@ -2153,7 +2157,10 @@ void engineTick() {
               else if (!strcmp(type, "name")) t = src->name;
               else if (!lv) t = "--";
               else if (src->kind == Kind::Temperature || src->kind == Kind::Sensor || src->kind == Kind::AnalogChannel) {
-                t = lv->valid ? String(lv->temp, (int)(w["dec"] | 1)) : String("--");
+                int dec = w["dec"] | 1;  // záporné číslo dřív přeteklo v String() → pád a restarty dokola
+                if (dec < 0) dec = 0;
+                if (dec > 3) dec = 3;
+                t = lv->valid ? String(lv->temp, (unsigned)dec) : String("--");
                 if (lv->valid && (w["unit"] | true)) t += sensorUnit(*src);
               } else if (src->kind == Kind::PwmCurve || src->kind == Kind::PwmMap || src->kind == Kind::PwmGroup) {
                 t = String(lv->out, 0) + "%";

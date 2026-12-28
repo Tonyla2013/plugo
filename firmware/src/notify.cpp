@@ -98,7 +98,10 @@ static void sendTask(void *arg) {
       String url = server + "/" + urlEncode(job->target);
       ok = url.startsWith("https://") ? http.begin(tls, url) : http.begin(plain, url);
       if (ok) {
-        http.addHeader("Title", job->title);
+        String title = job->title;  // bez konců řádků (jinak by šlo podstrčit další hlavičku)
+        title.replace("\r", " ");
+        title.replace("\n", " ");
+        http.addHeader("Title", title);
         http.addHeader("Tags", "bell");
         code = http.POST(job->text);
       }

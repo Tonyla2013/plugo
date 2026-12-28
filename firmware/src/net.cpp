@@ -159,7 +159,9 @@ void netLoop() {
   }
   announced = false;
   connectedAt = 0;
-  if (apSecured && millis() - staOkAt > kOpenAfterMs) startAp(false);  // záchrana: znovu nastavit
+  // Dřív se po 3 min bez domácí sítě síť desky otevřela — kdo 3 min rušil Wi‑Fi, dostal se k desce.
+  // Teď zůstává zamčená (heslo = vlastní, jinak heslo domácí Wi‑Fi); záchrana = nahrát návrh přes USB.
+  (void)kOpenAfterMs;
   if (gCfg.ssid.length() && millis() - lastTry > 30000) {
     lastTry = millis();
     applyStaAddress();

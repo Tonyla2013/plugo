@@ -576,7 +576,7 @@ struct EncMem {
 static EncMem encs[2];
 static inline int IRAM_ATTR gpioIn(int pin) { return boardGpioRead(pin); }
 static void IRAM_ATTR encIsr(void *arg) {
-  static const int8_t q[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
+  static const DRAM_ATTR int8_t q[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
   EncMem *e = (EncMem *)arg;
   uint8_t s = (uint8_t)(((e->st << 2) | (gpioIn(e->a) << 1) | gpioIn(e->b)) & 0x0f);
   e->raw += q[s];

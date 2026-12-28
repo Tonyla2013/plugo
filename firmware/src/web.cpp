@@ -36,6 +36,7 @@
 class PlugoServer : public WebServer {
  public:
   using WebServer::WebServer;
+  bool hasUpload() const { return (bool)_currentUpload; }  // POST bez formuláře volá obsluhu jako „raw“ — upload() je pak prázdné
   void handleClient() override {
     if (_currentStatus == HC_NONE) {
       NetworkClient c = _server.accept();
@@ -99,7 +100,9 @@ static String hostOnly(String h) {
   int c = h.indexOf(':');
   return c >= 0 ? h.substring(0, c) : h;
 }
-static bool hostAllowed(const String &hostHeader) {
+bool webHostAllowed(const String &hostHeader);
+static bool hostAllowed(const String &hostHeader) { return webHostAllowed(hostHeader); }
+bool webHostAllowed(const String &hostHeader) {
   String h = hostOnly(hostHeader);
   if (h.length() == 0) return true;  // HTTP/1.0 bez Host
   bool ip = true;
@@ -143,7 +146,18 @@ static bool sameText(const String &a, const String &b) {  // porovnání bez pro
   return d == 0;
 }
 static bool pinOn() { return gCfg.pinHash.indexOf(':') > 0; }
-static String pinHashFor(const String &salt, const String &pin) { return salt + ":" + sha256Hex("plugo:" + salt + ":" + pin); }
+static String legacyPinHash(const String &salt, const String &pin) { return salt + ":" + sha256Hex("plugo:" + salt + ":" + pin); }
+/** Otisk PINu: 4000× SHA-256 (~desítky ms) — kdo by získal zálohu návrhu, nezkusí 10 000 PINů za mikrosekundy. */
+static String pinHashFor(const String &salt, const String &pin) {
+  String s = "plugo:" + salt + ":" + pin;
+  uint8_t h[32];
+  mbedtls_sha256((const unsigned char *)s.c_str(), s.length(), h, 0);
+  for (int i = 0; i < 4000; i++) mbedtls_sha256(h, 32, h, 0);
+  char hex[65];
+  for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", h[i]);
+  hex[64] = 0;
+  return salt + ":k:" + hex;
+}
 static String tokens[6];
 static uint8_t tokenNext = 0;
 static uint8_t pinFails = 0;
@@ -151,14 +165,19 @@ static uint32_t pinLockUntil = 0;
 static uint32_t pinWaitSec() {
   if (!pinLockUntil) return 0;
   int32_t left = (int32_t)(pinLockUntil - millis());
-  return left > 0 ? (uint32_t)(left / 1000 + 1) : 0;
+  if (left <= 0) {
+    pinLockUntil = 0;  // vypršelo — vynulovat, jinak by se po ~25 dnech přetočilo zpět na „čekej“
+    return 0;
+  }
+  return (uint32_t)(left / 1000 + 1);
 }
 /** Ověří PIN; počítá špatné pokusy. */
 static bool pinCheck(const String &pin) {
   if (!pinOn()) return true;
   if (pinWaitSec()) return false;
   String salt = gCfg.pinHash.substring(0, gCfg.pinHash.indexOf(':'));
-  if (sameText(pinHashFor(salt, pin), gCfg.pinHash)) { pinFails = 0; pinLockUntil = 0; return true; }
+  bool stretched = gCfg.pinHash.indexOf(":k:") > 0;
+  if (sameText(stretched ? pinHashFor(salt, pin) : legacyPinHash(salt, pin), gCfg.pinHash)) { pinFails = 0; pinLockUntil = 0; return true; }
   pinFails++;
   if (pinFails >= 5) {
     uint32_t wait = 30000UL << (pinFails - 5 > 5 ? 5 : pinFails - 5);
@@ -214,7 +233,19 @@ static std::function<void()> guarded(void (*fn)()) {
     stateUnlock();
   };
 }
+static std::function<void()> guardedAuth(void (*fn)()) {
+  return [fn]() {
+    if (!requestAllowed()) { sendForbidden(); return; }
+    if (!authOk()) { sendNeedPin(); return; }
+    stateLock();
+    lockedByWeb = true;
+    fn();
+    lockedByWeb = false;
+    stateUnlock();
+  };
+}
 static bool otaRefused = false;
+static bool otaStarted = false;
 
 static void redirectHome() {
   server.sendHeader("Location", "/");
@@ -293,7 +324,14 @@ static void handleConfigPost() {
   if (next.pass.length() == 0 && next.ssid == gCfg.ssid) next.pass = gCfg.pass;
   if (next.apPass.length() == 0) next.apPass = gCfg.apPass;
   next.pinHash = gCfg.pinHash;  // PIN se mění jen přes /api/pin  // zrušit jde jen pole „apPassClear“
-  if (body.indexOf("\"apPassClear\":true") >= 0) next.apPass = "";
+  {
+    JsonDocument filter, f;
+    filter["wifi"]["apPassClear"] = true;
+    filter["apPassClear"] = true;
+    if (!deserializeJson(f, body, DeserializationOption::Filter(filter)) &&
+        ((f["wifi"]["apPassClear"] | false) || (f["apPassClear"] | false)))
+      next.apPass = "";
+  }
   if (next.mqttPass.length() == 0 && next.mqttUser == gCfg.mqttUser && next.mqttHost == gCfg.mqttHost) next.mqttPass = gCfg.mqttPass;
   // token Telegramu stránka nedostává — prázdný u stejné karty = beze změny
   for (auto &nb : next.blocks) {
@@ -375,7 +413,13 @@ static void handleLogCsv() {
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/csv; charset=utf-8", "");
   CsvCtx ctx;
-  ctx.buf = String("\xEF\xBB\xBF") + L("čas;", "time;") + b->name + "\r\n";
+  String head = b->name;  // Excel: =,+,-,@ na začátku = vzorec; ; a konce řádků rozbijí sloupce
+  head.replace(";", ",");
+  head.replace("\r", " ");
+  head.replace("\n", " ");
+  head.replace("\"", "'");
+  if (head.length() && strchr("=+-@\t", head[0])) head = "'" + head;
+  ctx.buf = String("\xEF\xBB\xBF") + L("čas;", "time;") + head + "\r\n";
   datalogEach(id, csvRow, &ctx);
   if (ctx.buf.length()) server.sendContent(ctx.buf);
   server.sendContent("");
@@ -639,7 +683,7 @@ static void handleOtaDone() {
     sendJson(409, L("{\"ok\":false,\"error\":\"Deska je nahraná s rozdělením „víc místa“ (bez zálohy programu), takže aktualizace přes Wi‑Fi nejde. Nahraj nový firmware přes USB na stránce Nahrát do desky.\"}", "{\"ok\":false,\"error\":\"The board was uploaded with the “more space” layout (no program backup), so updating over Wi‑Fi isn't possible. Upload new firmware over USB on the Upload to the board page.\"}"));
     return;
   }
-  bool ok = !Update.hasError();
+  bool ok = !Update.hasError() && Update.isFinished();
   sendJson(ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
   if (ok) {
     delay(250);
@@ -649,9 +693,18 @@ static void handleOtaDone() {
 }
 
 static void handleOtaUpload() {
+  if (!server.hasUpload()) return;  // tělo bez formuláře (dřív pád desky na prázdném ukazateli)
   HTTPUpload &up = server.upload();
-  if (up.status == UPLOAD_FILE_START) otaRefused = !requestAllowed() || !authOk();
+  if (up.status == UPLOAD_FILE_START) {
+    otaStarted = true;
+    otaRefused = !requestAllowed() || !authOk();
+  }
   if (otaRefused) return;  // nahrání z cizí stránky se nezapíše
+  if (up.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();  // přerušené nahrání — nic nepřepnout
+    Serial.println("OTA preruseno");
+    return;
+  }
   if (up.status == UPLOAD_FILE_START) {
     Serial.println("OTA zacatek");
     if (!boardHasOtaSlot()) { Serial.println("OTA: neni druhe misto na program"); return; }
@@ -691,16 +744,35 @@ void webBegin() {
   server.on("/api/time", HTTP_POST, guarded(handleTime));
   server.on("/api/wifi", HTTP_POST, guarded(handleWifi));
   server.on("/api/pwm-sim", HTTP_POST, guarded(handlePwmSim));
-  server.on("/api/scan", HTTP_GET, guarded(handleScan));
+  server.on("/api/scan", HTTP_GET, guardedAuth(handleScan));
   server.on("/api/ble", HTTP_GET, guarded(handleBle));
   server.on("/api/espnow", HTTP_GET, guarded(handleEspnow));
-  server.on("/api/i2c-scan", HTTP_GET, guarded(handleI2cScan));
+  server.on("/api/i2c-scan", HTTP_GET, guardedAuth(handleI2cScan));
   server.on("/api/notify-test", HTTP_POST, guarded(handleNotifyTest));
   server.on("/api/cmd", HTTP_POST, guarded(handleCmd));
   server.on("/api/feed", HTTP_POST, guarded(handleFeed));
   server.on("/api/reboot", HTTP_POST, guarded(handleReboot));
   server.on("/api/reset", HTTP_POST, guarded(handleReset));
-  server.on("/api/ota", HTTP_POST, guarded(handleOtaDone), handleOtaUpload);
+  server.on("/api/ota", HTTP_POST, []() {
+    // PIN a původ se ověřily už na začátku nahrávání (handleOtaUpload) — podruhé by se špatný PIN počítal 2×
+    bool started = otaStarted, refused = otaRefused;
+    otaStarted = false;
+    if (!requestAllowed()) { sendForbidden(); return; }
+    if (refused) { sendNeedPin(); return; }
+    if (!started) {  // prázdný požadavek bez souboru dřív vrátil „OK“ a restartoval desku
+      sendJson(400, L("{\"ok\":false,\"error\":\"Chybí soubor firmwaru.\"}", "{\"ok\":false,\"error\":\"The firmware file is missing.\"}"));
+      return;
+    }
+    stateLock();
+    handleOtaDone();
+    stateUnlock();
+  }, handleOtaUpload);
+  server.on("/api/logout", HTTP_POST, []() {  // „Zamknout tenhle prohlížeč“ zruší i token v desce
+    if (!requestAllowed()) { sendForbidden(); return; }
+    String t = server.header("X-Plugo-Token");
+    for (String &k : tokens) if (k.length() && t.length() == 32 && sameText(k, t)) k = "";
+    sendJson(200, "{\"ok\":true}");
+  });
   server.on("/api/login", HTTP_POST, []() {
     if (!requestAllowed()) { sendForbidden(); return; }
     JsonDocument doc;

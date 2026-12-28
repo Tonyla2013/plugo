@@ -37,6 +37,12 @@ function sanitizeDemoConfig(raw) {
       password: ""
     };
   }
+  // tajné věci z návrhu na počítači nesmí na veřejný web: PIN, skupina ESP-NOW, heslo sítě desky, kam chodí zprávy
+  delete cfg.security;
+  if (cfg.espnow && typeof cfg.espnow === "object") cfg.espnow = { ...cfg.espnow, group: "", share: false };
+  for (const b of cfg.blocks || []) {
+    if (b && b.kind === "notify") { b.target = ""; b.token = ""; }
+  }
   for (const b of cfg.blocks || []) {
     // jen teploměr umí zdroj „sim“; u ostatních čidel by „sim“ neprošel kontrolou návrhu
     // a ukázka by nešla uložit (ani nahrát do desky)

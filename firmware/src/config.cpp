@@ -306,6 +306,11 @@ static PinUse pinUse(const Block &b) {
 // v3.1: vlastní piny prvku navíc k „pin“ (roleta: DOLŮ).
 static int ownExtraPins(const Block &b, int *out) {
   int n = 0;
+  if (b.kind == Kind::AnalogMux) {
+    const int mp[] = {b.pin2, b.freq, b.fadeMs, b.fadeStep, b.fadeStepMs};
+    for (int p : mp) if (p >= 0) out[n++] = p;
+    return n;
+  }
   if (b.kind == Kind::Cover || b.kind == Kind::Motor || b.kind == Kind::Stepper) out[n++] = b.pin2;
   if (b.kind == Kind::Sensor && b.source == "encoder" && b.pin3 >= 0) out[n++] = b.pin3;
   if (b.kind == Kind::Sensor && (b.source == "max31855" || b.source == "max31865")) {
@@ -525,6 +530,10 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
 
   int index = 0;
   // rovnou celá kapacita — postupné zvětšování vektoru potřebuje na chvíli starý i nový blok RAM najednou
+  if (doc["blocks"].as<JsonArray>().size() > 32) {  // dřív se nejdřív alokovalo — 600 prázdných {} = restart
+    err = L("Nejvýše 32 prvků.", "At most 32 parts.");
+    return false;
+  }
   next.blocks.reserve(doc["blocks"].as<JsonArray>().size());
   for (JsonObject item : doc["blocks"].as<JsonArray>()) {
     if (next.blocks.size() >= 32) {
@@ -1020,6 +1029,14 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         return false;
       }
     }
+    if (b.kind == Kind::AnalogMux) {
+      // výběr kanálu S0–S3 a EN: vlastní klíče, -1 = nepoužito (dřív se brala pole PWM: 5000 / GPIO 0)
+      b.pin2 = item["s0"] | -1;
+      b.freq = item["s1"] | -1;
+      b.fadeMs = item["s2"] | -1;
+      b.fadeStep = item["s3"] | -1;
+      b.fadeStepMs = item["en"] | -1;
+    }
     if (b.kind == Kind::BoardRgb && !boardRgbPinOk(b.pin)) b.pin = boardRgbDefault();
 
     if (b.kind == Kind::PwmMap && !(b.inMax > b.inMin)) {
@@ -1105,6 +1122,11 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       err = "GPIO " + String(b.pin) + L(" umí jen vstup — „", " is input only — “") + b.name + L("“ potřebuje pin, který umí i výstup.", "” needs a pin that can also output.");
       return false;
     }
+    // druhý pin dvoupinových čidel (HX711, HC-SR04, enkodér, UART…) — dřív se nekontroloval (piny flash → zamrznutí)
+    if (b.kind == Kind::Sensor && sensorIsDual(b.source) && !pinOk(b.pin2)) {
+      err = "GPIO " + String(b.pin2) + L(" u „", " in “") + b.name + L("“ na desce ", "” on the board ") + boardChipName() + L(" nelze použít.", " can't be used.");
+      return false;
+    }
     if (b.pin2 >= 0 && boardPinInputOnly(b.pin2) && !pinMayBeInputOnly(b, 2)) {
       err = "GPIO " + String(b.pin2) + L(" umí jen vstup — u „", " is input only — in “") + b.name + L("“ nejde.", "” it won't work.");
       return false;
@@ -1159,7 +1181,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
   }
   // v3.1: další vlastní piny (roleta DOLŮ…) nesmí kolidovat s ničím jiným.
   for (auto &b : next.blocks) {
-    int ex[4];
+    int ex[6];
     int n = ownExtraPins(b, ex);
     for (int i = 0; i < n; i++) {
       int p = ex[i];
@@ -1462,10 +1484,11 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
       o["pin2"] = b.pin2;
     }
     if (b.kind == Kind::AnalogMux) {
-      o["freq"] = b.freq;
-      o["fadeMs"] = b.fadeMs;
-      o["fadeStep"] = b.fadeStep;
-      o["fadeStepMs"] = b.fadeStepMs;
+      o["s0"] = b.pin2;
+      o["s1"] = b.freq;
+      o["s2"] = b.fadeMs;
+      o["s3"] = b.fadeStep;
+      o["en"] = b.fadeStepMs;
       o["invert"] = b.invert;
     }
     if (b.kind == Kind::AnalogChannel) {
@@ -1740,13 +1763,24 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
 void saveNow() {
   savePending = false;
   if (!fsOk) return;
-  File file = LittleFS.open("/config.json", "w");
+  // nejdřív do dočasného souboru, pak přejmenovat — výpadek proudu při zápisu dřív smazal celý návrh i PIN
+  String json = configToJson(gCfg);
+  File file = LittleFS.open("/config.tmp", "w");
   if (!file) {
     Serial.println("Ulozeni nastaveni selhalo");
     return;
   }
-  file.print(configToJson(gCfg));
+  size_t wrote = file.print(json);
   file.close();
+  if (wrote != json.length()) {
+    Serial.println("Ulozeni nastaveni selhalo (malo mista)");
+    LittleFS.remove("/config.tmp");
+    return;
+  }
+  if (!LittleFS.rename("/config.tmp", "/config.json")) {
+    LittleFS.remove("/config.json");
+    LittleFS.rename("/config.tmp", "/config.json");
+  }
 }
 
 void requestSave() {

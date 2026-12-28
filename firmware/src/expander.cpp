@@ -90,6 +90,8 @@ void expanderWrite(const Block &exp, int channel, bool logicalOn, bool activeLow
   int maxCh = e->is8575 ? 15 : 7;
   if (channel > maxCh) return;
   uint16_t bit = (uint16_t)(1 << channel);
+  // PCF8574/8575 umí proud jen „stáhnout“ (sink): zapnuto = 0 na pinu. Moduly relé a LED na VCC
+  // tak svítí/spínají bez přepínače „aktivní v LOW“; ten logiku obrací.
   bool level = logicalOn ^ activeLow;
   if (level) e->shadow &= (uint16_t)~bit;
   else e->shadow |= bit;
@@ -98,13 +100,14 @@ void expanderWrite(const Block &exp, int channel, bool logicalOn, bool activeLow
 
 bool expanderRead(const Block &exp, int channel) {
   ExpBind *e = bindOf(exp.id);
-  if (!e || channel < 0) return false;
+  if (!e || channel < 0 || channel > (e->is8575 ? 15 : 7)) return false;
   ensureWire(e->sda, e->scl);
   int need = e->is8575 ? 2 : 1;
   if (Wire.requestFrom((int)e->addr, need) != need) return false;
   uint16_t raw = Wire.read();
   if (e->is8575) raw |= ((uint16_t)Wire.read() << 8);
-  e->shadow = raw;
+  // stav výstupů (shadow) se NEpřepisuje přečtenou hodnotou — vstup v LOW by jinak při dalším zápisu
+  // zůstal natrvalo výstupem LOW. Vstupy mají v shadow trvale 1 (PCF: 1 = vstup / slabý pull-up).
   bool low = (raw & (1 << channel)) == 0;
   return low;
 }

@@ -130,8 +130,7 @@ static void handleLine(const String &l) {
   } else if (rest == "GET") {
     // Diagnostika: návrh v desce, heslo Wi‑Fi se nikdy neposílá.
     JsonDocument d;
-    if (deserializeJson(d, configToJson(gCfg))) { reply("ERR json"); return; }
-    if (!d["wifi"]["password"].isNull()) d["wifi"]["password"] = String(gCfg.pass.length() ? "***" : "");
+    if (deserializeJson(d, configToJson(gCfg, true))) { reply("ERR json"); return; }  // bez hesel, PINu a tokenů
     String j;
     serializeJson(d, j);
     reply("CFG " + j);

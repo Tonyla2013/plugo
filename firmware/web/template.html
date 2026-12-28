@@ -1099,15 +1099,19 @@ function pinDialog(msg) {
   return new Promise((resolve) => {
     const box = document.createElement("div");
     box.className = "pin-modal";
-    box.innerHTML = '<form class="pin-card"><h2>🔒 Zadej PIN</h2><p class="muted">' + msg + '</p>' +
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-label", "Zadej PIN");
+    box.innerHTML = '<form class="pin-card"><h2>🔒 Zadej PIN</h2><p class="muted">' + esc(msg) + '</p>' +
       '<input type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" pattern="[0-9]*" aria-label="PIN">' +
       '<div class="actions"><button type="submit" class="primary">Odemknout</button><button type="button" data-x>Zrušit</button></div></form>';
     document.body.appendChild(box);
     const input = box.querySelector("input");
-    const done = (v) => { box.remove(); resolve(v); };
+    const esc0 = (e) => { if (e.key === "Escape") done(null); };
+    const done = (v) => { document.removeEventListener("keydown", esc0); box.remove(); resolve(v); };
     box.querySelector("[data-x]").onclick = () => done(null);
     box.querySelector("form").onsubmit = (e) => { e.preventDefault(); done(input.value.replace(/\D/g, "")); };
-    box.addEventListener("keydown", (e) => { if (e.key === "Escape") done(null); });
+    document.addEventListener("keydown", esc0);
     setTimeout(() => input.focus(), 30);
   });
 }
@@ -1117,7 +1121,7 @@ async function askPin() {
     let msg = "Změny na této desce jsou zamčené. Prohlížet jde i bez PINu.";
     for (;;) {
       const pin = await pinDialog(msg);
-      if (pin == null) return false;
+      if (pin == null) { localStorage.removeItem(PIN_KEY); return false; }
       const res = await window.__realFetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.ok) { if (body.token) localStorage.setItem(PIN_KEY, body.token); state.auth = true; return true; }
@@ -1140,7 +1144,8 @@ if (!HOST && typeof window !== "undefined" && window.fetch) {
       return window.__realFetch(url, Object.assign({}, opts, { headers: h }));
     };
     let res = await send();
-    if (method !== "GET" && res.status === 401 && (await askPin())) res = await send();
+    if (res.status === 401 && (await askPin())) res = await send();
+    if (res.status === 429) toast("Moc špatných pokusů o PIN — chvíli počkej a zkus to znovu.");
     return res;
   };
 }
@@ -1158,6 +1163,12 @@ let wireDrag = null;
 let drag = null;
 let layoutDrag = null;
 let nodeDrag = null;
+/** Tajné téma ntfy — kryptografická náhoda (Math.random jde předpovědět). */
+function randomTopic() {
+  const a = new Uint8Array(8);
+  (window.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => { a[i] = Math.random() * 256; });
+  return Array.from(a, (x) => "abcdefghijklmnopqrstuvwxyz0123456789"[x % 36]).join("") + Array.from(a.slice(0, 2), (x) => (x % 10)).join("");
+}
 function gnid() { return "n" + Math.random().toString(36).slice(2, 8); }
 const FN_GROUPS = [
   {
@@ -2821,7 +2832,7 @@ function ruleRows(list, prefix, step, only, hideDelete) {
       '<select data-field="' + prefix + '-id" data-index="' + i + '"' + mark + '>' + ruleCardOptions(row.id, false) + "</select>" +
       '<select data-field="' + prefix + '-op" data-index="' + i + '"' + mark + '>' + op(row) + "</select>" +
       (binary ? "" : '<input type="number" data-field="' + prefix + '-value" data-index="' + i + '"' + mark +
-        ' min="' + p.min + '" max="' + p.max + '" step="' + p.step + '" value="' + (row.value ?? p.def) + '"><span class="muted">' + unit + "</span>") +
+        ' min="' + p.min + '" max="' + p.max + '" step="' + p.step + '" value="' + esc(String(row.value ?? p.def)) + '"><span class="muted">' + unit + "</span>") +
       (hideDelete ? "" : '<button type="button" data-act="del-' + prefix + '" data-index="' + i + '"' + mark + '>Smazat</button>') + "</div>";
   }).join("");
 }
@@ -3119,7 +3130,7 @@ function condMenuHtml(n) {
       body += '<div class="sheet-section"><span class="sec-label">3 · Hodnota' + unit + "</span>" +
         "<label>" + esc(p.label) + " · " + p.min + "…" + p.max + "</label>" +
         '<input type="number" data-field="graph-value"' + mark +
-        ' min="' + p.min + '" max="' + p.max + '" step="' + p.step + '" value="' + (n.value ?? p.def) + '"></div>';
+        ' min="' + p.min + '" max="' + p.max + '" step="' + p.step + '" value="' + esc(String(n.value ?? p.def)) + '"></div>';
     }
   }
   body += '<button type="button" class="danger" data-act="del-graph-node" data-nid="' + esc(n.id) + '">Smazat vstup</button>';
@@ -3182,7 +3193,7 @@ function actMenuHtml(n) {
     if (notifyCard) body += '<p class="muted">Zpráva odejde ve chvíli, kdy podmínka <b>začne</b> platit. Dokud platí, další nechodí (a mezi zprávami je pauza nastavená na kartě zprávy).</p>';
     if (!switchCard && !notifyCard && act === "pwm") {
       body += '<div class="sheet-section"><span class="sec-label">3 · ' + (isMotionKind(target) ? "Poloha" : "Jas") + '</span><label>Procenta</label>' +
-        '<input type="number" data-field="graph-value"' + mark + ' min="' + motionMin(target) + '" max="100" step="1" value="' + (n.value ?? 50) + '"></div>';
+        '<input type="number" data-field="graph-value"' + mark + ' min="' + motionMin(target) + '" max="100" step="1" value="' + esc(String(n.value ?? 50)) + '"></div>';
     }
   }
   body += '<button type="button" class="danger" data-act="del-graph-node" data-nid="' + esc(n.id) + '">Smazat Tak</button>';
@@ -3282,13 +3293,13 @@ function ruleGraphBoard(block) {
     if (n.kind === "cond") {
       const text = condNodeText({ id: n.cardId, op: n.op, value: n.value, not: n.not });
       const outHot = ui.wireFrom && ui.wireFrom.id === n.id ? " armed" : "";
-      nodesHtml += '<div class="rnode when' + picked + '" data-node="1" data-nid="' + esc(n.id) + '" data-kind="cond" style="left:' + n.x + "px;top:" + n.y + "px;min-height:" + h + 'px">' +
+      nodesHtml += '<div class="rnode when' + picked + '" data-node="1" data-nid="' + esc(n.id) + '" data-kind="cond" style="left:' + numTxt(n.x) + "px;top:" + numTxt(n.y) + "px;min-height:" + h + 'px">' +
         '<span class="tag">Vstup</span><b>' + esc(text.title) + "</b><span>" + esc(text.line) + '</span>' +
         '<i class="rport out' + outHot + '" data-act="port" data-nid="' + esc(n.id) + '" data-port="out" title="Táhni nebo klikni — začátek čáry"></i>' +
         "</div>";
     } else if (n.kind === "gate") {
       const join = knownJoin(n.join) ? n.join : "and";
-      nodesHtml += '<div class="rnode gate' + picked + '" data-node="1" data-nid="' + esc(n.id) + '" data-kind="gate" style="left:' + n.x + "px;top:" + n.y + "px;min-height:" + h + 'px">' +
+      nodesHtml += '<div class="rnode gate' + picked + '" data-node="1" data-nid="' + esc(n.id) + '" data-kind="gate" style="left:' + numTxt(n.x) + "px;top:" + numTxt(n.y) + "px;min-height:" + h + 'px">' +
         gateInPortsHtml(n, g) +
         "<b>" + esc(joinLabel(join)) + "</b><span>" + esc(gateStory(n)) + "</span>" +
         '<i class="rport out-then" data-act="port" data-nid="' + esc(n.id) + '" data-port="yes" title="Když platí"></i>' +
@@ -3297,7 +3308,7 @@ function ruleGraphBoard(block) {
     } else if (n.kind === "act") {
       const text = actNodeText({ id: n.cardId, act: n.act, value: n.value, r: n.r, g: n.g, b: n.b, address: n.address, rgbEffect: n.rgbEffect, rgbAll: n.rgbAll });
       const conflicts = n.cardId ? cardDriveConflicts(n.cardId, block.id, n.id) : [];
-      nodesHtml += '<div class="rnode then' + picked + '" data-node="1" data-nid="' + esc(n.id) + '" data-kind="act" style="left:' + n.x + "px;top:" + n.y + "px;min-height:" + h + 'px">' +
+      nodesHtml += '<div class="rnode then' + picked + '" data-node="1" data-nid="' + esc(n.id) + '" data-kind="act" style="left:' + numTxt(n.x) + "px;top:" + numTxt(n.y) + "px;min-height:" + h + 'px">' +
         '<span class="tag">Tak</span><b>' + esc(text.title) + "</b><span>" + esc(text.line) + "</span>" +
         (conflicts.length ? '<span class="warn-line">kolize: ' + esc(conflicts.join(", ")) + "</span>" : "") +
         '<i class="rport in' + (ui.wireFrom ? " hot" : "") + '" data-act="port" data-nid="' + esc(n.id) + '" data-port="in"></i>' +
@@ -3401,20 +3412,20 @@ function gateMenuHtml(n) {
     if (gateNeedsTime(join)) {
       body += '<div class="sheet-section"><span class="sec-label">Časování</span>' +
         "<label>" + (join === "cycle" ? "Zapnuto (s)" : join === "hours" ? "Motohodiny" : join === "ctu" ? "Počet" : "Sekundy") + "</label>" +
-        '<input type="number" data-field="graph-value"' + mark + ' min="0.1" step="0.1" value="' + (n.value > 0 ? n.value : (join === "hours" ? 100 : join === "ctu" ? 5 : 5)) + '">';
+        '<input type="number" data-field="graph-value"' + mark + ' min="0.1" step="0.1" value="' + esc(String(n.value > 0 ? n.value : (join === "hours" ? 100 : join === "ctu" ? 5 : 5))) + '">';
       if (join === "cycle") {
-        body += '<label>Vypnuto (s)</label><input type="number" data-field="graph-value2"' + mark + ' min="0.1" step="0.1" value="' + (n.value2 > 0 ? n.value2 : 5) + '">';
+        body += '<label>Vypnuto (s)</label><input type="number" data-field="graph-value2"' + mark + ' min="0.1" step="0.1" value="' + esc(String(n.value2 > 0 ? n.value2 : 5)) + '">';
       }
       body += "</div>";
     }
     if (gateNeedsSchedule(join)) {
       body += '<div class="sheet-section"><span class="sec-label">Interval dne</span>' +
-        '<label>Od (minuty 0–1439)</label><input type="number" data-field="graph-value"' + mark + ' min="0" max="1439" step="1" value="' + (n.value || 0) + '">' +
-        '<label>Do</label><input type="number" data-field="graph-value2"' + mark + ' min="0" max="1439" step="1" value="' + (n.value2 || 0) + '"></div>';
+        '<label>Od (minuty 0–1439)</label><input type="number" data-field="graph-value"' + mark + ' min="0" max="1439" step="1" value="' + esc(String(n.value || 0)) + '">' +
+        '<label>Do</label><input type="number" data-field="graph-value2"' + mark + ' min="0" max="1439" step="1" value="' + esc(String(n.value2 || 0)) + '"></div>';
     }
     if (join === "astro") {
       body += '<div class="sheet-section"><span class="sec-label">Posun</span><label>Minuty</label>' +
-        '<input type="number" data-field="graph-value"' + mark + ' step="1" value="' + (n.value || 0) + '"></div>';
+        '<input type="number" data-field="graph-value"' + mark + ' step="1" value="' + esc(String(n.value || 0)) + '"></div>';
     }
     if (gateNeedsCard(join)) {
       const p = watchProfile(blockById(n.cardId));
@@ -3426,10 +3437,10 @@ function gateMenuHtml(n) {
         body += '<div class="sheet-section"><span class="sec-label">Meze' + unit + "</span>" +
           "<label>" + (join === "hyst" ? "Zapni pod" : "Minimum") + " · " + p.min + "…" + p.max + "</label>" +
           '<input type="number" data-field="graph-value"' + mark +
-          ' min="' + p.min + '" max="' + p.max + '" step="' + p.step + '" value="' + (n.value ?? p.def) + '">' +
+          ' min="' + p.min + '" max="' + p.max + '" step="' + p.step + '" value="' + esc(String(n.value ?? p.def)) + '">' +
           "<label>" + (join === "hyst" ? "Vypni nad" : "Maximum") + "</label>" +
           '<input type="number" data-field="graph-value2"' + mark +
-          ' min="' + p.min + '" max="' + p.max + '" step="' + p.step + '" value="' + (n.value2 ?? p.def2) + '"></div>';
+          ' min="' + p.min + '" max="' + p.max + '" step="' + p.step + '" value="' + esc(String(n.value2 ?? p.def2)) + '"></div>';
       }
     }
   }
@@ -4566,12 +4577,12 @@ function pinLockHtml() {
 }
 /** v3.3.1 Heslo vlastní sítě desky (Plugo-XXXX). */
 function apPassHtml(wifi) {
-  const name = state.ap || "Plugo-XXXX";
+  const name = esc(state.ap || "Plugo-XXXX");
   const own = wifi.apPassSet || (wifi.apPass || "").length >= 8;
   let status;
   if (DEMO || HOST) status = "Jakmile je nastavená domácí Wi‑Fi, dostane síť desky heslo — nikdo cizí v dosahu se k desce nepřipojí.";
   else if (state.apSecured) status = "🔒 Síť „" + name + "“ je chráněná heslem: " + (own ? "vlastním heslem níže." : "<b>stejným jako tvoje domácí Wi‑Fi</b>.");
-  else if (wifi.ssid) status = "🔓 Síť „" + name + "“ je teď otevřená — domácí Wi‑Fi se nepřipojila (po 3 minutách se síť desky otevře, abys ji mohl znovu nastavit). Až se deska připojí, zamkne se.";
+  else if (wifi.ssid) status = "🔓 Síť „" + name + "“ je teď otevřená — deska se ještě nepřipojila k domácí Wi‑Fi. Až se připojí, zamkne se.";
   else status = "🔓 Síť „" + name + "“ je otevřená, dokud nenastavíš domácí Wi‑Fi.";
   return "<h2>Síť desky " + helpDot("appass") + "</h2><p class=\"muted\">" + status + "</p>" +
     '<label>Vlastní heslo sítě desky (aspoň 8 znaků, nepovinné)<input data-field="ap-pass" type="password" maxlength="63" autocomplete="new-password" value="' + esc(wifi.apPass || "") + '"' +
@@ -4616,7 +4627,7 @@ function systemHtml() {
     "<p class=\"muted\">Home Assistant discovery a stavy na brokeru. Vypnuto = jen lokální web.</p>" +
     checkMqtt(mqtt) +
     '<label>Broker<input data-field="mqtt-host" value="' + esc(mqtt.host || "") + '" maxlength="64"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
-    '<label>Port<input data-field="mqtt-port" type="number" value="' + (mqtt.port || 1883) + '" min="1" max="65535"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
+    '<label>Port<input data-field="mqtt-port" type="number" value="' + esc(String(mqtt.port || 1883)) + '" min="1" max="65535"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
     '<label>Uživatel<input data-field="mqtt-user" value="' + esc(mqtt.user || "") + '" maxlength="32"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
     '<label>Heslo<input data-field="mqtt-password" type="password" value="' + esc(mqtt.password || "") + '" maxlength="64" autocomplete="off"' + (mqtt.passSet && !mqtt.password ? ' placeholder="•••••• uložené v desce"' : "") + (mqtt.enabled ? "" : " disabled") + "></label>" +
     '<label>Předpona topic<input data-field="mqtt-prefix" value="' + esc(mqtt.prefix || "esp_os") + '" maxlength="32"' + (mqtt.enabled ? "" : " disabled") + "></label>" +
@@ -5929,7 +5940,7 @@ async function onClick(ev) {
   if (act === "n-topic") {
     const b = blockById(el.dataset.id);
     if (!b) return;
-    b.target = "espos-" + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 6);
+    b.target = "espos-" + randomTopic();
     scheduleSave();
     render();
     toast("Téma vymyšleno — stejné teď napiš do aplikace ntfy v telefonu.");
@@ -6630,7 +6641,10 @@ async function onClick(ev) {
     toast(pin ? "🔒 Hotovo. Zapiš si PIN — bez něj půjde deska odemknout jen přes USB." : "PIN zrušený.");
     return;
   }
-  if (act === "pin-lock") { localStorage.removeItem(PIN_KEY); state.auth = false; render(); toast("Tenhle prohlížeč je zamčený."); return; }
+  if (act === "pin-lock") {
+    try { await fetch("/api/logout", { method: "POST" }); } catch (e) { /* deska nedostupná — token stejně zahodíme */ }
+    localStorage.removeItem(PIN_KEY); state.auth = false; render(); toast("Tenhle prohlížeč je zamčený."); return;
+  }
   if (act === "pin-unlock") { if (await askPin()) { render(); toast("Odemčeno ✓"); } return; }
   if (act === "ap-pass-clear") {
     config.wifi = config.wifi || {};
@@ -7403,7 +7417,7 @@ const HELP = {
   "servo.limits": { t: "Mezní úhly", b: "<p>Nejmenší a největší úhel, kam se servo smí natočit. Slider na kartě i automatizace se pohybují jen mezi nimi — páčka tak nikdy nenarazí do kraje mechaniky.</p>", ex: "Klapka je zavřená na 10° a otevřená na 100° → meze 10 a 100." },
   "cal": { t: "Kalibrace", b: "<p>Sondy (pH, ORP, EC, kyslík) časem stárnou a začnou ukazovat trochu jinak. Kalibrace je porovná se známým roztokem a deska si spočítá opravu.</p><p>Průvodce tě provede krok za krokem: ponoříš sondu, počkáš, až se hodnota <b>ustálí</b> (ukáže se ✓), a klikneš Uložit. Datum se zapíše a na přehledu ti připomene, až bude čas zase.</p><p>Kalibrační roztoky kupuj čerstvé — otevřený pufr vydrží jen pár týdnů.</p>", ex: "pH sonda: pufr 7,00 → uložit, pufr 4,00 → uložit. Hotovo za 5 minut." },
   "pin": { t: "Zámek PINem", b: "<p>Bez PINu může desku měnit kdokoli, kdo je v tvé domácí síti (host na Wi‑Fi, napadený počítač…).</p><p>S PINem jde stránka dál <b>prohlížet</b>, ale každá <b>změna</b> (přepnutí, uložení návrhu, aktualizace, smazání) chce PIN. Prohlížeč si odemčení pamatuje až do restartu desky.</p><p>5 špatných pokusů = deska chvíli čeká (30 s, pak déle), takže PIN nejde uhádnout.</p><p><b>Zapomenutý PIN:</b> připoj desku USB kabelem k počítači, otevři plugo.nomix.cz a nahraj návrh přes Systém → Nahrát do desky — PIN se tím zruší. Kdo má desku v ruce, je majitel.</p>", ex: "PIN 4–8 číslic, třeba datum, které nikdo nezná." },
-  "appass": { t: "Heslo sítě desky", b: "<p>Deska má vlastní Wi‑Fi síť <b>Plugo-XXXX</b> — přes ni se nastavuje poprvé. Dřív byla pořád otevřená, takže se k desce mohl připojit kdokoli v dosahu (soused, ulice) a ovládat ji.</p><p>Teď: jakmile je nastavená domácí Wi‑Fi, síť desky dostane heslo. Pokud nevyplníš vlastní, je to <b>heslo tvé domácí Wi‑Fi</b> — to znáš jen ty.</p><p>Když se deska k domácí síti 3 minuty nepřipojí (třeba po změně hesla routeru), síť desky se zase otevře, abys ji mohl nastavit znovu.</p>", ex: "Telefon v síti Plugo-1A2B → zadej heslo své domácí Wi‑Fi." },
+  "appass": { t: "Heslo sítě desky", b: "<p>Deska má vlastní Wi‑Fi síť <b>Plugo-XXXX</b> — přes ni se nastavuje poprvé. Dřív byla pořád otevřená, takže se k desce mohl připojit kdokoli v dosahu (soused, ulice) a ovládat ji.</p><p>Teď: jakmile je nastavená domácí Wi‑Fi, síť desky dostane heslo. Pokud nevyplníš vlastní, je to <b>heslo tvé domácí Wi‑Fi</b> — to znáš jen ty.</p><p>Síť desky zůstane zamčená, i když domácí Wi‑Fi nejde (jinak by ji útočník otevřel tím, že 3 minuty ruší Wi‑Fi). Po změně hesla routeru: připoj se k síti desky <b>starým</b> heslem domácí Wi‑Fi, nebo nahraj návrh přes USB.</p>", ex: "Telefon v síti Plugo-1A2B → zadej heslo své domácí Wi‑Fi." },
   "reminders": { t: "Připomínky údržby", b: "<p>Věci, na které se snadno zapomene: vyprat filtr, vyměnit vodu, UV zářivku… Zadáš, jak často, a když přijde čas, ukáže se připomínka na přehledu v Hlášení.</p><p>Klikneš <b>Hotovo</b> a odpočet začne znovu.</p><p>Připomínky se ukládají do desky, takže je uvidíš z mobilu i z počítače.</p>" },
   "spi.cs": { t: "Piny SPI", b: "<p>Modul s MAX31855/MAX31865 komunikuje po sběrnici SPI: <b>SO/SDO</b> posílá data do desky, <b>CLK</b> je takt, <b>CS</b> vybírá čidlo a <b>SDI</b> (jen MAX31865) posílá data do čidla.</p><p>Můžeš použít libovolné volné piny — deska je ovládá programově. Každé čidlo potřebuje vlastní CS.</p>" },
   "feed": { t: "Krmení / údržba", b: "<p>Při krmení ryb nebo čištění akvária je potřeba na chvíli zastavit filtr a proudová čerpadla — jinak krmení odplave do filtru.</p><p>U karet, které mají zastavit, zaškrtni <b>Při krmení zastavit</b>. Na přehledu se objeví tlačítko <b>🐟 Krmení</b>: jedno klepnutí vše zastaví, po nastavené době (výchozí 10 min) se vše samo rozjede. Druhé klepnutí krmení ukončí hned.</p><p>Když deska mezitím restartuje, krmení se zruší a vše jede normálně.</p>", ex: "Filtr + proudové čerpadlo stop na 10 min, světlo svítí dál." },
@@ -8376,7 +8390,7 @@ function autoNotifyTopics(ids) {
     const b = blockById(id);
     if (!b || b.kind !== "notify" || String(b.target || "").trim()) continue;
     b.service = "ntfy";
-    b.target = "espos-" + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 6);
+    b.target = "espos-" + randomTopic();
     made.push(b);
   }
   return made;
@@ -9579,7 +9593,7 @@ function notifyEditor(block) {
       sources.map((b) => '<option value="' + esc(b.id) + '"' + (block.input === b.id ? " selected" : "") + ">" + esc(b.name) + "</option>").join("") + "</select></label>" +
     '<div class="explain">📱 Zpráva bude vypadat takto:<br><b>' + esc(block.name) + '</b><br><span data-live="npreview:' + id + '">' +
       esc(notifyText(block, notifyValueText(block) || "23,5 °C", hhmm(Math.floor((state.secondOfDay || 0) / 60)))) + "</span></div>" +
-    '<label>' + lab("Pauza mezi zprávami (minut)", "n.cooldown") + '<input type="number" data-field="n-cooldown" data-id="' + id + '" min="0" max="1440" step="1" value="' + (block.cooldown != null ? block.cooldown : 10) + '"></label>' +
+    '<label>' + lab("Pauza mezi zprávami (minut)", "n.cooldown") + '<input type="number" data-field="n-cooldown" data-id="' + id + '" min="0" max="1440" step="1" value="' + esc(String(block.cooldown != null ? block.cooldown : 10)) + '"></label>' +
     '<button type="button" class="primary" data-act="n-test" data-id="' + id + '">📨 Poslat zkušební zprávu</button>' +
     '<div class="explain"><b>Jak ji spustit?</b> Otevři <b>Automatizace</b> a do „Tak“ dej tuhle kartu s akcí <b>📱 pošli zprávu</b>. Třeba: Když Únik vody = VODA! → pošli zprávu.</div>';
 }

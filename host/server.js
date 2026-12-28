@@ -142,8 +142,27 @@ function startBuild() {
   return true;
 }
 
+/** Jen deska v domácí síti: soukromá IPv4 (10.x, 172.16–31.x, 192.168.x) nebo plugo.local.
+ *  Dřív stačily „4 čísla s tečkami“ — šlo poslat data kamkoli (127.0.0.1, veřejné adresy…). */
+const LAN = process.env.PLUGO_HOST_LAN === "1";
+
 function safeHost(value) {
-  return /^(\d{1,3}\.){3}\d{1,3}$/.test(value) || value === "plugo.local";
+  if (value === "plugo.local") return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value);
+  if (!m) return false;
+  const [a, b, c, d] = m.slice(1).map(Number);
+  if ([a, b, c, d].some((x) => x > 255) || d === 0 || d === 255) return false;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+/** Požadavek jen z tohoto počítače a z vlastní stránky — cizí web (CSRF) ani přesměrovaná doména (DNS rebinding) nesmí. */
+function requestOk(req) {
+  const host = String(req.headers.host || "").replace(/:\d+$/, "").toLowerCase();
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(host) && !(LAN && host)) return false;
+  if (req.method === "GET" || req.method === "HEAD") return true;
+  const origin = req.headers.origin;
+  if (!origin) return true;  // nástroje bez prohlížeče
+  try { return new URL(origin).host.toLowerCase() === String(req.headers.host || "").toLowerCase(); } catch { return false; }
 }
 
 /** Jaký čip má deska na adrese ip (null = nevíme — starší firmware nebo neodpovídá). */
@@ -168,7 +187,14 @@ async function pushOta(ip, pin) {
   if (there && BOARDS[there] && there !== boardId()) {
     throw Object.assign(new Error("Deska na " + ip + " je " + BOARDS[there].name + ", ale firmware je sestavené pro " + boardInfo().name + ". Změň desku v návrhu (Systém → Deska) a sestav znovu."), { plain: true });
   }
-  const data = fs.readFileSync(bin);
+  // deska přijímá firmware jako formulář (multipart) — surová data dřív končila nedostatkem paměti
+  const file = fs.readFileSync(bin);
+  const boundary = "----plugo" + Date.now().toString(16);
+  const data = Buffer.concat([
+    Buffer.from("--" + boundary + "\r\nContent-Disposition: form-data; name=\"firmware\"; filename=\"firmware.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n"),
+    file,
+    Buffer.from("\r\n--" + boundary + "--\r\n")
+  ]);
   return new Promise((resolve, reject) => {
     const req = http.request({
       host: ip,
@@ -177,7 +203,7 @@ async function pushOta(ip, pin) {
       method: "POST",
       timeout: 120000,
       headers: {
-        "Content-Type": "application/octet-stream",
+        "Content-Type": "multipart/form-data; boundary=" + boundary,
         "Content-Length": data.length,
         ...(pin ? { "X-Plugo-Pin": String(pin).replace(/\D/g, "").slice(0, 8) } : {})
       }
@@ -258,8 +284,14 @@ function sendFile(res, file) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, "http://localhost");
+  let url;
+  try { url = new URL(req.url, "http://localhost"); } catch { send(res, 400, "špatná adresa", "text/plain; charset=utf-8"); return; }
+  if (!requestOk(req)) { send(res, 403, JSON.stringify({ ok: false, error: "Jen z tohoto počítače." })); return; }
   try {
+    if (req.method === "GET" && url.pathname === "/install.html") {
+      sendFile(res, path.join(publicDir, "install.html"));
+      return;
+    }
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       sendFile(res, path.join(publicDir, "index.html"));
       return;
@@ -374,7 +406,8 @@ if (binsReady()) {
   buildOk = true;
   buildLog = "Na disku je sestavené firmware pro " + boardInfo().name + ".\n";
 }
-server.listen(port, "0.0.0.0", () => {
-  console.log("Plugo host: http://localhost:" + port);
+// Jen tento počítač. Kdo chce náhled i z telefonu v síti: PLUGO_HOST_LAN=1 (pak ale může každý v síti).
+server.listen(port, LAN ? "0.0.0.0" : "127.0.0.1", () => {
+  console.log("Plugo host: http://localhost:" + port + (LAN ? " (i z místní sítě)" : ""));
   console.log(pio ? "PlatformIO: " + pio.cmd + " " + pio.prefix.join(" ") : "PlatformIO nenalezeno");
 });

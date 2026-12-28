@@ -3306,8 +3306,8 @@
  "Automatické vypnutí může mít nejvýše 16 výstupů.": "Auto-off can be set on at most 16 outputs.",
  "Denní limit může mít nejvýše 16 výstupů.": "A daily limit can be set on at most 16 outputs.",
  "čas / tlačítko": "time / button",
- " funkce": "",
- " funkcí": "",
+ " funkce": " function",
+ " funkcí": " functions",
  "zatím nic": "nothing yet",
  "<p class=\"muted\">Po přihlášení k Wi-Fi se čas stáhne sám (NTP). Dokud není, křivky a časové plány stojí. Ruční čas platí, dokud nezvolíš čas ze sítě.</p>": "<p class=\"muted\">Once the board joins Wi-Fi, the time is fetched automatically (NTP). Until then, curves and time schedules wait. A manual time applies until you choose network time.</p>",
  "Střední Evropa (Praha, Berlín, Paříž)": "Central Europe (Prague, Berlin, Paris)",
@@ -3331,5 +3331,11 @@
  "<label>Časové pásmo<select data-field=\"tz\">": "<label>Time zone<select data-field=\"tz\">",
  "Token je uložený v desce — zkoušku pošli z desky.": "The token is stored on the board — send the test from the board.",
  "•••••• uložený v desce — vyplň jen při změně": "•••••• stored on the board — fill in only to change it",
- "× funkce)": "× function)"
+ "× funkce)": "× function)",
+ "Zadej PIN": "Enter PIN",
+ "Moc špatných pokusů o PIN — chvíli počkej a zkus to znovu.": "Too many wrong PIN attempts — wait a moment and try again.",
+ "abcdefghijklmnopqrstuvwxyz0123456789": null,
+ "“ je teď otevřená — deska se ještě nepřipojila k domácí Wi‑Fi. Až se připojí, zamkne se.": "” is open right now — the board hasn't joined your home Wi‑Fi yet. Once it does, it will lock.",
+ "/api/logout": null,
+ "<p>Deska má vlastní Wi‑Fi síť <b>Plugo-XXXX</b> — přes ni se nastavuje poprvé. Dřív byla pořád otevřená, takže se k desce mohl připojit kdokoli v dosahu (soused, ulice) a ovládat ji.</p><p>Teď: jakmile je nastavená domácí Wi‑Fi, síť desky dostane heslo. Pokud nevyplníš vlastní, je to <b>heslo tvé domácí Wi‑Fi</b> — to znáš jen ty.</p><p>Síť desky zůstane zamčená, i když domácí Wi‑Fi nejde (jinak by ji útočník otevřel tím, že 3 minuty ruší Wi‑Fi). Po změně hesla routeru: připoj se k síti desky <b>starým</b> heslem domácí Wi‑Fi, nebo nahraj návrh přes USB.</p>": "<p>The board has its own Wi‑Fi network <b>Plugo-XXXX</b> — that's how you set it up the first time. It used to be always open, so anyone in range (a neighbour, the street) could connect and control the board.</p><p>Now: as soon as your home Wi‑Fi is set, the board's network gets a password. If you don't fill in your own, it's <b>your home Wi‑Fi password</b> — only you know it.</p><p>The board's network stays locked even when the home Wi‑Fi is down (otherwise an attacker could open it by jamming the Wi‑Fi for 3 minutes). After changing your router password: join the board's network with the <b>old</b> home Wi‑Fi password, or upload the design over USB.</p>"
 }

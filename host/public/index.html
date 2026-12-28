@@ -105,7 +105,7 @@ async function refresh() {
   buildBtn.disabled = !!status.building;
   buildBtn.textContent = status.building ? "Sestavuji…" : "Sestavit";
   installEl.hidden = !status.ready;
-  document.getElementById("board").innerHTML = "· deska <b>" + (status.boardName || "ESP32-S3") + "</b> (změna v návrhu → Systém → Deska)";
+  document.getElementById("board").innerHTML = "· deska <b>" + String(status.boardName || "ESP32-S3").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";") + "</b> (změna v návrhu → Systém → Deska)";
   stateEl.textContent = !status.pio
     ? "Na tomhle počítači chybí PlatformIO."
     : status.building
