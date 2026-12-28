@@ -34,6 +34,7 @@
   label.check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
   label.check input { margin-top: 4px; accent-color: #FFB547; }
   details.why { margin-top: 4px; }
+  details.why-out { margin: -6px 0 10px 34px; }  /* pod volbou „Víc místa“, mimo label — klik už ji nepřepne */
   details.why summary { cursor: pointer; color: #FFB547; font-size: 14px; }
   details.why p { margin: 6px 0 0; }
   button { font: inherit; font-weight: 600; color: #E8E6E1; background: #2A2A28; border: 1px solid #2A2A28; border-radius: 3px; padding: 10px 16px; min-height: 44px; cursor: pointer; }
@@ -98,8 +99,8 @@
     <h2>Options</h2>
     <label class="check"><input type="checkbox" id="opt-fw" checked><span><b>Upload the Plugo firmware</b><br><span class="muted">Turn off if the board already has Plugo and you only want to send a new design.</span></span></label>
     <label class="check"><input type="checkbox" id="opt-erase" checked><span><b>Erase the board's whole memory</b><br><span class="muted">Recommended for the first install. Also erases stored sensor logs.</span></span></label>
-    <label class="check"><input type="checkbox" id="opt-noota"><span><b>More space — no program backup</b><br><span class="muted" id="noota-text">Sensor log storage also gets the space otherwise reserved for updates over Wi‑Fi. New firmware can then be uploaded only by cable, here on this page.</span>
-      <details class="why"><summary>Why are there two programs in the board?</summary><p class="muted">When updating over Wi‑Fi the running program can't be overwritten — the board reads its instructions from it, and if power or Wi‑Fi dropped halfway, nothing would be left to start. So the new version is uploaded to a second slot, checked, and only then does the board switch; if something goes wrong, the old one keeps running. When you upload only by cable (like here), the second slot stays empty.</p></details></span></label>
+    <label class="check"><input type="checkbox" id="opt-noota"><span><b>More space — no program backup</b><br><span class="muted" id="noota-text">Sensor log storage also gets the space otherwise reserved for updates over Wi‑Fi. New firmware can then be uploaded only by cable, here on this page.</span></span></label>
+      <details class="why why-out"><summary>Why are there two programs in the board?</summary><p class="muted">When updating over Wi‑Fi the running program can't be overwritten — the board reads its instructions from it, and if power or Wi‑Fi dropped halfway, nothing would be left to start. So the new version is uploaded to a second slot, checked, and only then does the board switch; if something goes wrong, the old one keeps running. When you upload only by cable (like here), the second slot stays empty.</p></details>
     <label class="check" id="ble-row"><input type="checkbox" id="opt-ble"><span><b>With Bluetooth (ESP32‑C3)</b><br><span class="muted">Firmware with Bluetooth thermometers. On 4 MB boards it only fits as one big program: no updates over Wi‑Fi, 1.4 MB storage. Switching erases the whole board. The ESP32‑S3 always has Bluetooth; the ESP32‑S2 has none, and on the classic ESP32 the Bluetooth firmware doesn't fit yet.</span></span></label>
     <label class="check"><input type="checkbox" id="opt-cfg" checked><span><b>Upload my design</b><br><span class="muted">Without it the board starts with the default design and its own Wi‑Fi network.</span></span></label>
     <div class="row" style="margin-top:12px">
@@ -206,12 +207,12 @@ function setStorage(val) {
 }
 $("opt-ble").onchange = () => {
   const on = $("opt-ble").checked;
-  if (on) { $("opt-fw").checked = true; $("opt-noota").checked = false; }
+  if (on) { $("opt-fw").checked = true; $("opt-noota").checked = false; $("opt-erase").disabled = false; }
   setStorage(on ? "ble" : $("opt-noota").checked ? "noota" : "");
 };
 $("opt-noota").onchange = () => {
   const on = $("opt-noota").checked;
-  if (on) { $("opt-fw").checked = true; $("opt-ble").checked = false; }  // rozdělení paměti se mění jen s firmwarem
+  if (on) { $("opt-fw").checked = true; $("opt-ble").checked = false; $("opt-erase").disabled = false; }  // rozdělení paměti se mění jen s firmwarem
   if (config) {
     if (on) config.storage = "noota"; else delete config.storage;
     if (configSource === BROWSER_SOURCE) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch (e) {} }
