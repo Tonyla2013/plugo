@@ -446,8 +446,9 @@ static float ntc10k(float volts) {
     float tK = 1.0f / (1.0f / 298.15f + logf(r / 10000.0f) / 3950.0f);
     return tK - 273.15f;
   };
-  float t = at(5.0f);
-  if (isnan(t)) t = at(3.3f);
+  // dělič z 3,3 V (vstup ESP32 víc nesnese). Dřív se nejdřív zkoušelo 5 V — to nikdy nevrátilo NAN,
+  // takže výpočet pro 3,3 V se nepoužil a teplota ujížděla o +16 až +25 °C.
+  float t = at(3.3f);
   if (isnan(t) || t < -20.0f || t > 80.0f) return NAN;
   return t;
 }
@@ -574,7 +575,7 @@ static uint32_t l0RetryAt = 0;
 
 static float readDistance(bool l1) {
   int mm = -1;
-  if (!l1 && !l0Ok && wantL0 && millis() >= l0RetryAt) {
+  if (!l1 && !l0Ok && wantL0 && (int32_t)(millis() - l0RetryAt) >= 0) {
     l0RetryAt = millis() + 10000;
     bindTof();
   }
@@ -1030,15 +1031,25 @@ static bool readAht() {
   return ahtT > -40 && ahtT < 85;
 }
 
+// HTU21D/SHT21: teplota (0xF3) a vlhkost (0xF5) jsou dvě samostatná měření bez držení hodin
+// (dřív neexistující příkaz 0xF6 a 4 bajty naráz → čidlo nikdy nečetlo).
+static bool htuMeasure(uint8_t cmd, uint32_t waitMs, uint16_t &raw) {
+  Wire.beginTransmission(0x40);
+  Wire.write(cmd);
+  if (Wire.endTransmission() != 0) return false;
+  delay(waitMs);
+  if (Wire.requestFrom((int)0x40, 3) != 3) return false;
+  raw = ((uint16_t)Wire.read() << 8) | Wire.read();
+  Wire.read();  // CRC
+  raw &= 0xFFFC;  // spodní 2 bity jsou stav
+  return true;
+}
+
 static bool readHtu() {
   if (!wireOk) return false;
-  Wire.beginTransmission(0x40);
-  Wire.write(0xF6);
-  if (Wire.endTransmission() != 0) return false;
-  delay(50);
-  if (Wire.requestFrom((int)0x40, 4) != 4) return false;
-  uint16_t rawT = ((uint16_t)Wire.read() << 8) | Wire.read();
-  uint16_t rawH = ((uint16_t)Wire.read() << 8) | Wire.read();
+  uint16_t rawT = 0, rawH = 0;
+  if (!htuMeasure(0xF3, 55, rawT)) return false;
+  if (!htuMeasure(0xF5, 20, rawH)) return false;
   htuT = -46.85f + 175.72f * (rawT / 65536.0f);
   htuH = -6.0f + 125.0f * (rawH / 65536.0f);
   if (htuH < 0) htuH = 0;
@@ -1097,13 +1108,25 @@ bool sensorsBinaryRead(const Block &b, bool &on) {
 static bool ads1115Read(uint8_t addr, int ch, float &volts) {
   if (!wireOk || ch < 0 || ch > 3) return false;
   if (!i2cPresent(addr)) return false;
-  uint16_t cfg = (uint16_t)(0x8000 | (ch << 12) | 0x0200);
+  // vstup AINx proti GND (MUX 100+ch) — dřív (ch << 12) = rozdílové vstupy (AIN0−AIN1 …);
+  // ±4,096 V, jednorázové měření, 128 vzorků/s (~8 ms; dřív 8/s = 125 ms, čekalo se jen 10 ms), komparátor vypnutý
+  uint16_t cfg = (uint16_t)(0x8000 | ((4 + ch) << 12) | 0x0200 | 0x0100 | 0x0080 | 0x0003);
   Wire.beginTransmission(addr);
   Wire.write(0x01);
   Wire.write((uint8_t)(cfg >> 8));
   Wire.write((uint8_t)(cfg & 0xFF));
   if (Wire.endTransmission() != 0) return false;
-  delay(10);
+  bool done = false;
+  for (int i = 0; i < 6 && !done; i++) {
+    delay(3);
+    Wire.beginTransmission(addr);
+    Wire.write(0x01);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom(addr, (uint8_t)2) != 2) return false;
+    done = (Wire.read() & 0x80) != 0;  // bit OS = převod hotový
+    Wire.read();
+  }
+  if (!done) return false;
   Wire.beginTransmission(addr);
   Wire.write(0x00);
   if (Wire.endTransmission(false) != 0) return false;
@@ -1151,7 +1174,11 @@ bool sensorsAnalogRead(const Block &b, float &value, bool &valid) {
   if (hub->kind == Kind::Ads1115) {
     int sda = -1, scl = -1;
     if (!resolveI2cFromBus(*hub, sda, scl)) return false;
-    if (!wireOk) Wire.begin(sda, scl);
+    if (!wireOk) {  // žádné jiné I2C čidlo sběrnici nezaložilo — dřív se Wire spustil, ale wireOk zůstal false a čtení vždy selhalo
+      sdaPin = sda;
+      sclPin = scl;
+      i2cRestore();
+    }
     uint8_t addr = (uint8_t)((int)hub->offset);
     if (!ads1115Read(addr, b.channel, raw)) return false;
   } else if (hub->kind == Kind::AnalogMux) {

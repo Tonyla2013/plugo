@@ -269,3 +269,20 @@ const char *kindName(Kind kind);
 bool sensorIsI2c(const String &s);
 bool sensorIsDual(const String &s);
 bool sensorIsDistance(const String &s);  // VL53L0X/L1X, HC-SR04 — kalibrace mode/inMin/inMax
+
+// Termín „do kdy“ (0 = žádný). Po uplynutí se vynuluje — jinak by se po ~24,8 dnech
+// rozdíl přetočil a termín by znovu „platil“ (zaseknuté motory, BLE/ESP-NOW sken napořád).
+static inline bool untilPending(uint32_t &until, uint32_t now) {
+  if (!until) return false;
+  if ((int32_t)(now - until) >= 0) { until = 0; return false; }
+  return true;
+}
+
+#include <driver/gpio.h>
+// Výstup s výchozí úrovní: úroveň se nastaví DŘÍV, než se pin přepne na výstup.
+// Dřív pinMode(OUTPUT) → na chvíli LOW → relé s „aktivní v LOW“ cvaklo (u rolety obě naráz).
+static inline void outPinInit(int pin, int level) {
+  gpio_set_level((gpio_num_t)pin, level ? 1 : 0);
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, level ? HIGH : LOW);
+}

@@ -117,11 +117,27 @@ $("go").onclick = async () => {
   }
   $("go").disabled = true;
   say("", "Připojuji k síti <b>" + esc(name) + "</b>…");
-  try { await fetch("/api/wifi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch (e) {}
+  const before = await state();
+  // deska se zámkem PINem: bez PINu změnu Wi‑Fi odmítne (401) — dřív to portál zahodil a po 25 s hlásil špatné heslo
+  const send = (pin) => fetch("/api/wifi", { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, pin ? { "X-Plugo-Pin": pin } : {}), body: JSON.stringify(body) });
+  let res = null;
+  try {
+    res = await send("");
+    if (res.status === 401) {
+      const pin = (prompt("Deska je zamčená PINem. Zadej PIN:") || "").replace(/\D/g, "");
+      if (!pin) { say("bad", "Bez PINu nejde Wi‑Fi změnit."); $("go").disabled = false; return; }
+      res = await send(pin);
+    }
+  } catch (e) {}
+  if (res && res.status === 401) { say("bad", "Špatný PIN."); $("go").disabled = false; return; }
+  if (res && res.status === 429) { say("bad", "Moc špatných pokusů o PIN — chvíli počkej a zkus to znovu."); $("go").disabled = false; return; }
+  if (res && !res.ok) { say("bad", "Deska nastavení odmítla (chyba " + res.status + ")."); $("go").disabled = false; return; }
+  // byla připojená k jiné síti → první vteřiny ještě hlásí starou (dřív falešné „Připojeno“ se starou adresou)
+  const wasOther = before && before.sta && before.wifiSsid !== name;
   for (let i = 0; i < 25; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     const s = await state();
-    if (s && s.sta) {
+    if (s && s.sta && s.wifiSsid === name && !(wasOther && i < 5 && s.staIp === before.staIp)) {
       say("ok", "Připojeno ✔ Deska má v síti <b>" + esc(name) + "</b> adresu <b>" + esc(s.staIp) + "</b>.<br>Přepni telefon zpátky na domácí Wi-Fi a otevři " + links(s.staIp) + ".<br>🔒 Síť desky bude mít za chvíli heslo — <b>stejné jako tvoje domácí Wi-Fi</b>, aby se k desce nepřipojil nikdo cizí.");
       $("go").disabled = false;
       showNow();

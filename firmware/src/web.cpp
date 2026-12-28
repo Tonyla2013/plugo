@@ -595,6 +595,10 @@ static void handleNotifyTest() {
       sendJson(409, L("{\"error\":\"Deska není připojená k internetu (Wi-Fi).\"}", "{\"error\":\"The board isn't connected to the internet (Wi-Fi).\"}"));
       return;
     }
+    if (notifyBusy()) {
+      sendJson(429, L("{\"error\":\"Zpráva se ještě odesílá — zkus to za chvíli.\"}", "{\"error\":\"A message is still being sent — try again in a moment.\"}"));
+      return;
+    }
     bool ok = notifySendNow(b, L("Zkušební zpráva z Plugo — funguje to! 🎉", "Test message from Plugo — it works! 🎉"));
     sendJson(ok ? 200 : 400, ok ? "{\"ok\":true}" : L("{\"error\":\"Chybí téma / chat id / token.\"}", "{\"error\":\"Topic / chat id / token is missing.\"}"));
     return;

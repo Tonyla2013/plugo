@@ -1164,6 +1164,15 @@ let drag = null;
 let layoutDrag = null;
 let nodeDrag = null;
 /** Tajné téma ntfy — kryptografická náhoda (Math.random jde předpovědět). */
+/** Hlavička HTTP smí mít jen znaky ISO‑8859‑1 — „Čerpadlo“ by fetch shodilo. ntfy rozumí zápisu =?UTF-8?B?…?=. */
+function mimeWord(text) {
+  const s = String(text || "");
+  if (/^[\x20-\x7e]*$/.test(s)) return s;
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return "=?UTF-8?B?" + btoa(bin) + "?=";
+}
 function randomTopic() {
   const a = new Uint8Array(8);
   (window.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => { a[i] = Math.random() * 256; });
@@ -1949,7 +1958,7 @@ function cardHtml(block, free) {
       '<div class="verdict" data-live="verdict:' + aid + '" style="display:none"></div></div>';
   }
   if (block.kind === "digital_out" && !isPulseOut(block) && clampAutoOffSec(block.autoOffSec)) {
-    body += '<div class="muted">⏱ Vypne se samo po ' + fmtDur(block.autoOffSec) + ' <span data-live="aoff:' + id + '"></span></div>';
+    body += '<div class="muted">⏱ Vypne se samo po ' + fmtDurHms(block.autoOffSec) + ' <span data-live="aoff:' + id + '"></span></div>';
   }
   body += timerSlot(block.id);
   return '<article class="card" data-id="' + id + '"><div class="card-head"><h3>' + esc(block.name) + "</h3>" +
@@ -4035,7 +4044,7 @@ function journalLogHtml() {
  * v3.1 Pohyb — servo
  * =================================================================== */
 /** 90 → „1 min 30 s“, 5400 → „1 h 30 min“. */
-function fmtDur(sec) {
+function fmtDurHms(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   return [h ? h + " h" : "", m ? m + " min" : "", r || !s ? r + " s" : ""].filter(Boolean).join(" ");
@@ -5145,7 +5154,35 @@ function onField(ev) {
   if (field === "mqtt-user") { config.mqtt.user = el.value.slice(0, 32); scheduleSave(); return; }
   if (field === "mqtt-password") { config.mqtt.password = el.value.slice(0, 64); scheduleSave(); return; }
   if (field === "mqtt-prefix") { config.mqtt.prefix = el.value.slice(0, 32) || "esp_os"; scheduleSave(); return; }
+  // pole Systému nepatří ke kartě — musí fungovat i bez otevřené karty (dřív tiše nic)
+  if (field === "panel-name") {
+    ensurePanels();
+    const pan = config.panels.find((p) => p.id === el.dataset.panel);
+    if (pan) { pan.name = el.value.slice(0, 32); scheduleSave(); }
+    return;
+  }
+  if (field === "cal-ref") {
+    if (ui.cal) ui.cal.ref = Number(el.value);
+    return;
+  }
+  if (field === "rem-text" || field === "rem-days") {
+    const r = (config.reminders || []).find((x) => x.id === el.dataset.rid);
+    if (!r) return;
+    if (field === "rem-text") r.text = el.value.slice(0, 60);
+    else r.days = clamp(Math.round(Number(el.value) || 30), 1, 3650);
+    scheduleSave();
+    if (ev.type === "change" && field === "rem-days") render();
+    return;
+  }
+  if (field === "tz") {
+    if (el.value) config.tz = el.value; else delete config.tz;
+    scheduleSave();
+    return;
+  }
+  // „block“ dřív vznikal až pod těmito řádky → chyba „Cannot access 'block' before initialization“
+  const block = fieldBlock(el);
   if (field === "use-expander") {
+    if (!block) return;
     if (el.checked) {
       const ex = config.blocks.find((b) => b.kind === "i2c_expander");
       if (!ex) { toast("Nejdřív přidej I2C expandér z katalogu."); el.checked = false; return; }
@@ -5162,19 +5199,13 @@ function onField(ev) {
     return;
   }
   if (field === "expanderId") {
+    if (!block) return;
     block.expanderId = el.value;
     block.pin = -1;
     scheduleSave();
     return;
   }
-  const block = fieldBlock(el);
   if (!block) return;
-  if (field === "panel-name") {
-    ensurePanels();
-    const pan = config.panels.find((p) => p.id === el.dataset.panel);
-    if (pan) { pan.name = el.value.slice(0, 32); scheduleSave(); }
-    return;
-  }
   if (field === "where") {
     setWhere(block, el.value);
     scheduleSave();
@@ -5218,6 +5249,7 @@ function onField(ev) {
     return;
   }
   if (field === "manual") { block.manual = el.checked; scheduleSave(); render(); return; }
+  if (field === "daylight") { block.daylight = el.checked; scheduleSave(); render(); return; }  // dřív se neukládalo
   if (field === "invert" || field === "activeLow" || field === "relax" || field === "bootOff" || field === "feedPause") {
     block[field] = el.checked;
     if (!el.checked && field === "feedPause") delete block.feedPause;
@@ -5225,26 +5257,8 @@ function onField(ev) {
     if (field === "bootOff" || field === "feedPause") render();
     return;
   }
-  if (field === "cal-ref") {
-    if (ui.cal) ui.cal.ref = Number(el.value);
-    return;
-  }
-  if (field === "rem-text" || field === "rem-days") {
-    const r = (config.reminders || []).find((x) => x.id === el.dataset.rid);
-    if (!r) return;
-    if (field === "rem-text") r.text = el.value.slice(0, 60);
-    else r.days = clamp(Math.round(Number(el.value) || 30), 1, 3650);
-    scheduleSave();
-    if (ev.type === "change" && field === "rem-days") render();
-    return;
-  }
   if (field === "rtd-wires") {
     if (el.value === "3w") block.mode = "3w"; else delete block.mode;
-    scheduleSave();
-    return;
-  }
-  if (field === "tz") {
-    if (el.value) config.tz = el.value; else delete config.tz;
     scheduleSave();
     return;
   }
@@ -5678,13 +5692,27 @@ function onField(ev) {
     else if (!el.value.trim()) { block.bleAddr = ""; scheduleSave(); }
     return;
   }
+  // pole, která dřív neměla obsluhu (změna se neuložila): stmívání, poloha pro východ/západ slunce, kanál
+  const ints = { fadeMs: [0, 600000], fadeStep: [0, 100], fadeStepMs: [0, 60000], channel: [0, 15] };
+  if (ints[field] && !(field === "channel" && block.kind === "spi_bus")) {  // u SPI je „channel“ pin MISO
+    block[field] = clamp(Math.round(Number(el.value) || 0), ints[field][0], ints[field][1]);
+    scheduleSave();
+    return;
+  }
+  if (field === "lat" || field === "lon") {
+    const lim = field === "lat" ? 89.9 : 180;
+    block[field] = clamp(Number(el.value) || 0, -lim, lim);
+    scheduleSave();
+    return;
+  }
   const numeric = ["freq", "offset", "target", "hysteresis", "tmin", "tmax", "inMin", "inMax", "outMin", "outMax", "v4", "v7", "scale", "kh"];
   if (numeric.includes(field)) {
     block[field] = field === "freq" ? clamp(parseInt(el.value, 10) || 5000, 100, 20000) : Number(el.value);
     if (field === "v4" || field === "v7") {
       block[field] = clamp(block[field], block.source === "level" ? 0 : 0.05, 3.3);
       // hladina: prázdná/plná může být i obráceně; kyslík používá jen v4
-      if (block.source !== "level" && block.source !== "do" && Number(block.v4) < Number(block.v7)) {
+      // prohodit až po dopsání (change) — při psaní (input) prázdné pole = 0 a hodnoty skákaly pod rukama
+      if (ev.type === "change" && block.source !== "level" && block.source !== "do" && Number(block.v4) < Number(block.v7)) {
         const swap = block.v4;
         block.v4 = block.v7;
         block.v7 = swap;
@@ -5697,8 +5725,12 @@ function onField(ev) {
       else if (block.source === "as7341") block.scale = clamp(block.scale, 0.1, 10);
       else block.scale = clamp(block.scale, 0.01, 20);
     }
-    if (field === "kh") block.kh = block.source === "hx711" ? clamp(block.kh, -16777216, 16777216) : block.source === "level" ? clamp(block.kh, 1, 5000) : block.source === "max31865" ? clamp(block.kh, 100, 5000) : block.source === "do" ? clamp(block.kh, 0, 40) : clamp(block.kh, 0, 30);
-    if (field === "offset" && block.source === "hx711") {
+    if (field === "kh" && block.kind === "doser") block.kh = clamp(block.kh, 0, 5000);  // denní limit dávkovače (ml)
+    else if (field === "kh") block.kh = block.source === "hx711" ? clamp(block.kh, -16777216, 16777216) : block.source === "level" ? clamp(block.kh, 1, 5000) : block.source === "max31865" ? clamp(block.kh, 100, 5000) : block.source === "do" ? clamp(block.kh, 0, 40) : clamp(block.kh, 0, 30);
+    if (field === "offset" && (block.kind === "ads1115" || block.kind === "i2c_expander")) {
+      block.offset = clamp(Math.round(block.offset), 3, 119);  // I2C adresa
+      delete block.i2cAddr;  // deska jinak dál brala starou adresu
+    } else if (field === "offset" && block.source === "hx711") {
       block.offset = clamp(block.offset, -100000, 100000);
     } else if (field === "offset" && (block.source === "orp" || block.source === "level")) {
       block.offset = clamp(block.offset, -500, 500);
@@ -9540,7 +9572,7 @@ async function notifyTest(block) {
     }
     if (block.service === "ntfy") {
       const server = (block.token || "https://ntfy.sh").replace(/\/$/, "");
-      const res = await fetch(server + "/" + encodeURIComponent(block.target), { method: "POST", body: text, headers: { Title: block.name } });
+      const res = await fetch(server + "/" + encodeURIComponent(block.target), { method: "POST", body: text, headers: { Title: mimeWord(block.name) } });
       toast(res.ok ? "Odesláno. Za pár vteřin by ti měla pípnout zpráva v ntfy." : "ntfy odpověděl chybou " + res.status + ".");
     } else if (block.service === "telegram") {
       if (!block.token) { toast(block.tokenSet ? "Token je uložený v desce — zkoušku pošli z desky." : "Chybí token bota."); return; }

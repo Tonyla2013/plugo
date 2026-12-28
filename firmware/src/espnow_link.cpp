@@ -59,6 +59,10 @@ static uint32_t groupHash(const String &g) {
   return h ? h : 1;
 }
 
+// Skupina pro příjem: onRecv běží ve vlákně Wi‑Fi a nesmí sahat na gCfg (String se může zrovna přepisovat
+// při ukládání návrhu → pád). Hash se přepočítá ve smyčce a příjem čte jen tohle číslo.
+static volatile uint32_t rxGroup = 0;
+
 static void copyStr(char *dst, size_t n, const char *src) {
   strncpy(dst, src ? src : "", n - 1);
   dst[n - 1] = 0;
@@ -80,7 +84,7 @@ static void onRecv(const uint8_t *, const uint8_t *data, int len) {
   }
   Packet p;
   memcpy(&p, data, sizeof(p));
-  if (p.ver != 1 || p.group != groupHash(gCfg.espnowGroup)) return;
+  if (p.ver != 1 || p.group != rxGroup) return;
   const uint8_t *mac = p.src;
   p.dev[sizeof(p.dev) - 1] = p.id[sizeof(p.id) - 1] = p.name[sizeof(p.name) - 1] = p.unit[sizeof(p.unit) - 1] = 0;
   received = received + 1;
@@ -119,6 +123,7 @@ String espnowSelfTest() {
   const uint8_t fake[6] = {0x7C, 0xDF, 0xA1, 0x3B, 0x90, 0x14};
   memcpy(p.src, fake, 6);
   p.group = groupHash(gCfg.espnowGroup);
+  rxGroup = p.group;
   p.value = 6.4f;
   copyStr(p.dev, sizeof(p.dev), "Sklenik");
   copyStr(p.id, sizeof(p.id), "tVenku");
@@ -154,7 +159,7 @@ static void onRecvCb(const uint8_t *mac, const uint8_t *data, int len) { onRecv(
 #endif
 
 static bool needReceive() {
-  if ((int32_t)(discoverUntil - millis()) > 0) return true;
+  if (untilPending(discoverUntil, millis())) return true;
   for (auto &b : gCfg.blocks)
     if (b.kind == Kind::Sensor && b.source == "espnow") return true;
   return false;
@@ -226,6 +231,7 @@ static void sendAll() {
 }
 
 void espnowLoop() {
+  rxGroup = groupHash(gCfg.espnowGroup);
   uint32_t now = millis();
   if (now - lastCheck < 500) return;
   lastCheck = now;
@@ -269,7 +275,7 @@ bool espnowGet(const String &remote, RemoteReading &out) {
 }
 
 String espnowJson() {
-  discoverUntil = millis() + 120000;
+  discoverUntil = (millis() + 120000) | 1;
   ensureStarted();
   JsonDocument doc;
   doc["ok"] = true;
@@ -291,7 +297,7 @@ String espnowJson() {
   doc["heap"] = ESP.getFreeHeap();
   doc["heapMaxBlock"] = ESP.getMaxAllocHeap();
   JsonArray arr = doc["items"].to<JsonArray>();
-  Entry copy[MAX_ENTRIES];
+  static Entry copy[MAX_ENTRIES];  // ~3 kB — ne na zásobníku vlákna webu
   portENTER_CRITICAL(&mux);
   memcpy(copy, table, sizeof(table));
   portEXIT_CRITICAL(&mux);

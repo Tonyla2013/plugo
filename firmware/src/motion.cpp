@@ -22,6 +22,7 @@ struct MotionMem {
   float ruleTarget = 0;
   bool ruleSet = false;   // automatizace v tomto ticku něco nastavila
   bool fresh = true;      // po startu: poloha = cíl (servo skočí, roleta nejede)
+  bool decided = false;   // motionTick už určil první cíl — do té doby se nehýbe (dřív cíl 0 → servo skočilo na 0 %, roleta jela)
   uint32_t lastMs = 0;
   uint32_t reachedAt = 0;
   int ch = -1;            // kanál LEDC (servo, motor IN1/PWM)
@@ -260,11 +261,11 @@ static void motionRebindLocked(const int *ledcFreq8) {
     if (b.kind == Kind::Cover) {
       m->pin2 = b.pin2;
       if (b.pin2 < 0) continue;
-      pinMode(b.pin, OUTPUT);
-      pinMode(b.pin2, OUTPUT);
+      outPinInit(b.pin, relayLevel(b, false));
+      outPinInit(b.pin2, relayLevel(b, false));
       int was = m->dir;
       coverRelays(b, *m, 0);
-      if (was) m->deadUntil = millis() + 500;
+      if (was) m->deadUntil = (millis() + 500) | 1;
       continue;
     }
     if (b.kind == Kind::Motor) {
@@ -337,7 +338,7 @@ static void motorStep(const Block &b, MotionMem &m, uint32_t now) {
   m.fresh = false;
   float goal = m.target;
   if (m.pos != 0 && goal != 0 && ((m.pos > 0) != (goal > 0))) goal = 0;
-  if (m.pos == 0 && goal != 0 && (int32_t)(now - m.deadUntil) < 0) goal = 0;
+  if (m.pos == 0 && goal != 0 && untilPending(m.deadUntil, now)) goal = 0;
   float was = m.pos;
   if (b.travel <= 0.05f) m.pos = goal;
   else {
@@ -345,7 +346,7 @@ static void motorStep(const Block &b, MotionMem &m, uint32_t now) {
     float d = goal - m.pos;
     m.pos = fabsf(d) <= step ? goal : m.pos + (d > 0 ? step : -step);
   }
-  if (was != 0 && m.pos == 0) m.deadUntil = now + 200;
+  if (was != 0 && m.pos == 0) m.deadUntil = (now + 200) | 1;
   motorWrite(b, m);
 }
 
@@ -388,9 +389,9 @@ static void coverStep(const Block &b, MotionMem &m, uint32_t now) {
   if (want != m.dir) {
     if (m.dir != 0) {
       coverRelays(b, m, 0);
-      m.deadUntil = now + 500;
+      m.deadUntil = (now + 500) | 1;
     }
-    if (want != 0 && (int32_t)(now - m.deadUntil) >= 0) coverRelays(b, m, want);
+    if (want != 0 && !untilPending(m.deadUntil, now)) coverRelays(b, m, want);
   }
 }
 
@@ -415,7 +416,7 @@ void motionFast(uint32_t now) {
   for (auto &b : gCfg.blocks) {
     if (!isMotionKind(b.kind)) continue;
     MotionMem *m = memOf(b.id, false);
-    if (!m) continue;
+    if (!m || !m->decided) continue;
     if (b.kind == Kind::Servo) servoSync(b, *m);
     else if (b.kind == Kind::Cover) coverStep(b, *m, now);
     else if (b.kind == Kind::Motor) motorStep(b, *m, now);
@@ -497,9 +498,10 @@ void motionTick(uint32_t now) {
     if (fabsf(want - m->target) > 0.01f) {
       m->reachedAt = now;
       bool end = want <= 0.01f || want >= 99.99f;
-      if (b.kind == Kind::Cover && (end || fabsf(want - m->pos) > 0.5f)) coverNewTarget(*m, want);
+      if (b.kind == Kind::Cover && m->decided && (end || fabsf(want - m->pos) > 0.5f)) coverNewTarget(*m, want);  // první cíl po startu = poslední poloha, nejet
     }
     m->target = want;
+    m->decided = true;
   }
 }
 
@@ -716,7 +718,7 @@ static void buzzStep(const Block &b, BuzzMem &z, uint32_t now) {
     buzzOut(b, z, 0);
     return;
   }
-  if (loop && !z.held && (int32_t)(now - z.testUntil) >= 0) {
+  if (loop && !z.held && !untilPending(z.testUntil, now)) {
     z.playing = false;
     buzzOut(b, z, 0);
     return;
@@ -781,7 +783,7 @@ bool buzzTest(const String &id) {
   if (!z) return false;
   z->playing = true;
   z->start = millis();
-  z->testUntil = millis() + 3000;
+  z->testUntil = (millis() + 3000) | 1;
   return true;
 }
 
@@ -838,6 +840,7 @@ struct StepMem {
   bool homeFail = false;
   uint32_t lastMs = 0, idleSince = 0;
   bool enOff = false;
+  int enPin = -1;            // EN z posledního nastavení — po smazání motoru ho vypnout
   bool booted = false;
 };
 static StepMem steps_[2];
@@ -869,6 +872,10 @@ void stepRebind() {
     s.slot = -1;
     s.v = 0;
     const Block *b = blockOf(s.id);
+    if (s.enPin >= 0 && (!b || b->kind != Kind::Stepper || b->pin3 != s.enPin)) {
+      digitalWrite(s.enPin, HIGH);  // budič vypnout — dřív zůstal zapnutý a motor se hřál
+      s.enPin = -1;
+    }
     if (!b || b->kind != Kind::Stepper) s = StepMem();
   }
   int slot = 0;
@@ -885,8 +892,9 @@ void stepRebind() {
     if (!s) continue;
     pinMode(b.pin, OUTPUT);
     digitalWrite(b.pin, LOW);
-    pinMode(b.pin2, OUTPUT);
+    outPinInit(b.pin2, b.invert ? LOW : HIGH);  // DIR odpovídá q.dir = 1 (dřív LOW → první pohyb pozpátku)
     if (b.pin3 >= 0) { pinMode(b.pin3, OUTPUT); digitalWrite(b.pin3, LOW); }
+    s->enPin = b.pin3;
     if (b.pin4 >= 0) pinMode(b.pin4, INPUT_PULLUP);
     s->enOff = false;
     s->slot = slot;

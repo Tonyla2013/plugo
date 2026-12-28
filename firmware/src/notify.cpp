@@ -1,5 +1,7 @@
 #include "notify.h"
 
+#include <base64.h>
+
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -70,6 +72,11 @@ static String jsonEscape(const String &s) {
   return out;
 }
 
+// Najednou nejvýš 2 odesílání: každé je úloha s 8 kB zásobníkem + TLS (~40 kB) — dřív bez limitu,
+// opakované „Zkusit“ nebo víc poplachů naráz shodilo desku na nedostatek paměti.
+static volatile int sendRunning = 0;
+static portMUX_TYPE sendMux = portMUX_INITIALIZER_UNLOCKED;
+
 static void sendTask(void *arg) {
   Job *job = (Job *)arg;
   int code = -1;
@@ -101,7 +108,9 @@ static void sendTask(void *arg) {
         String title = job->title;  // bez konců řádků (jinak by šlo podstrčit další hlavičku)
         title.replace("\r", " ");
         title.replace("\n", " ");
-        http.addHeader("Title", title);
+        bool ascii = true;
+        for (size_t i = 0; i < title.length(); i++) if ((uint8_t)title[i] >= 0x80) ascii = false;
+        http.addHeader("Title", ascii ? title : "=?UTF-8?B?" + base64::encode(title) + "?=");  // diakritika v hlavičce
         http.addHeader("Tags", "bell");
         code = http.POST(job->text);
       }
@@ -111,6 +120,9 @@ static void sendTask(void *arg) {
   if (job->code) *job->code = code;
   Serial.printf("Zprava (%s): %d\n", job->service.c_str(), code);
   delete job;
+  portENTER_CRITICAL(&sendMux);
+  sendRunning = sendRunning - 1;
+  portEXIT_CRITICAL(&sendMux);
   vTaskDelete(nullptr);
 }
 
@@ -123,9 +135,20 @@ void notifyForgetStale() {
   }
 }
 
+bool notifyBusy() { return sendRunning >= 2; }
+
 bool notifySendNow(const Block &b, const String &text) {
   if (!b.nTarget.length()) return false;
   if (b.source == "telegram" && !b.nToken.length()) return false;
+  bool busy = false;
+  portENTER_CRITICAL(&sendMux);
+  if (busy || sendRunning >= 2) busy = true;
+  else sendRunning = sendRunning + 1;
+  portEXIT_CRITICAL(&sendMux);
+  if (busy) {
+    Serial.println("Zprava: odlozeno - uz se odesila nebo malo pameti");
+    return false;
+  }
   NotifyMem *m = memOf(b.id);
   Job *job = new Job();
   job->service = b.source;
@@ -142,6 +165,9 @@ bool notifySendNow(const Block &b, const String &text) {
   }
   if (xTaskCreate(sendTask, "notify", 8192, job, 1, nullptr) != pdPASS) {
     delete job;
+    portENTER_CRITICAL(&sendMux);
+    sendRunning = sendRunning - 1;
+    portEXIT_CRITICAL(&sendMux);
     return false;
   }
   return true;
@@ -163,7 +189,7 @@ void notifyEdge(const Block &b, bool on, const String &valueText, const String &
   if (!rising) return;
   uint32_t cooldownMs = (uint32_t)b.nCooldown * 60000UL;
   if (m->everSent && millis() - m->lastSentMs < cooldownMs) return;  // ochrana proti zahlcení
-  notifySendNow(b, fillText(b, valueText, timeText));
+  if (!notifySendNow(b, fillText(b, valueText, timeText)) && notifyBusy()) m->prev = false;  // zkusit v dalším kroku, nezahodit
 }
 
 int notifySentCount(const String &id) {

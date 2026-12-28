@@ -32,6 +32,10 @@ static int gBoardRgbPin = -1;  // pin barevné LED desky (podle čipu, z configu
 static Adafruit_NeoPixel *gStrip = nullptr;  // vlastní strip objekt pro adresaci
 static int gStripPin = -1;
 static int gStripCount = 0;
+// Knihovna drží jen jeden pásek najednou. Dřív ho sdílely karty RGB LED desky i LED pásku:
+// barva desky šla na pásek a u dvou pásků se objekt 20× za sekundu mazal a znovu zakládal.
+// Teď pásek patří jedné kartě (LED pásek má přednost), ostatní se nezapisují.
+static String gStripOwner;
 static bool boardRgbReady = false;
 
 // Per-pixel framebuffer: když akce/rule nastaví jednu adresu, ostatní pixely
@@ -321,7 +325,7 @@ static void writeBoardRgbStrip(const Block &cfg, uint8_t r, uint8_t g, uint8_t b
 static void boardRgbIdleUnlessConfigured() {
   bool have = false;
   for (auto &b : gCfg.blocks) {
-    if (b.kind == Kind::BoardRgb) {
+    if (b.id == gStripOwner && (b.kind == Kind::BoardRgb || b.kind == Kind::PixelStrip)) {
       have = true;
       break;
     }
@@ -552,13 +556,27 @@ static void rebind() {
       break;
     }
   }
-  if (rgb) {
-    gBoardRgbPin = boardRgbPinOk(rgb->pin) ? rgb->pin : boardRgbDefault();
-    if (gBoardRgbPin >= 0) ensureStrip(gBoardRgbPin, rgb->pixelCount < 1 ? 1 : rgb->pixelCount);
-  } else {
-    gBoardRgbPin = -1;
-    destroyStrip();
+  const Block *strip = nullptr;
+  for (auto &b : gCfg.blocks) {
+    if (b.kind == Kind::PixelStrip && b.pin >= 0) {
+      strip = &b;
+      break;
+    }
   }
+  gStripOwner = "";
+  gBoardRgbPin = -1;
+  if (strip) {
+    gStripOwner = strip->id;
+    uint16_t order = strip->metric == "rgb" ? (NEO_RGB + NEO_KHZ800) : (NEO_GRB + NEO_KHZ800);
+    ensureStrip(strip->pin, strip->pixelCount < 1 ? 1 : strip->pixelCount, order);
+  } else if (rgb) {
+    gBoardRgbPin = boardRgbPinOk(rgb->pin) ? rgb->pin : boardRgbDefault();
+    if (gBoardRgbPin >= 0) {
+      gStripOwner = rgb->id;
+      ensureStrip(gBoardRgbPin, rgb->pixelCount < 1 ? 1 : rgb->pixelCount);
+    }
+  }
+  if (!gStripOwner.length()) destroyStrip();
   const int nCh = boardLedcChannels();
   int channel = 0;
   for (auto &b : gCfg.blocks) {
@@ -635,8 +653,29 @@ static void writePwmImmediate(int pin, float percent, bool invert) {
   pwmCurrent[pin] = percent;
 }
 
+/* Odložený zápis: engineTick nejdřív spočítá základní stav karet a teprve potom pravidla.
+ * Dřív se základní stav hned zapsal na pin a pravidlo ho vzápětí přepsalo → 10× za sekundu
+ * krátký impuls opačného stavu (cvakání relé, blikání PWM, zastavené krokové stmívání).
+ * Teď se základní stav jen zapamatuje a zapíše až po pravidlech — a jen tam, kam pravidlo nepsalo. */
+static bool deferOut = false;
+static bool ruleWrote[64];
+struct PendOut {
+  bool dig, pwm;
+  bool on, activeLow, invert;
+  float pct;
+  int fadeMs, fadeStep, fadeStepMs;
+};
+static PendOut pend[64];
+
 static void writePwm(int pin, float percent, bool invert, int fadeMs, int fadeStep = 0, int fadeStepMs = 0) {
   if (pin < 0 || pin > 63) return;
+  if (deferOut) {
+    PendOut &q = pend[pin];
+    q.pwm = true; q.dig = false;
+    q.pct = percent; q.invert = invert; q.fadeMs = fadeMs; q.fadeStep = fadeStep; q.fadeStepMs = fadeStepMs;
+    return;
+  }
+  ruleWrote[pin] = true;
   bool useStep = fadeStep > 0 && fadeStepMs > 0;
   bool useLinear = fadeMs > 0 && !useStep;
   if ((!useStep && !useLinear) || !levelKnown[pin]) {
@@ -782,10 +821,16 @@ static void writeDigOut(const Block &b, bool logicalOn) {
   }
   int pin = b.pin;
   if (pin < 0 || pin > 48) return;
+  if (deferOut) {
+    PendOut &q = pend[pin];
+    q.dig = true; q.pwm = false;
+    q.on = logicalOn; q.activeLow = b.activeLow;
+    return;
+  }
+  ruleWrote[pin] = true;
   int level = (logicalOn ^ b.activeLow) ? 1 : 0;
   if (levelKnown[pin] && lastLevel[pin] == level) return;
-  pinMode(pin, OUTPUT);
-  digitalWrite(pin, level ? HIGH : LOW);
+  outPinInit(pin, level);
   levelKnown[pin] = true;
   lastLevel[pin] = level;
 }
@@ -1107,6 +1152,15 @@ static void dropStale() {
   latchCount = w;
   for (auto &m : autoOffs) if (m.id.length() && !blockExists(m.id)) m = AutoOffMem();
   for (auto &m : dayMems) if (m.id.length() && !blockExists(m.id)) m = DayMem();
+  // termostaty smazaných karet: dřív zůstávaly a po 32 změnách návrhu sdílely nové karty slot 0 (jeden stav pro víc topení)
+  int tw = 0;
+  for (int i = 0; i < thermoCount; i++) {
+    if (!blockExists(thermos[i].id)) continue;
+    if (tw != i) thermos[tw] = thermos[i];
+    tw++;
+  }
+  for (int i = tw; i < thermoCount; i++) thermos[i] = ThermoMem();
+  thermoCount = tw;
   notifyForgetStale();
 }
 
@@ -1255,7 +1309,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
   float sec = gn.value > 0 ? gn.value : 5.0f;
   float sec2 = gn.value2 > 0 ? gn.value2 : sec;
   uint32_t nowMs = millis();
-  float nowSec = nowMs / 1000.0f;
+  if (!nowMs) nowMs = 1;  // t0 == 0 znamená „neběží“ — přesně v okamžiku přetočení hodin by se časovač nespustil
   Latch *st = latchState(join + ":" + ruleId + ":" + gn.id);
   if (!st) return -1;
   int inp = n > 0 ? bits[0] : -1;
@@ -1297,7 +1351,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     if (inp < 0) return -1;
     if (!inp) { st->t0 = 0; st->q = false; return 0; }
     if (!st->t0) st->t0 = nowMs;
-    st->q = (nowSec - (st->t0 / 1000.0f)) >= sec;
+    st->q = ((uint32_t)(nowMs - st->t0) / 1000.0f) >= sec;
     if (!st->q) run(st->t0, sec, false);
     return st->q ? 1 : 0;
   }
@@ -1306,7 +1360,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     if (inp) { st->q = true; st->t0 = 0; return 1; }
     if (st->q) {
       if (!st->t0) st->t0 = nowMs;
-      if ((nowSec - (st->t0 / 1000.0f)) >= sec) { st->q = false; st->t0 = 0; return 0; }
+      if (((uint32_t)(nowMs - st->t0) / 1000.0f) >= sec) { st->q = false; st->t0 = 0; return 0; }
       run(st->t0, sec, true);
       return 1;
     }
@@ -1316,7 +1370,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     if (inp < 0) return -1;
     bool in = inp > 0;
     if (st->t0) {
-      if ((nowSec - (st->t0 / 1000.0f)) >= sec) { st->t0 = 0; st->q = false; }
+      if (((uint32_t)(nowMs - st->t0) / 1000.0f) >= sec) { st->t0 = 0; st->q = false; }
       else st->q = true;
     } else if (in && !st->prev) {
       st->t0 = nowMs;
@@ -1332,7 +1386,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     if (inp < 0 && !st->t0) return -1;
     if (!st->t0) { st->t0 = nowMs; st->phase = 1; }
     float span = st->phase ? sec : sec2;
-    if ((nowSec - (st->t0 / 1000.0f)) >= span) {
+    if (((uint32_t)(nowMs - st->t0) / 1000.0f) >= span) {
       st->t0 = nowMs;
       st->phase = st->phase ? 0 : 1;
     }
@@ -1366,7 +1420,7 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
     if (inp < 0) return -1;
     if (!inp) { st->t0 = 0; return 0; }
     if (!st->t0) st->t0 = nowMs;
-    bool done = (nowSec - (st->t0 / 1000.0f)) >= sec;
+    bool done = ((uint32_t)(nowMs - st->t0) / 1000.0f) >= sec;
     if (!done) run(st->t0, sec, false);
     return done ? 1 : 0;
   }
@@ -1805,6 +1859,9 @@ void engineTick() {
   kick = false;
   lastTick = now;
 
+  memset(pend, 0, sizeof(pend));
+  memset(ruleWrote, 0, sizeof(ruleWrote));
+  deferOut = true;
   float simSeconds = now / 1000.0f;
   int sod = engineSecondOfDay();
   bool timeOk = sod >= 0;
@@ -1892,11 +1949,13 @@ void engineTick() {
       lv.flags = HasRgb | HasManual;
       const String &fx = b.rgbEffect.length() ? b.rgbEffect : "solid";
       bool cacheOk = !boardRgbEffectAnimated(fx);
-      if (b.kind == Kind::PixelStrip && b.pin >= 0 && !isBoardRgbPin(b.pin)) {
-        uint16_t order = b.metric == "rgb" ? (NEO_RGB + NEO_KHZ800) : (NEO_GRB + NEO_KHZ800);
-        ensureStrip(b.pin, b.pixelCount < 1 ? 1 : b.pixelCount, order);
+      if (b.id == gStripOwner) {
+        if (b.kind == Kind::PixelStrip && b.pin >= 0) {
+          uint16_t order = b.metric == "rgb" ? (NEO_RGB + NEO_KHZ800) : (NEO_GRB + NEO_KHZ800);
+          ensureStrip(b.pin, b.pixelCount < 1 ? 1 : b.pixelCount, order);  // počet/pořadí změněné bez přenastavení
+        }
+        writeBoardRgbStrip(b, lv.rgbR, lv.rgbG, lv.rgbB, b.rgbBrightness, cacheOk);
       }
-      writeBoardRgbStrip(b, lv.rgbR, lv.rgbG, lv.rgbB, b.rgbBrightness, cacheOk);
     } else if (b.kind == Kind::BinarySensor) {
       bool on = false;
       if (sensorsBinaryRead(b, on)) {
@@ -1984,7 +2043,14 @@ void engineTick() {
     lives[i].out = count ? clampRange(sum / count, 0, 100) : 0;
     lives[i].valid = count > 0;
   }
+  deferOut = false;
   applyRules();
+  for (int pin = 0; pin < 64; pin++) {
+    if (ruleWrote[pin]) continue;
+    PendOut &q = pend[pin];
+    if (q.pwm) writePwm(pin, q.pct, q.invert, q.fadeMs, q.fadeStep, q.fadeStepMs);
+    else if (q.dig) writeDig(pin, q.on, q.activeLow);
+  }
   autoOffTick(now);
   guardTick(now);
   motionTick(now);

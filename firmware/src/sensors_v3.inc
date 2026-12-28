@@ -95,8 +95,9 @@ static void bindBme() {
       if (!i2cReadRegs(a, 0xE1, h, 7)) continue;
       bc.H2 = h[0] | (h[1] << 8);
       bc.H3 = h[2];
-      bc.H4 = (int16_t)((h[3] << 4) | (h[4] & 0x0F));
-      bc.H5 = (int16_t)((h[5] << 4) | (h[4] >> 4));
+      // 12bitové koeficienty se znaménkem: horní bajt je int8 (dřív bez znaménka → u kusů se záporným H4/H5 vlhkost 0 nebo 100 %)
+      bc.H4 = (int16_t)((int16_t)(int8_t)h[3] * 16 | (h[4] & 0x0F));
+      bc.H5 = (int16_t)((int16_t)(int8_t)h[5] * 16 | (h[4] >> 4));
       bc.H6 = (int8_t)h[6];
       i2cWriteReg(a, 0xF2, 0x01);  // vlhkost ×1
     }

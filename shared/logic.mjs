@@ -2115,7 +2115,7 @@ export function applyComposerPreset(group, config, presetId) {
   return !applyPwmGroupSchedulePreset(config, group.id, id);
 }
 
-function parentPwmGroup(config, memberId) {
+function pwmGroupOfMember(config, memberId) {
   for (const b of config.blocks) {
     if (b.kind !== "pwm_group" || !Array.isArray(b.members)) continue;
     if (b.members.indexOf(memberId) >= 0) return b;
@@ -2125,14 +2125,14 @@ function parentPwmGroup(config, memberId) {
 
 export function effectiveCurvePoints(config, block) {
   if (!block || block.kind !== "pwm_curve") return block.points || [];
-  const grp = parentPwmGroup(config, block.id);
+  const grp = pwmGroupOfMember(config, block.id);
   if (!grp || !grp.daylight) return block.points || [];
   const shift = pwmGroupDaylightShiftMinutes(grp);
   return shiftCurvePoints(block.points, shift);
 }
 
 function pwmMemberAfterGroup(config, memberId, out, manual) {
-  const grp = parentPwmGroup(config, memberId);
+  const grp = pwmGroupOfMember(config, memberId);
   if (!grp) return { out, manual };
   const mode = pwmGroupMode(grp);
   if (mode === "off") return { out: 0, manual: true };
@@ -2681,7 +2681,7 @@ export function validate(config) {
     if (b.kind === "display") {
       const members = Array.isArray(b.members) ? b.members : [];
       if (members.length > 12) return "Displej má nejvýše 12 řádků.";
-      const ok = new Set(["temperature", "sensor", "pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "thermostat", "doser"]);
+      const ok = new Set(["temperature", "sensor", "pwm_curve", "pwm_map", "pwm_group", "board_rgb", "digital_out", "digital_schedule", "thermostat", "doser", "rule"]);  // rule: displej ukazuje běžící časovač automatizace (stránka ho nabízí, deska umí)
       for (const mid of members) {
         const m = config.blocks.find((x) => x.id === mid);
         if (!m || !ok.has(m.kind)) return "OLED má neplatný řádek.";
@@ -2727,6 +2727,12 @@ export function validate(config) {
       if ((graph.edges || []).length > 40) return "„" + b.name + "“ má příliš mnoho propojek.";
       const nodeIds = new Set(graph.nodes.map((n) => n.id));
       for (const n of graph.nodes) {
+        if (!n || typeof n !== "object") return "„" + b.name + "“ má poškozený blok.";
+        // poloha bloku jen jako číslo — text v x/y by se dostal do stylu stránky
+        if (n.x != null && !Number.isFinite(Number(n.x))) return "„" + b.name + "“ má poškozenou polohu bloku.";
+        if (n.y != null && !Number.isFinite(Number(n.y))) return "„" + b.name + "“ má poškozenou polohu bloku.";
+        if (n.x != null) n.x = Number(n.x);
+        if (n.y != null) n.y = Number(n.y);
         if (n.kind === "gate" && n.join && !fns.has(n.join)) return "„" + b.name + "“ má neznámou funkci.";
         if (n.kind === "cond") {
           if (n.cardId && !ids.has(n.cardId)) return "„" + b.name + "“ odkazuje na neznámou kartu.";

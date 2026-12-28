@@ -617,7 +617,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.source = !strcmp(source, "ds18b20") ? "ds18b20" : "sim";
     } else if (b.kind == Kind::I2cExpander) {
       b.source = !strcmp(source, "pcf8575") ? "pcf8575" : "pcf8574";
-      int addr = (int)clampRange(item["i2cAddr"] | item["offset"] | 32.0f, 1, 127);
+      int addr = (int)clampRange(item["offset"] | item["i2cAddr"] | 32.0f, 1, 127);
       b.offset = (float)addr;
     } else if (b.kind == Kind::Display) {
       static const char *disp[] = {"ssd1306", "tm1637", "lcd1602", "lcd2004", "lcd1602_pin", "lcd2004_pin", "st7735"};
@@ -805,7 +805,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     }
 
     if (b.kind == Kind::Ads1115) {
-      float addr = item["i2cAddr"] | item["offset"] | 72.0f;
+      float addr = item["offset"] | item["i2cAddr"] | 72.0f;
       b.offset = clampRange(addr, 3.0f, 119.0f);
       b.source = "ads1115";
     }

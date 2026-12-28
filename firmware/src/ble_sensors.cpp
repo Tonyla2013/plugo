@@ -324,7 +324,7 @@ void bleSensorsLoop() {
   uint32_t now = millis();
   if (now - lastCheck < 1000) return;
   lastCheck = now;
-  bool want = configWantsBle() || (int32_t)(discoverUntil - now) > 0;
+  bool want = configWantsBle() || untilPending(discoverUntil, now);
   if (want && !scanning) startScan();
   else if (!want && scanning) stopScan();
   else if (want && scanning && !NimBLEDevice::getScan()->isScanning()) startScan();  // sken se sám zastavil
@@ -350,7 +350,7 @@ bool bleSensorsGet(const String &addr, BleReading &out) {
 }
 
 String bleSensorsJson() {
-  discoverUntil = millis() + kDiscoverMs;
+  discoverUntil = (millis() + kDiscoverMs) | 1;
   bleSensorsLoop();
   Dev copy[kMaxDev];
   portENTER_CRITICAL(&devLock);
