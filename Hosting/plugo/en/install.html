@@ -218,7 +218,9 @@ $("opt-noota").onchange = () => {
     renderSummary();
   }
 };
+// jedna obsluha (dřív ji o 350 řádků níž přepsala druhá a přestaly se srovnávat volby noota/ble)
 $("opt-fw").onchange = () => {
+  $("opt-erase").disabled = !$("opt-fw").checked;
   if ($("opt-fw").checked) return;
   $("opt-noota").checked = !!(config && config.storage === "noota");
   $("opt-ble").checked = !!(config && config.storage === "ble");
@@ -282,6 +284,7 @@ async function flashFirmware() {
     if (!ok) { await transport.disconnect(); throw new Error("Cancelled — pick the right board in the editor (System → Which board do you have)."); }
   }
 
+  try {  // při chybě stahování / zápisu port vždy uvolnit — jinak zůstane zamčený do zavření prohlížeče
   const manifest = await (await fetch(FW + "manifest.json", { cache: "no-cache" })).json();
   const build = manifest.builds.find((b) => b.chipFamily === chipName);
   if (!build) {
@@ -337,6 +340,10 @@ async function flashFirmware() {
   await loader.after("hard_reset", info.usbVendorId === ESPRESSIF_VID && info.usbProductId === 0x0002);
   await transport.disconnect();
   log("Firmware uploaded, the board is restarting.");
+  } catch (e) {
+    try { await transport.disconnect(); } catch (_) {}
+    throw e;
+  }
 }
 
 /** Přečte tabulku oddílů z desky: „ota“ (dva programy), „noota“ (jeden), „ble“ (jeden 2,5 MB na 4 MB desce),
@@ -570,7 +577,6 @@ function tick() {
 }
 tick();
 setInterval(tick, 1000);
-$("opt-fw").onchange = () => { $("opt-erase").disabled = !$("opt-fw").checked; };
 
 if (!("serial" in navigator)) {
   $("unsupported").hidden = false;
