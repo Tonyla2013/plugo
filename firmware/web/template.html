@@ -2886,7 +2886,46 @@ function ruleElsePremise(block) {
   if (plain && row.op === "off") return { math: ruleName(row.id) + " = zapnuto", box: '<div class="f-box"><b>' + esc(ruleName(row.id)) + "</b> <span>= zapnuto</span></div>" };
   return { math: "jinak", box: '<div class="f-box"><b>jinak</b><span>když to neplatí</span></div>' };
 }
+/** Tabule (graf) je to, co deska opravdu vyhodnocuje. Starý řádkový zápis (steps) se po úpravě
+ *  tabule neaktualizuje — náhled na ploše pak ukazoval prázdné „vyber, co ovládat“. */
+function graphRows(g) {
+  const nodes = (g && g.nodes) || [];
+  return {
+    conds: nodes.filter((n) => n.kind === "cond" && n.cardId).map((n) => ({ id: n.cardId, op: n.op, value: n.value, not: !!n.not })),
+    acts: nodes.filter((n) => n.kind === "act" && n.cardId).map((n) => graphActToRow(n)),
+    gates: nodes.filter((n) => n.kind === "gate")
+  };
+}
+function stepsMatchGraph(block) {
+  const g = block.graph;
+  if (!g || !Array.isArray(g.nodes) || !g.nodes.length) return true;
+  const r = graphRows(g);
+  const steps = ensureSteps(block);
+  if (r.gates.length !== steps.length) return false;
+  const key = (x) => [x.id, x.op || x.act || "", x.value == null ? "" : String(x.value)].join("|");
+  const rows = (list) => list.filter((x) => x && x.id).map(key).sort().join();
+  const sc = rows([].concat(...steps.map((st) => (st.when || []).concat(st.reset || []))));
+  const sa = rows([].concat(...steps.map((st) => (st.then || []).concat(st.else || []))));
+  return sc === rows(r.conds) && sa === rows(r.acts);
+}
+function graphLine(block) {
+  const r = graphRows(block.graph);
+  if (!r.conds.length && !r.acts.length) return "";
+  const ins = r.conds.map((c) => ruleMathBits([c], true, "and")).join(" · ") || "čas / tlačítko";
+  const n = r.gates.length;
+  const fx = n ? "  (" + n + "× funkce)" : "";
+  return ins + fx + "  ⇒  " + (r.acts.length ? ruleMathBits(r.acts, false, "and") : "zatím nic");
+}
+function rulePreviewLine(block) {
+  if (sentenceOf(block)) return "📖 " + sentenceText(sentenceOf(block), config);
+  return stepsMatchGraph(block) ? ruleListLine(block) : graphLine(block);
+}
 function rulePicture(block) {
+  if (sentenceOf(block) || !stepsMatchGraph(block)) {
+    return '<div class="formula wait" data-formula="' + esc(block.id) + '">' +
+      '<div class="f-state" data-live="rule:' + esc(block.id) + '">Čekám</div>' +
+      '<div class="f-math f-math-then">' + esc(rulePreviewLine(block) || "Prázdná tabule — otevři a poskládej Vstup → funkce → Tak.") + "</div></div>";
+  }
   const join = block.join || "and";
   let left = ruleStack(block.when, ruleCondBox, ruleJoinWord(join));
   let premise = ruleMathBits(block.when, true, join);
@@ -3006,6 +3045,8 @@ function cardDriveConflicts(cardId, exceptRuleId, exceptNodeId) {
       for (const n of g.nodes) {
         if (n.kind !== "act" || n.cardId !== cardId) continue;
         if (rule.id === exceptRuleId && n.id === exceptNodeId) continue;
+        // uvnitř jedné automatizace jde o záměr (zapni na „platí“, vypni na „neplatí“, pojistka…) — kolize hlídáme jen mezi různými
+        if (rule.id === exceptRuleId) continue;
         names.push(rule.name || "Automatizace");
       }
     } else {
@@ -4555,7 +4596,8 @@ function systemHtml() {
     "<h2>Připojená čidla</h2>" + discoverHtml() +
     "<h2>Čas</h2>" +
     (HOST ? "<p class=\"muted\">V náhledu se používá čas tohoto počítače. Na desce se čas vezme sám ze sítě, jakmile je deska přihlášená k Wi-Fi.</p>" :
-      "<p class=\"muted\">Po přihlášení k Wi-Fi se čas stáhne sám (NTP, středoevropský čas). Dokud není, křivky a časové plány stojí. Ruční čas platí, dokud nezvolíš čas ze sítě.</p>" +
+      "<p class=\"muted\">Po přihlášení k Wi-Fi se čas stáhne sám (NTP). Dokud není, křivky a časové plány stojí. Ruční čas platí, dokud nezvolíš čas ze sítě.</p>" +
+      tzHtml() +
       '<div class="actions"><input id="set-time" type="time" value="' + hhmm(state.timeSource === "none" ? 0 : Math.floor((Number(state.secondOfDay) || 0) / 60)) + '"><button type="button" data-act="set-time">Nastavit čas</button><button type="button" data-act="use-ntp">Čas ze sítě</button></div>') +
     "<h2>Wi-Fi</h2><label>Název sítě<input data-field=\"ssid\" value=\"" + esc(wifi.ssid || "") + "\" maxlength=\"32\"></label>" +
     "<label>Heslo<input data-field=\"password\" type=\"password\" value=\"" + esc(wifi.password || "") + "\" maxlength=\"64\" autocomplete=\"off\"" + (wifi.passSet && !wifi.password ? " placeholder=\"•••••• uložené v desce — vyplň jen při změně\"" : "") + "></label>" +
@@ -4633,7 +4675,7 @@ function rulesHtml() {
     const status = !live.valid ? "Čekám" : live.output ? "Platí" : "Neplatí";
     return '<button type="button" class="rule-card" data-act="open" data-id="' + esc(b.id) + '">' +
       '<div class="rule-card-top"><strong>' + esc(b.name) + '</strong><span class="meta">' + status + " · " + n + " bloků · " + e + " čar</span></div>" + timerSlot(b.id) +
-      '<div class="preview">' + esc(sentenceOf(b) ? "📖 " + sentenceText(sentenceOf(b), config) : (ruleListLine(b) || "Prázdná tabule — otevři a poskládej Vstup → funkce → Tak.")) + "</div></button>";
+      '<div class="preview">' + esc(rulePreviewLine(b) || "Prázdná tabule — otevři a poskládej Vstup → funkce → Tak.") + "</div></button>";
   }).join("");
   return '<section class="panel"><div class="inline" style="justify-content:space-between"><h2>Automatizace</h2><button type="button" data-act="dash">Plocha</button></div>' +
     "<p class=\"muted\">Každá automatizace = vlastní tabule. Tady je přehled; uvnitř skládáš bloky a propojky.</p>" +
@@ -5190,6 +5232,11 @@ function onField(ev) {
     scheduleSave();
     return;
   }
+  if (field === "tz") {
+    if (el.value) config.tz = el.value; else delete config.tz;
+    scheduleSave();
+    return;
+  }
   if (field === "feedMin") {
     config.feedMin = clamp(Math.round(Number(el.value) || 10), 1, 120);
     scheduleSave();
@@ -5305,7 +5352,7 @@ function onField(ev) {
     if (!Array.isArray(block.members)) block.members = [];
     const mid = el.dataset.member;
     const ix = block.members.indexOf(mid);
-    const max = block.kind === "display" ? 12 : 12;
+    const max = 12;
     if (el.checked && ix < 0) {
       if (block.members.length >= max) {
         toast(block.kind === "display" ? "Displej má nejvýše 12 řádků." : "Nejvýše 12 kanálů ve skupině.");
@@ -7658,6 +7705,32 @@ function bleVariantOk() {
   scheduleSave();
   return true;
 }
+const TZ_LIST = [
+  ["", "Střední Evropa (Praha, Berlín, Paříž)"],
+  ["GMT0BST,M3.5.0/1,M10.5.0", "Londýn, Dublin"],
+  ["WET0WEST,M3.5.0/1,M10.5.0", "Lisabon, Kanárské ostrovy"],
+  ["EET-2EEST,M3.5.0/3,M10.5.0/4", "Východní Evropa (Helsinky, Kyjev, Atény)"],
+  ["<+03>-3", "Istanbul"],
+  ["MSK-3", "Moskva"],
+  ["IST-5:30", "Indie"],
+  ["CST-8", "Čína, Singapur"],
+  ["JST-9", "Japonsko"],
+  ["AEST-10AEDT,M10.1.0,M4.1.0/3", "Sydney, Melbourne"],
+  ["NZST-12NZDT,M9.5.0,M4.1.0/3", "Nový Zéland"],
+  ["EST5EDT,M3.2.0,M11.1.0", "New York, Toronto"],
+  ["CST6CDT,M3.2.0,M11.1.0", "Chicago"],
+  ["MST7MDT,M3.2.0,M11.1.0", "Denver"],
+  ["MST7", "Arizona"],
+  ["PST8PDT,M3.2.0,M11.1.0", "Los Angeles, Vancouver"],
+  ["<-03>3", "Brazílie (São Paulo), Argentina"],
+  ["UTC0", "UTC (bez letního času)"],
+];
+function tzHtml() {
+  const cur = config.tz || "";
+  const known = TZ_LIST.some(z => z[0] === cur);
+  const opts = (known ? [] : [[cur, cur]]).concat(TZ_LIST);
+  return "<label>Časové pásmo<select data-field=\"tz\">" + opts.map(z => '<option value="' + esc(z[0]) + '"' + (z[0] === cur ? " selected" : "") + ">" + esc(z[1]) + "</option>").join("") + "</select></label>";
+}
 function storageHtml() {
   const b = currentBoard();
   const cur = config.storage === "noota" || (config.storage === "ble" && b.bleEnv) ? config.storage : "";
@@ -9456,7 +9529,7 @@ async function notifyTest(block) {
       const res = await fetch(server + "/" + encodeURIComponent(block.target), { method: "POST", body: text, headers: { Title: block.name } });
       toast(res.ok ? "Odesláno. Za pár vteřin by ti měla pípnout zpráva v ntfy." : "ntfy odpověděl chybou " + res.status + ".");
     } else if (block.service === "telegram") {
-      if (!block.token) { toast("Chybí token bota."); return; }
+      if (!block.token) { toast(block.tokenSet ? "Token je uložený v desce — zkoušku pošli z desky." : "Chybí token bota."); return; }
       const res = await fetch("https://api.telegram.org/bot" + block.token + "/sendMessage?chat_id=" + encodeURIComponent(block.target) + "&text=" + encodeURIComponent(block.name + "\n" + text));
       toast(res.ok ? "Odesláno do Telegramu." : "Telegram odmítl zprávu (" + res.status + ") — zkontroluj token a chat id.");
     } else {
@@ -9487,7 +9560,7 @@ function notifyEditor(block) {
       "<li>Napiš svému novému botovi cokoli (třeba „ahoj“), ať ti smí psát.</li>" +
       "<li>Napiš <b>@userinfobot</b> — odpoví tvým <b>Id</b> (číslo). To je chat id.</li>" +
       "<li>Vyplň obojí níže a klepni na <b>Poslat zkušební zprávu</b>.</li></ol></div>" +
-      '<label>Token bota<input data-field="n-token" data-id="' + id + '" value="' + esc(block.token || "") + '" maxlength="64" placeholder="123456:ABC-…"></label>' +
+      '<label>Token bota<input data-field="n-token" data-id="' + id + '" value="' + esc(block.token || "") + '" maxlength="64" placeholder="' + (block.tokenSet && !block.token ? "•••••• uložený v desce — vyplň jen při změně" : "123456:ABC-…") + '"></label>' +
       '<label>Chat id<input data-field="n-target" data-id="' + id + '" value="' + esc(block.target || "") + '" maxlength="32" placeholder="123456789"></label>';
   } else {
     how = '<div class="explain">Pro pokročilé: deska pošle <code>POST</code> s JSON <code>{"title","text"}</code> na zadanou adresu (Home Assistant, Node-RED, IFTTT…).</div>' +

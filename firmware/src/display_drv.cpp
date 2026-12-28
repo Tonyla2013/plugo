@@ -195,15 +195,20 @@ void lcdSetCursor(int col, int row) {
 }
 
 void paintLcdI2c(int cols, int rows, const String *lines, int count) {
+  // Bez mazání displeje (0x01) každou vteřinu — to problikávalo. Přepíšou se jen změněné texty, celé řádky mezerami.
+  static String shown;
+  String all;
+  int n = count < rows ? count : rows;
+  for (int r = 0; r < n; r++) { all += lines[r]; all += '\n'; }
   if (!lcdReady || lcdCols != cols || lcdRows != rows) {
     if (!lcdInit(cols, rows)) return;
+    shown = "";
   }
-  lcdCmd(0x01);
-  delay(2);
-  int n = count < rows ? count : rows;
-  for (int r = 0; r < n; r++) {
+  if (all == shown) return;
+  shown = all;
+  for (int r = 0; r < rows; r++) {
     lcdSetCursor(0, r);
-    String line = lines[r];
+    String line = r < n ? lines[r] : String();
     for (int c = 0; c < cols; c++) {
       char ch = c < (int)line.length() ? line[c] : ' ';
       if ((uint8_t)ch >= 128) ch = '?';
@@ -230,6 +235,7 @@ void paintLcdPin(const Block &disp, int cols, int rows, const String *lines, int
 #if ESP_OS_HAS_ST7735
 Adafruit_ST7735 *tft = nullptr;
 int tftCs = -1, tftDc = -1, tftRst = -1;
+static String tftShown;
 
 void paintSt7735(const Block &disp, const String *lines, int count) {
   int cs = disp.pin;
@@ -246,14 +252,22 @@ void paintSt7735(const Block &disp, const String *lines, int count) {
     tft->initR(INITR_BLACKTAB);
     tft->setRotation(1);
     tft->fillScreen(ST77XX_BLACK);
+    tftShown = "";
   }
-  tft->fillScreen(ST77XX_BLACK);
-  tft->setTextColor(ST77XX_GREEN);
-  tft->setTextSize(2);
-  tft->setCursor(4, 8);
+  // Bez fillScreen každou vteřinu (problikávalo): text s černým pozadím přepíše starý, řádky doplněné mezerami.
   int n = count > 6 ? 6 : count;
-  for (int i = 0; i < n; i++) {
-    tft->println(lines[i]);
+  String all;
+  for (int i = 0; i < n; i++) { all += lines[i]; all += '\n'; }
+  if (all == tftShown) return;
+  tftShown = all;
+  tft->setTextColor(ST77XX_GREEN, ST77XX_BLACK);
+  tft->setTextSize(2);
+  tft->setTextWrap(false);
+  for (int i = 0; i < 6; i++) {
+    tft->setCursor(4, 8 + i * 16);
+    String line = i < n ? lines[i] : String();
+    while (line.length() < 13) line += ' ';
+    tft->print(line);
   }
 }
 #else

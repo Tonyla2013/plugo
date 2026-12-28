@@ -72,7 +72,7 @@ void setup() {
 
 void loop() {
   esp_task_wdt_reset();
-  webLoop();
+  stateLock();  // web (vlastní vlákno) mezitím nemění nastavení ani stav
   wsLoop();
   bleProvLoop();
   netLoop();
@@ -82,4 +82,6 @@ void loop() {
   serialCfgLoop();
   bleSensorsLoop();
   espnowLoop();
+  stateUnlock();
+  taskYIELD();  // ať čekající web dostane zámek hned
 }

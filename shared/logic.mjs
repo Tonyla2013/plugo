@@ -2481,6 +2481,10 @@ export function curvePath(points) {
 export function validate(config) {
   if (!config || !Array.isArray(config.blocks)) return "Chybí seznam prvků.";
   if (config.blocks.length > 32) return "Nejvýše 32 prvků.";
+  // limity desky, které se dřív potichu přeskočily (firmware: 8 zpráv, 16 automatických vypnutí / denních limitů)
+  if (config.blocks.filter((b) => b && b.kind === "notify").length > 8) return "Nejvýše 8 karet se zprávou do mobilu.";
+  if (config.blocks.filter((b) => b && b.kind === "digital_out" && Number(b.autoOffSec) > 0).length > 16) return "Automatické vypnutí může mít nejvýše 16 výstupů.";
+  if (config.blocks.filter((b) => b && b.kind === "digital_out" && Number(b.dayMaxMin) > 0).length > 16) return "Denní limit může mít nejvýše 16 výstupů.";
   setBoard(boardOf(config));
   if (config.storage === "noota" || (config.storage === "ble" && bleNeedsVariant(boardOf(config)))) config.storage = String(config.storage);
   else delete config.storage;

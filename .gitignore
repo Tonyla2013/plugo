@@ -54,3 +54,6 @@ host/public/firmware/en/
 # Local-only tools
 Hosting/_upload_*.py
 .cursor/
+
+# nastavení vývojových nástrojů (lokální)
+.claude/

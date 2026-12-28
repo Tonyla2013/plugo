@@ -491,9 +491,18 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
     next.mqttPass = cleanText(doc["mqtt"]["password"] | "", 64);
     next.mqttPrefix = cleanText(doc["mqtt"]["prefix"] | "esp_os", 32);
   }
-  next.storage = String(doc["storage"] | "") == "noota" ? "noota" : "";
+  {
+    String st = doc["storage"] | "";
+    next.storage = st == "noota" || st == "ble" ? st : String();  // „ble“ se dřív ztrácelo
+  }
   next.espnowShare = false;
   next.feedMin = (int)clampRange(doc["feedMin"] | 10.0f, 1, 120);
+  {
+    String tz = cleanText(doc["tz"] | "", 48);
+    bool good = tz.length() > 0;
+    for (size_t i = 0; i < tz.length() && good; i++) good = isalnum((unsigned char)tz[i]) || strchr("<>+-,./:", tz[i]);
+    next.tz = good ? tz : String();
+  }
   next.reminders.clear();
   if (doc["reminders"].is<JsonArray>()) {
     for (JsonObject r : doc["reminders"].as<JsonArray>()) {
@@ -890,7 +899,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
 
     if (b.kind == Kind::PwmGroup || b.kind == Kind::Display) {
       int count = 0;
-      const int maxMembers = b.kind == Kind::Display ? 12 : 12;
+      const int maxMembers = 12;
       for (JsonVariant mid : item["members"].as<JsonArray>()) {
         if (count++ >= maxMembers) {
           err = b.kind == Kind::Display
@@ -1364,6 +1373,7 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
   JsonObject en = doc["espnow"].to<JsonObject>();
   en["share"] = cfg.espnowShare;
   doc["feedMin"] = cfg.feedMin;
+  if (cfg.tz.length()) doc["tz"] = cfg.tz;
   if (!cfg.reminders.empty()) {
     JsonArray rs = doc["reminders"].to<JsonArray>();
     for (auto &m : cfg.reminders) {
@@ -1520,7 +1530,10 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
     if (b.kind == Kind::Notify) {
       o["service"] = b.source;
       o["target"] = b.nTarget;
-      o["token"] = b.nToken;
+      // token bota Telegramu je tajný — stránka (i bez PINu) ho nedostane, jen že je uložený
+      bool hideTok = hideSecrets && b.source == "telegram" && b.nToken.length();
+      o["token"] = hideTok ? String() : b.nToken;
+      if (hideTok) o["tokenSet"] = true;
       o["text"] = b.nText;
       o["cooldown"] = b.nCooldown;
       o["input"] = b.input;

@@ -246,6 +246,7 @@ struct AppConfig {
   String espnowName;   // jméno desky pro ostatní (prázdné = Plugo-XXXX)
   String espnowGroup;  // skupina: desky s jinou skupinou se navzájem ignorují
   int feedMin = 10;    // jak dlouho trvá „Krmení“ (min)
+  String tz;           // časové pásmo (POSIX TZ), prázdné = středoevropský čas
   std::vector<Reminder> reminders;
   std::vector<Block> blocks;
   std::vector<Panel> panels;

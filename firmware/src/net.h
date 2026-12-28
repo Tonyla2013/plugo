@@ -12,3 +12,4 @@ const String &netApName();
 bool netApSecured();
 /** Po změně hesel znovu spustí síť desky se správným heslem. */
 void netApRefresh();
+void netApplyTz();  // časové pásmo z nastavení (gCfg.tz) — hned po uložení i po startu

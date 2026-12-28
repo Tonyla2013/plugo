@@ -9,6 +9,7 @@
 #include <LittleFS.h>
 #include <Update.h>
 #include <WebServer.h>
+#include <lwip/sockets.h>
 
 #include "board.h"
 #include "datalog.h"
@@ -29,14 +30,58 @@
 #include "ws.h"
 #include "motion.h"
 
-static WebServer server(80);
+/** WebServer, který požadavek začne číst, až když dorazila celá hlavička. Původní čte hned po prvním
+ *  bajtu a klient posílající po bajtu (nebo zaseklý telefon) ho držel donekonečna — další stránky
+ *  pak nešly otevřít. Kdo hlavičku nedopošle do 2 s, je odpojen. */
+class PlugoServer : public WebServer {
+ public:
+  using WebServer::WebServer;
+  void handleClient() override {
+    if (_currentStatus == HC_NONE) {
+      NetworkClient c = _server.accept();
+      if (!c) {
+        delay(1);
+        return;
+      }
+      _currentClient = c;
+      _currentStatus = HC_WAIT_READ;
+      _statusChange = millis();
+      return;  // číst až v dalším průchodu, po kontrole hlavičky
+    }
+    if (_currentStatus == HC_WAIT_READ && _currentClient.connected()) {
+      static char buf[1024];
+      int n = recv(_currentClient.fd(), buf, sizeof(buf), MSG_PEEK | MSG_DONTWAIT);
+      bool ready = n >= (int)sizeof(buf) || (n > 0 && memmem(buf, n, "\r\n\r\n", 4));
+      if (!ready) {
+        if (n == 0 || millis() - _statusChange > 2000) {  // zavřel, nebo hlavičku nedoposlal
+          _currentClient.stop();
+          _currentClient = NetworkClient();
+          _currentStatus = HC_NONE;
+        } else {
+          delay(1);
+        }
+        return;
+      }
+    }
+    WebServer::handleClient();
+  }
+};
+static PlugoServer server(80);
 static DNSServer dnsServer;
 static bool scanning = false;
+
+static SemaphoreHandle_t gLock = nullptr;
+static bool lockedByWeb = false;
+void stateLock() { if (gLock) xSemaphoreTakeRecursive(gLock, portMAX_DELAY); }
+void stateUnlock() { if (gLock) xSemaphoreGiveRecursive(gLock); }
 
 static void sendJson(int code, const String &body) {
   // Bez Access-Control-Allow-Origin: stránka běží přímo z desky, cizí weby odpovědi číst nesmí.
   server.sendHeader("Cache-Control", "no-store");
+  // Posílání pomalému klientovi může trvat vteřiny — automatika mezitím běží dál (zámek se pustí).
+  if (lockedByWeb) stateUnlock();
   server.send(code, "application/json; charset=utf-8", body);
+  if (lockedByWeb) stateLock();
 }
 
 static void sendOptions() {
@@ -162,7 +207,11 @@ static std::function<void()> guarded(void (*fn)()) {
   return [fn]() {
     if (!requestAllowed()) { sendForbidden(); return; }
     if (server.method() != HTTP_GET && !authOk()) { sendNeedPin(); return; }
+    stateLock();
+    lockedByWeb = true;
     fn();
+    lockedByWeb = false;
+    stateUnlock();
   };
 }
 static bool otaRefused = false;
@@ -246,8 +295,16 @@ static void handleConfigPost() {
   next.pinHash = gCfg.pinHash;  // PIN se mění jen přes /api/pin  // zrušit jde jen pole „apPassClear“
   if (body.indexOf("\"apPassClear\":true") >= 0) next.apPass = "";
   if (next.mqttPass.length() == 0 && next.mqttUser == gCfg.mqttUser && next.mqttHost == gCfg.mqttHost) next.mqttPass = gCfg.mqttPass;
+  // token Telegramu stránka nedostává — prázdný u stejné karty = beze změny
+  for (auto &nb : next.blocks) {
+    if (nb.kind != Kind::Notify || nb.source != "telegram" || nb.nToken.length()) continue;
+    for (auto &ob : gCfg.blocks)
+      if (ob.id == nb.id && ob.kind == Kind::Notify && ob.source == "telegram") { nb.nToken = ob.nToken; break; }
+  }
   apChanged = next.apPass != gCfg.apPass || next.pass != gCfg.pass;
+  bool tzChanged = next.tz != gCfg.tz;
   gCfg = next;
+  if (tzChanged) netApplyTz();
   engineNoteConfig();
   mqttOnConfig();
   requestSave();
@@ -608,6 +665,7 @@ static void handleOtaUpload() {
   }
 }
 
+static void webTask(void *);
 void webBegin() {
   dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
   dnsServer.setTTL(0);
@@ -692,9 +750,17 @@ void webBegin() {
     redirectHome();
   });
   server.begin();
+  if (!gLock) gLock = xSemaphoreCreateRecursiveMutex();
+  xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, 1, nullptr, ARDUINO_RUNNING_CORE);
 }
 
-void webLoop() {
-  server.handleClient();
-  dnsServer.processNextRequest();
+/** Web ve vlastním vlákně: pomalý nebo zaseklý prohlížeč už nezdrží automatiku (dřív 3 spojení = >30 s stání). */
+static void webTask(void *) {
+  for (;;) {
+    server.handleClient();
+    dnsServer.processNextRequest();
+    vTaskDelay(1);
+  }
 }
+
+void webLoop() {}  // obsluhu dělá webTask

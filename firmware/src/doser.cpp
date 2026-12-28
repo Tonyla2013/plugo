@@ -8,7 +8,8 @@
 struct DoseJob {
   String id;
   float mlLeft;
-  uint32_t onUntil;
+  uint32_t startMs;  // od kdy čerpadlo běží
+  uint32_t runMs;    // jak dlouho má běžet (odečet millis() přežije přetečení po ~49 dnech)
   bool active;
 };
 
@@ -19,7 +20,6 @@ struct DoseLog {
 };
 
 static DoseJob jobs[4];
-static int jobCount = 0;
 // Na haldě, ne ve statické RAM — viz poznámka u ring v journal.cpp (ESP32-S2, jádro 3.x).
 static DoseLog (&logs)[32] = *new DoseLog[1][32]();
 static int logCount = 0;
@@ -107,7 +107,6 @@ void doserBegin() {
 }
 
 void doserRebind() {
-  jobCount = 0;
   for (int i = 0; i < 4; i++) jobs[i] = {};
 }
 
@@ -120,12 +119,18 @@ bool doserRequest(const String &id, float ml) {
   if (!used) return false;
   float maxDay = b->kh > 0.1f ? b->kh : 100000.0f;
   if (*used + ml > maxDay) return false;
-  if (jobCount >= 4) return false;
-  jobs[jobCount].id = id;
-  jobs[jobCount].mlLeft = ml;
-  jobs[jobCount].active = true;
-  jobs[jobCount].onUntil = millis() + (uint32_t)(ml / rate * 1000.0f);
-  jobCount++;
+  // volné místo: dokončené dávky se uvolní (dřív po 4 dávkách dávkovač ztichl až do restartu)
+  int slot = -1;
+  for (int i = 0; i < 4; i++) {
+    if (jobs[i].active && jobs[i].id == id) return false;  // tohle čerpadlo už dávkuje
+    if (!jobs[i].active && slot < 0) slot = i;
+  }
+  if (slot < 0) return false;
+  jobs[slot].id = id;
+  jobs[slot].mlLeft = ml;
+  jobs[slot].active = true;
+  jobs[slot].startMs = millis();
+  jobs[slot].runMs = (uint32_t)(ml / rate * 1000.0f);
   writeOut(*b, true);
   *used += ml;
   pushLog(id, ml);
@@ -134,14 +139,14 @@ bool doserRequest(const String &id, float ml) {
 
 void doserTick(uint32_t now) {
   dayRoll();
-  for (int i = 0; i < jobCount; i++) {
+  for (int i = 0; i < 4; i++) {
     if (!jobs[i].active) continue;
     const Block *b = findDoser(jobs[i].id);
     if (!b) {
       jobs[i].active = false;
       continue;
     }
-    if (now >= jobs[i].onUntil) {
+    if (now - jobs[i].startMs >= jobs[i].runMs) {
       writeOut(*b, false);
       jobs[i].active = false;
     } else {

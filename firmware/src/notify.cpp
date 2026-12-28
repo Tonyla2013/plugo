@@ -18,8 +18,13 @@ static int memCount = 0;
 
 static NotifyMem *memOf(const String &id) {
   for (int i = 0; i < memCount; i++) if (mem[i].id == id) return &mem[i];
-  if (memCount >= 8) return nullptr;
-  NotifyMem &m = mem[memCount++];
+  int slot = -1;
+  for (int i = 0; i < memCount && slot < 0; i++) if (!mem[i].id.length()) slot = i;
+  if (slot < 0) {
+    if (memCount >= 8) return nullptr;
+    slot = memCount++;
+  }
+  NotifyMem &m = mem[slot];
   m.id = id;
   m.prev = false;
   m.lastSentMs = 0;
@@ -104,6 +109,15 @@ static void sendTask(void *arg) {
   Serial.printf("Zprava (%s): %d\n", job->service.c_str(), code);
   delete job;
   vTaskDelete(nullptr);
+}
+
+void notifyForgetStale() {
+  for (int i = 0; i < memCount; i++) {
+    if (!mem[i].id.length()) continue;
+    bool alive = false;
+    for (auto &b : gCfg.blocks) if (b.id == mem[i].id && b.kind == Kind::Notify) alive = true;
+    if (!alive) mem[i].id = "";  // místo se znovu použije (běžící odeslání do něj jen zapíše kód)
+  }
 }
 
 bool notifySendNow(const Block &b, const String &text) {

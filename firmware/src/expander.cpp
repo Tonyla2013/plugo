@@ -34,8 +34,7 @@ static uint8_t i2cAddr(const Block &b) {
 static void ensureWire(int sda, int scl) {
   if (sda < 0 || scl < 0) return;
   if (busSda != sda || busScl != scl) {
-    Wire.begin(sda, scl);
-    Wire.setClock(100000);
+    Wire.begin(sda, scl);  // už běžící sběrnici nechá být (i pomalejší takt kvůli BH1750); nová = 100 kHz
     busSda = sda;
     busScl = scl;
   }

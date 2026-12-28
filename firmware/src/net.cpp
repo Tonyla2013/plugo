@@ -107,7 +107,15 @@ void netConnectSta() {
   Serial.printf("[wifi] STA begin %s\n", gCfg.ssid.c_str());
 }
 
+static const char *tzOf() { return gCfg.tz.length() ? gCfg.tz.c_str() : "CET-1CEST,M3.5.0/2,M10.5.0/3"; }
+
+void netApplyTz() {
+  setenv("TZ", tzOf(), 1);
+  tzset();
+}
+
 void netBegin() {
+  netApplyTz();
   WiFi.persistent(false);
   WiFi.setSleep(false);
   uint8_t mac[6];
@@ -141,7 +149,7 @@ void netLoop() {
     }
     if (!ntpStarted || time(nullptr) < 1700000000) {
       if (!ntpStarted || millis() - ntpAt > 30000) {
-        configTzTime("CET-1CEST,M3.5.0/2,M10.5.0/3", "pool.ntp.org", "time.nist.gov");
+        configTzTime(tzOf(), "pool.ntp.org", "time.nist.gov");
         ntpStarted = true;
         ntpAt = millis();
         Serial.println("NTP");

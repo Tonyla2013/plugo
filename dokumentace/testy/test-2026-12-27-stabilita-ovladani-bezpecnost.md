@@ -14,7 +14,7 @@ Testováno na ESP32-S3 (deska na stole) a na ukázce stránky v prohlížeči.
 | Zátěž desky: 200 dotazů za sebou | ✅ 0 chyb, medián 316 ms |
 | 8 souběžných klientů × 25 dotazů | ⚠️ 2 z 200 vypršely (15 s) — deska obsluhuje jeden dotaz po druhém |
 | Poškozené požadavky (prázdné, neplatný JSON, 70 kB, 5000× vnoření, `../` v cestě) | ✅ vše odmítnuto, návrh beze změny, bez restartu |
-| Pomalý klient (3 nedokončená spojení) | ⚠️ web neodpovídá > 30 s — **zatím neopraveno** |
+| Pomalý klient (3 nedokončená spojení) | ⚠️ web neodpovídá > 30 s → ✅ v 3.3.4: první dotaz 4,4 s, pak 0,2 s; automatika běží dál |
 | Paměť po testu | ✅ 68,6 kB → 67,9 kB volné, bez restartu |
 
 ## Nalezené a opravené chyby (3.3.1)
@@ -37,8 +37,8 @@ Ověřeno na desce: cizí Origin → 403, stránka desky → funguje (uložení 
 |---|---|---|
 | ✅ opraveno v 3.3.2 | ~~Wi‑Fi síť desky „Plugo-XXXX“ byla otevřená bez hesla.~~ | Po nastavení domácí Wi‑Fi má heslo (vlastní, jinak heslo domácí Wi‑Fi). Když domácí síť 3 min nejde, otevře se kvůli novému nastavení. |
 | ✅ opraveno v 3.3.3 | ~~Žádné přihlášení.~~ | Volitelný PIN (4–8 číslic) pro všechny změny včetně OTA; prohlížení bez PINu; 5 špatných pokusů = čekání 30 s a déle; zapomenutý PIN = nahrát návrh přes USB. Ověřeno na desce. |
-| 🟠 střední | Pomalý / zlomyslný klient zdrží web i řízení (web a automatika běží v jedné smyčce). | Web do vlastní úlohy, nebo kratší časové limity. |
-| 🟡 nízká | Tokeny upozornění (Telegram, ntfy) jsou v `/api/config` čitelné ze sítě. | Skrýt jako hesla. |
+| ✅ opraveno v 3.3.4 | ~~Pomalý / zlomyslný klient zdrží web i řízení.~~ | Web ve vlastním vlákně (zámek sdíleného stavu), požadavek se čte až s celou hlavičkou, kdo ji nedopošle do 2 s, je odpojen. 6 klientů × 20 dotazů: 0 chyb. |
+| ✅ opraveno v 3.3.4 | ~~Token bota Telegramu je v `/api/config` čitelný ze sítě.~~ | Skrytý jako hesla (`tokenSet`). Téma ntfy zůstává vidět — uživatel ho potřebuje pro telefon. HTTPS u zpráv dál bez ověření certifikátu (deska nemá úložiště certifikátů; ověření by při změně certifikátu služby tiše zastavilo poplachy). |
 | 🟡 nízká | `/api/state` trvá ~300 ms — při více otevřených stránkách se dotazy řadí. | Zrychlit sestavení stavu, víc přes WebSocket. |
 | ℹ️ | WebSocket (port 81) se ve vestavěném prohlížeči aplikace nepřipojí, z curl ano; stránka pak jede přes dotazování. | Ověřit na telefonu. |
 
@@ -47,3 +47,21 @@ Ověřeno na desce: cizí Origin → 403, stránka desky → funguje (uložení 
 - ESP32, ESP32-S2, ESP32-C3 na hardwaru (jen sestavení).
 - Nová čidla na skutečném hardwaru (štítek 🧪 v kartě).
 - Dlouhodobý běh (dny) a výpadek napájení během ukládání.
+
+## Druhé kolo — kontrola kódu (28. 12. 2026, verze 3.3.4)
+
+Ověřeno v kódu a opraveno:
+
+1. **Dávkovač** — po 4 dávkách celkem přestal dávkovat až do restartu (místa se neuvolňovala); čas dávky nepřežil přetečení `millis()` (~49 dní). Teď se místa uvolňují, stejné čerpadlo nedostane dvě dávky naráz.
+2. **MQTT / Home Assistant** — deska neodebírala `set/…`, takže příkazy z HA nedorazily; stav se navíc vždy posílal jako „vypnuto“ (`to<JsonObject>()` stav smazal); zprávy pro HA (discovery) byly větší než výchozí buffer 256 B a neodešly. Světla mají zvlášť zapnutí a jas, termostat je `climate` s cílovou teplotou z HA, rozvrh a dávkovač jen stav. Nové připojení nejvýš 1× za 10 s (nebrzdí smyčku).
+3. **Varianta `ble`** se při uložení přepsala na prázdnou.
+4. **I2C takt** — rozšiřovač (PCF8574) přepsal pomalejší takt kvůli BH1750 na 100 kHz.
+5. **Displeje** — LCD se každou vteřinu mazal a ST7735 celý přemaloval (problikávání). Teď se přepíše jen změněný text.
+6. **Časové pásmo** — dřív napevno středoevropský čas; teď volba v Systém → Čas (18 pásem, výchozí beze změny).
+7. **Tiché limity** — paměť po smazaných kartách (časovače pravidel, automatické vypnutí, denní limity, zprávy) se do restartu neuvolňovala, nová pravidla pak potichu nefungovala. Teď se uvolní po každém uložení; editor hlídá max. 8 zpráv a 16 automatických vypnutí / denních limitů.
+8. **Plocha** — náhled automatizace z tabule ukazoval starý řádkový zápis („vyber, co ovládat“); teď ukazuje skutečné vstupy a akce. Varování „kolize“ uvnitř jedné automatizace (zapni / vypni ve větvích) zrušeno.
+9. Úklid: mrtvá větev ve `writePwm`, `12 : 12`, `.claude/` mimo repozitář.
+
+Ověřeno, že **už neplatí**: duplicitní podmínka v `evalTimedGate` (v kódu jen jednou), ořezávání pravých okrajů karet (na 1440 i 1024 px nic nepřetéká — staré snímky).
+
+Ponecháno: krátké čekání čidel AHT/HTU/SHT (20–80 ms) — web už běží zvlášť, týká se jen automatiky; staré snímky v `dokumentace/` s názvem ESP OS; README a binárky v GitHub Releases.

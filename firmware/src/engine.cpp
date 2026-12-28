@@ -590,7 +590,9 @@ static void rebind() {
 void engineKick() { kick = true; }
 
 static String logSig;
+static void dropStale();
 void engineNoteConfig() {
+  dropStale();
   {
     String ls;
     for (auto &b : gCfg.blocks) if (datalogWanted(b)) ls += b.id + ":" + b.logEvery + ":" + b.logKeep + ";";
@@ -639,11 +641,6 @@ static void writePwm(int pin, float percent, bool invert, int fadeMs, int fadeSt
   bool useLinear = fadeMs > 0 && !useStep;
   if ((!useStep && !useLinear) || !levelKnown[pin]) {
     pwmFadeActive[pin] = false;
-    levelKnown[pin] = true;
-    writePwmImmediate(pin, percent, invert);
-    return;
-  }
-  if (!levelKnown[pin]) {
     pwmCurrent[pin] = percent;
     levelKnown[pin] = true;
     writePwmImmediate(pin, percent, invert);
@@ -1081,6 +1078,36 @@ static Latch *latchState(const String &id) {
   latches[latchCount].runAt = 0;
   latches[latchCount].runOn = false;
   return &latches[latchCount++];
+}
+
+static bool blockExists(const String &id) {
+  for (auto &b : gCfg.blocks) if (b.id == id) return true;
+  return false;
+}
+// klíč „spoj:pravidlo:uzel“ žije, dokud existuje kterákoli z jeho karet
+static bool keyAlive(const String &k) {
+  int from = 0;
+  for (;;) {
+    int c = k.indexOf(':', from);
+    if (blockExists(c < 0 ? k.substring(from) : k.substring(from, c))) return true;
+    if (c < 0) return false;
+    from = c + 1;
+  }
+}
+/** Po změně návrhu uvolní paměť po smazaných kartách — dřív se plnila až do restartu
+ *  a nová pravidla, automatické vypnutí či zprávy pak potichu nefungovaly. */
+static void dropStale() {
+  int w = 0;
+  for (int i = 0; i < latchCount; i++) {
+    if (!keyAlive(latches[i].id)) continue;
+    if (w != i) latches[w] = latches[i];
+    w++;
+  }
+  for (int i = w; i < latchCount; i++) latches[i] = Latch();
+  latchCount = w;
+  for (auto &m : autoOffs) if (m.id.length() && !blockExists(m.id)) m = AutoOffMem();
+  for (auto &m : dayMems) if (m.id.length() && !blockExists(m.id)) m = DayMem();
+  notifyForgetStale();
 }
 
 static bool *latchOf(const String &id) {
