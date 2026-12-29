@@ -21,4 +21,7 @@ bool datalogWriteJson(const String &id, uint32_t from, int maxPts, JsonObject ou
 /** Projde všechny záznamy od nejstaršího (pro CSV). Vrací false, když záznam není. */
 bool datalogEach(const String &id, void (*fn)(uint32_t t, float v, void *ctx), void *ctx);
 bool datalogClear(const String &id);
+// Kousek záznamu od pozice pos (0 = nejstarší): vrací počet, 0 = konec. Volat pod zámkem stavu;
+// mezi kousky se zámek může pustit (soubor se mezitím zavře, nic nezůstává otevřené).
+int datalogSlice(const String &id, uint32_t pos, uint32_t *t, float *v, int max);
 void datalogStats(JsonObject out);                  // místo: celkem, obsazeno, logy

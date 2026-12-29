@@ -50,6 +50,7 @@ static ExpBind *bindOf(const String &id) {
 }
 
 void expanderRebind() {
+  std::vector<ExpBind> old = binds;  // stav výstupů se přenáší — přestavba nesmí nic přepnout
   binds.clear();
   busSda = busScl = -1;
   for (auto &b : gCfg.blocks) {
@@ -65,8 +66,16 @@ void expanderRebind() {
     }
     e.is8575 = b.source == "pcf8575";
     e.mask = e.is8575 ? 0xFFFF : 0x00FF;
+    // výchozí = všechny výstupy VYPNUTÉ (dřív natvrdo 0xFF, což krátce sepnulo výstupy „aktivní v LOW“)
     e.shadow = e.mask;
-    e.sent = e.mask;
+    for (auto &o : gCfg.blocks) {
+      if (o.expanderId != b.id || o.channel < 0 || o.channel > 15) continue;
+      bool level = false ^ o.activeLow;  // stejná logika jako expanderWrite
+      if (level) e.shadow &= (uint16_t)~(1 << o.channel);
+    }
+    for (auto &p : old)
+      if (p.id == e.id && p.addr == e.addr && p.is8575 == e.is8575) { e.shadow = p.shadow; break; }
+    e.sent = e.shadow;
     e.sentOk = false;
     if (e.sda < 0 || e.scl < 0) continue;
     binds.push_back(e);
@@ -97,6 +106,26 @@ static void flush(ExpBind &e) {
   }
   e.sentOk = Wire.endTransmission() == 0;
   if (e.sentOk) e.sent = e.shadow;
+}
+
+void expanderOffNow(const String &expId, int channel, bool activeLow) {
+  ExpBind *e = bindOf(expId);
+  if (!e || channel < 0 || channel > (e->is8575 ? 15 : 7)) return;
+  bool level = false ^ activeLow;
+  uint16_t bit = (uint16_t)(1 << channel);
+  if (level) e->shadow &= (uint16_t)~bit;
+  else e->shadow |= bit;
+  // hned, i když BH1750 zrovna měří — vypnutí čerpadla nesmí čekat (bind může za chvíli zmizet)
+  ensureWire(e->sda, e->scl);
+  Wire.beginTransmission(e->addr);
+  if (e->is8575) {
+    Wire.write((uint8_t)(e->shadow & 0xFF));
+    Wire.write((uint8_t)((e->shadow >> 8) & 0xFF));
+  } else {
+    Wire.write((uint8_t)e->shadow);
+  }
+  e->sentOk = Wire.endTransmission() == 0;
+  if (e->sentOk) e->sent = e->shadow;
 }
 
 void expanderCommit() {

@@ -153,6 +153,7 @@ static bool pinOk(int pin) { return boardPinOk(pin); }
 static bool pinMayBeInputOnly(const Block &b, int which) {
   if (b.kind == Kind::BinarySensor || b.kind == Kind::AnalogMux) return which == 1;
   if (b.kind == Kind::Stepper) return which == 4;
+  if (b.kind == Kind::SpiBus) return which == 5;  // MISO je vstup
   if (b.kind == Kind::Sensor) {
     const String &s = b.source;
     if (s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "level" || s == "do" || s == "winddir" || s == "flow" || s == "counter") return which == 1;
@@ -276,7 +277,10 @@ static bool usesExpander(const Block &b) {
 
 static PinUse pinUse(const Block &b) {
   if (b.busId.length()) {
-    if (b.kind == Kind::Sensor || b.kind == Kind::Display || b.kind == Kind::Ads1115 || b.kind == Kind::I2cExpander) {
+    // sběrnice dá jen I2C piny — SPI displej (ST7735) a MAX31855/65 si dál drží vlastní CS/DC piny
+    bool spiOwn = (b.kind == Kind::Display && !(b.source == "ssd1306" || b.source == "lcd1602" || b.source == "lcd2004" || b.source.length() == 0)) ||
+                  (b.kind == Kind::Sensor && (b.source == "max31855" || b.source == "max31865"));
+    if (!spiOwn && (b.kind == Kind::Sensor || b.kind == Kind::Display || b.kind == Kind::Ads1115 || b.kind == Kind::I2cExpander)) {
       return PinUse::None;
     }
   }
@@ -316,6 +320,10 @@ static int ownExtraPins(const Block &b, int *out) {
   if (b.kind == Kind::Cover || b.kind == Kind::Motor || b.kind == Kind::Stepper) out[n++] = b.pin2;
   // displej mimo I2C a sběrnice SPI: druhý pin je vlastní (dřív se nehlídal proti kolizím)
   if ((b.kind == Kind::Display || b.kind == Kind::SpiBus) && pinUse(b) == PinUse::Exclusive && b.pin2 >= 0) out[n++] = b.pin2;
+  if (b.kind == Kind::SpiBus) {  // MISO a CS sběrnice taky hlídat (platný pin, kolize)
+    if ((int)b.v4 >= 0) out[n++] = (int)b.v4;
+    if ((int)b.kh >= 0) out[n++] = (int)b.kh;
+  }
   if (b.kind == Kind::Sensor && b.source == "encoder" && b.pin3 >= 0) out[n++] = b.pin3;
   if (b.kind == Kind::Sensor && (b.source == "max31855" || b.source == "max31865")) {
     if (b.pin3 >= 0) out[n++] = b.pin3;
@@ -836,7 +844,8 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.pixelCount = (int)clampRange(item["pixelCount"] | 8.0f, 1, 64);
       b.pixelIndex = (int)clampRange(item["pixelIndex"] | 0.0f, 0, (float)(b.pixelCount - 1));
       b.rgbAll = item["rgbAll"] | false;
-      const char *ord = item["pixelOrder"] | (item["metric"] | "grb");  // stránka posílá „metric“
+      // stránka mění „metric“; „pixelOrder“ je jen pro starší nástroje — metric má přednost
+      const char *ord = item["metric"] | (item["pixelOrder"] | "grb");
       b.metric = (!strcmp(ord, "rgb")) ? "rgb" : "grb";
     }
     if (b.kind == Kind::I2cBus) {
@@ -1197,7 +1206,7 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
         err = "GPIO " + String(p) + L(" u „", " in “") + b.name + L("“ na desce ", "” on the board ") + boardChipName() + L(" nelze použít.", " can't be used.");
         return false;
       }
-      int which = (b.kind == Kind::Stepper && p == b.pin4) ? 4 : (p == b.pin3 ? 3 : 2);
+      int which = (b.kind == Kind::SpiBus && p == (int)b.v4) ? 5 : (b.kind == Kind::Stepper && p == b.pin4) ? 4 : (p == b.pin3 ? 3 : 2);
       if (boardPinInputOnly(p) && !pinMayBeInputOnly(b, which)) {
         err = "GPIO " + String(p) + L(" umí jen vstup — u „", " is input only — in “") + b.name + L("“ nejde.", "” it won't work.");
         return false;
@@ -1564,11 +1573,13 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
     if (b.kind == Kind::Notify) {
       o["service"] = b.source;
       // adresa webhooku nese tajný klíč (Discord, Slack, Home Assistant) — stránka ji nedostane
-      bool hideTarget = hideSecrets && b.source == "webhook" && b.nTarget.length();
+      // ntfy: téma je zároveň heslo ke čtení i podvrhování zpráv
+      bool hideTarget = hideSecrets && (b.source == "webhook" || b.source == "ntfy") && b.nTarget.length();
       o["target"] = hideTarget ? String() : b.nTarget;
       if (hideTarget) o["targetSet"] = true;
       // token bota Telegramu je tajný — stránka (i bez PINu) ho nedostane, jen že je uložený
-      bool hideTok = hideSecrets && b.source == "telegram" && b.nToken.length();
+      // ntfy: vlastní server může nést user:heslo@
+      bool hideTok = hideSecrets && (b.source == "telegram" || b.source == "ntfy") && b.nToken.length();
       o["token"] = hideTok ? String() : b.nToken;
       if (hideTok) o["tokenSet"] = true;
       o["text"] = b.nText;

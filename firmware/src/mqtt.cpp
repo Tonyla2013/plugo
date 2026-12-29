@@ -207,6 +207,19 @@ static volatile bool connecting = false;
 static bool cfgPending = false;
 static String serverHost;  // PubSubClient si drží jen ukazatel — kopie nesmí zmizet s přepsaným gCfg
 
+/* Překlad jména serveru (DNS) v samostatné úloze: lwip getaddrinfo umí čekat desítky sekund
+   a v hlavní smyčce by zastavil automatiku (a mohl spustit watchdog). */
+static volatile int dnsState = 0;  // 0 = nic, 1 = běží, 2 = hotovo OK, 3 = chyba
+static IPAddress dnsIp;
+static char dnsName[96];
+static void dnsTask(void *) {
+  IPAddress ip;
+  bool ok = WiFi.hostByName(dnsName, ip) == 1;
+  dnsIp = ip;
+  dnsState = ok ? 2 : 3;
+  vTaskDelete(nullptr);
+}
+
 void mqttOnConfig() {
   if (connecting) { cfgPending = true; return; }  // právě se připojuje (bez zámku) — použije se potom
   discoverySent = false;
@@ -227,6 +240,22 @@ void mqttLoop() {
     // nepokoušet se při každém průchodu — connect() čeká na odpověď a brzdil by web i automatiku
     static uint32_t lastTry = 0, waitMs = 10000;
     if (lastTry && millis() - lastTry < waitMs) return;
+    IPAddress direct;
+    if (!direct.fromString(serverHost)) {
+      if (dnsState == 1) return;  // překlad ještě běží — automatika jede dál
+      if (dnsState == 0) {
+        strncpy(dnsName, serverHost.c_str(), sizeof(dnsName) - 1);
+        dnsName[sizeof(dnsName) - 1] = 0;
+        dnsState = 1;
+        if (xTaskCreate(dnsTask, "mqttdns", 4096, nullptr, 1, nullptr) != pdPASS) dnsState = 3;
+        return;
+      }
+      bool resolved = dnsState == 2;
+      dnsState = 0;
+      if (serverHost != dnsName) return;  // mezitím jiný server — přeložit znovu
+      if (!resolved) { lastTry = millis(); waitMs = waitMs < 60000 ? waitMs * 2 : 60000; return; }
+      mqtt.setServer(dnsIp, gCfg.mqttPort > 0 ? gCfg.mqttPort : 1883);
+    }
     String clientId = topic("bridge");
     String user = gCfg.mqttUser, pass = gCfg.mqttPass;
     mqtt.setSocketTimeout(4);
@@ -241,12 +270,15 @@ void mqttLoop() {
     lastTry = millis();
     waitMs = ok ? 10000 : (waitMs < 60000 ? waitMs * 2 : 60000);  // nedostupný server: zkoušet čím dál řidčeji
     if (cfgPending) {
+      // nastavení se během připojování změnilo: odpojit a hned zkusit nový server (bez čekání backoffu)
       cfgPending = false;
+      if (mqtt.connected()) mqtt.disconnect();
       mqttOnConfig();
-      if (!gCfg.mqttEnabled || !gCfg.mqttHost.length()) { if (mqtt.connected()) mqtt.disconnect(); return; }
-      if (ok && mqtt.connected()) { mqtt.disconnect(); waitMs = 10000; lastTry = 0; return; }  // nastavení se změnilo — přihlásit znovu
+      waitMs = 10000;
+      lastTry = 0;
+      return;
     }
-    if (ok) {
+    if (ok && mqtt.connected()) {
       Serial.println("MQTT OK");
       mqtt.subscribe(topic("set/#").c_str());  // bez odběru příkazy z HA nikdy nedorazily
       publishDiscovery();

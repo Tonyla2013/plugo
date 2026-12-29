@@ -177,6 +177,7 @@ function renderSummary() {
     $("opt-cfg").disabled = true;
     return;
   }
+  if ($("opt-cfg").disabled) $("opt-cfg").checked = true;  // návrh právě přibyl (soubor) — rovnou ho nahrát
   $("opt-cfg").disabled = false;
   $("opt-noota").checked = config.storage === "noota";
   $("opt-ble").checked = config.storage === "ble";

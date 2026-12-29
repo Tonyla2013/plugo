@@ -90,7 +90,10 @@ static void writeOut(const Block &b, bool on) {
   writeRaw(b.pin, b.activeLow, b.expanderId, b.channel, on);
 }
 static void jobOff(DoseJob &j) {
-  if (j.active) writeRaw(j.pin, j.activeLow, j.expId, j.ch, false);
+  if (j.active) {
+    if (j.expId.length()) expanderOffNow(j.expId, j.ch >= 0 ? j.ch : 0, j.activeLow);  // i když expandér z návrhu zmizel
+    else writeRaw(j.pin, j.activeLow, j.expId, j.ch, false);
+  }
   j = DoseJob();
 }
 
@@ -113,15 +116,24 @@ void doserBegin() {
   }
 }
 
-void doserRebind() {
+void doserStopChanged() {
   // Uložený návrh: dávka, jejíž čerpadlo zůstalo stejné, běží dál; jinak se čerpadlo VYPNE
   // (dřív se dávka jen zapomněla a čerpadlo mohlo běžet, dokud nevyčerpalo nádrž).
+  // Volá se PŘED expanderRebind — vypíná se ještě starým zapojením expandéru.
   for (int i = 0; i < 4; i++) {
     if (!jobs[i].active) { jobs[i] = DoseJob(); continue; }
     const Block *b = findDoser(jobs[i].id);
-    bool same = b && b->pin == jobs[i].pin && b->activeLow == jobs[i].activeLow && b->expanderId == jobs[i].expId && b->channel == jobs[i].ch;
+    const Block *ex = nullptr;
+    if (b && b->expanderId.length())
+      for (auto &x : gCfg.blocks) if (x.id == b->expanderId && x.kind == Kind::I2cExpander) ex = &x;
+    bool same = b && b->pin == jobs[i].pin && b->activeLow == jobs[i].activeLow && b->expanderId == jobs[i].expId && b->channel == jobs[i].ch &&
+                (!b->expanderId.length() || ex);
     if (!same) jobOff(jobs[i]);
   }
+}
+
+void doserRebind() {
+  doserStopChanged();
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::Doser) continue;
     bool running = false;

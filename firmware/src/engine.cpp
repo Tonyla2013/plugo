@@ -515,11 +515,16 @@ static String signature() {
     s += b.pin2;
     s += ':';
     s += b.pixelCount;
-    if (b.kind == Kind::Stepper || (b.kind == Kind::Sensor && b.source == "encoder")) {
-      s += ':';
-      s += b.pin3;
-      s += ':';
-      s += b.pin4;
+    // vše, co mění zapojení: bez toho se změna projevila až po restartu (a čerpadlo mohlo zůstat sepnuté)
+    if (b.kind == Kind::Rule || b.kind == Kind::Schedule || b.kind == Kind::Notify || b.kind == Kind::PwmGroup) { s += ';'; continue; }
+    s += ':'; s += b.pin3; s += ':'; s += b.pin4;
+    s += ':'; s += (int)b.activeLow; s += ':'; s += (int)b.invert; s += ':'; s += (int)b.passive;
+    s += ':'; s += b.expanderId; s += ':'; s += b.channel; s += ':'; s += b.busId;
+    if (b.kind == Kind::Motor) { s += ':'; s += b.mode; }
+    if (b.kind == Kind::PixelStrip) { s += ':'; s += b.metric; }
+    if (b.kind == Kind::Ads1115 || b.kind == Kind::I2cExpander) { s += ':'; s += (int)b.offset; }
+    if (b.kind == Kind::AnalogMux || b.kind == Kind::SpiBus) {
+      s += ':'; s += b.fadeMs; s += ':'; s += b.fadeStep; s += ':'; s += b.fadeStepMs; s += ':'; s += (int)b.v4; s += ':'; s += (int)b.kh;
     }
     s += ';';
   }
@@ -545,6 +550,7 @@ static void setupBuses() {
 }
 
 static void rebind() {
+  motionHold();
   releaseAll();
   boardRgbResetCache();
   // Najdi (jediný povolený) board_rgb prvek a připrav NeoPixel strip na jeho
@@ -600,6 +606,7 @@ static void rebind() {
   }
   setupBuses();
   sensorsRebind();
+  doserStopChanged();
   expanderRebind();
   doserRebind();
   boardRgbIdleUnlessConfigured();
@@ -1056,6 +1063,7 @@ static void applyAction(const Act &a) {
   }
   if (target->kind == Kind::Buzzer) {
     if (a.act == "on" || (a.act == "pwm" && a.value > 0)) buzzRequest(target->id);
+    else if (a.act == "off" || (a.act == "pwm" && a.value <= 0)) buzzSilence(target->id);
     return;
   }
   if (target->kind == Kind::Notify) {
@@ -1074,8 +1082,10 @@ static void applyAction(const Act &a) {
     lv->flags = (uint8_t)(lv->flags | HasOutput);
     return;
   }
-  if (a.act == "pwm" && pwm) {
-    lv->out = (target->feedPause && feedActive()) ? 0 : clampRange(a.value, 0, 100);
+  if ((a.act == "pwm" || a.act == "on" || a.act == "off") && pwm) {
+    // světlo: „zapni“ = 100 %, „vypni“ = 0 % (dřív deska tyto volby u PWM ignorovala)
+    float want = a.act == "on" ? 100 : a.act == "off" ? 0 : a.value;
+    lv->out = (target->feedPause && feedActive()) ? 0 : clampRange(want, 0, 100);
     lv->flags = (uint8_t)(lv->flags | HasOut);
     writePwm(target->pin, lv->out, target->invert, target->fadeMs, target->fadeStep, target->fadeStepMs);
   } else if (a.act == "pwm" && dig) {
@@ -1384,7 +1394,8 @@ static int evalTimedGate(const GNode &gn, const int *bits, int n, const String &
   }
   if (join == "cycle") {
     if (inp == 0) { st->t0 = 0; st->phase = 0; return 0; }
-    if (inp < 0 && !st->t0) return -1;
+    // bez platného vstupu (čidlo vypadlo) necyklovat dál naslepo
+    if (inp < 0) { st->t0 = 0; st->phase = 0; return -1; }
     if (!st->t0) { st->t0 = nowMs; st->phase = 1; }
     float span = st->phase ? sec : sec2;
     if (((uint32_t)(nowMs - st->t0) / 1000.0f) >= span) {
@@ -2131,6 +2142,7 @@ void engineTick() {
         return;
       }
       if (block.kind == Kind::BoardRgb) {
+        if (!lv) return;
         row += String(lv->rgbR);
         row += ",";
         row += String(lv->rgbG);

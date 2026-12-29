@@ -150,6 +150,7 @@ export function pinMayBeInputOnly(b, which) {
   if (!b) return false;
   if (b.kind === "binary_sensor" || b.kind === "analog_mux") return which === 1;
   if (b.kind === "stepper") return which === 4;
+  if (b.kind === "spi_bus") return which === 5;  // MISO
   if (b.kind === "sensor") {
     const s = b.source;
     if (["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "level", "do", "winddir", "flow", "counter"].includes(s)) return which === 1;
@@ -174,6 +175,7 @@ export function pinsInvalidFor(config, boardId) {
     const role = pinRole(blk);
     if (role === "none") continue;
     if (blk.kind === "board_rgb") { if (!b.rgb.length) bad.push({ block: blk, field: "pin", pin: Number(blk.pin) }); continue; }
+    if (blk.kind === "pixel_strip" && b.rgb.includes(Number(blk.pin))) continue;  // pásek smí na pin deskové LED
     const fields = ["pin"];
     if (role === "i2c" || role === "dual") fields.push("pin2");
     for (const f of ["pin3", "pin4"]) if (Number(blk[f]) >= 0 && (blk.kind === "stepper" || blk.source === "encoder" || blk.source === "max31855" || blk.source === "max31865")) fields.push(f);
@@ -271,6 +273,11 @@ export const LOOKS = {
 export const MOTION_KINDS = new Set(["servo", "cover", "motor", "stepper"]);
 /** Další vlastní piny prvku navíc k pin/pin2 (krokový motor: EN, koncák nuly). */
 export function extraPins(b) {
+  const pins = (list) => list.map(Number).filter((p) => Number.isFinite(p) && p >= 0);
+  // stejně jako firmware (ownExtraPins): výběr multiplexeru, SPI sběrnice, displej mimo I2C
+  if (b && b.kind === "analog_mux") return pins([b.s0, b.s1, b.s2, b.s3, b.en]);
+  if (b && b.kind === "spi_bus") return pins([b.pin2 ?? b.mosi, b.v4 ?? b.miso, b.kh ?? b.cs]);
+  if (b && b.kind === "display" && pinRole(b) === "exclusive") return pins([b.pin2]);
   if (b && b.kind === "sensor" && b.source === "encoder") return Number(b.pin3) >= 0 ? [Number(b.pin3)] : [];
   if (b && b.kind === "sensor" && (b.source === "max31855" || b.source === "max31865")) return (b.source === "max31865" ? [Number(b.pin3), Number(b.pin4)] : [Number(b.pin3)]).filter((p) => Number.isFinite(p) && p >= 0);
   if (!b || b.kind !== "stepper") return [];
@@ -1289,7 +1296,7 @@ export const PRESETS = [
     text: "WS2812/NeoPixel pásek — pin, počet LED, pořadí GRB/RGB. Desková LED = pin 48, count 1.",
     block: {
       kind: "pixel_strip", name: "LED pásek", appearance: "swatch", pin: 48,
-      pixelCount: 8, r: 64, g: 128, b: 255, brightness: 40, rgbEffect: "solid", rgbBlinkMs: 500, metric: "grb"
+      pixelCount: 8, pixelIndex: 0, rgbAll: true, r: 64, g: 128, b: 255, brightness: 40, rgbEffect: "solid", rgbBlinkMs: 500, metric: "grb"
     }
   },
   {
@@ -2202,7 +2209,10 @@ export function pinRole(block) {
   if (block.kind === "onewire_bus") return "exclusive";
   if (block.kind === "spi_bus" || block.kind === "analog_mux") return "exclusive";
   if (block.busId) {
-    if (block.kind === "sensor" || block.kind === "display" || block.kind === "ads1115" || block.kind === "i2c_expander") return "none";
+    // SPI displej a MAX31855/65 si i se sběrnicí drží vlastní piny (stejně jako firmware)
+    const spiOwn = (block.kind === "display" && ["tm1637", "st7735", "lcd1602_pin", "lcd2004_pin"].includes(block.source)) ||
+      (block.kind === "sensor" && (block.source === "max31855" || block.source === "max31865"));
+    if (!spiOwn && (block.kind === "sensor" || block.kind === "display" || block.kind === "ads1115" || block.kind === "i2c_expander")) return "none";
   }
   if (block.kind === "i2c_expander") return "i2c";
   if (block.kind === "display") {
@@ -2631,10 +2641,12 @@ export function validate(config) {
         return "GPIO " + pin + " je u „" + exclusive.get(pin) + "“ i u „" + b.name + "“.";
       } else exclusive.set(pin, b.name);
     }
-    for (const p of extraPins(b)) {
+    const exList = extraPins(b);
+    for (const p of exList) {
       if (!USABLE.includes(p)) return "GPIO " + p + " u „" + b.name + "“ na desce " + currentBoard().name + " nelze použít.";
-      if (pinInputOnly(p) && !pinMayBeInputOnly(b, p === Number(b.pin4) && b.kind === "stepper" ? 4 : 3)) return "GPIO " + p + " umí jen vstup — u „" + b.name + "“ nejde.";
-      if (p === Number(b.pin) || p === Number(b.pin2)) return "„" + b.name + "“ má jeden pin dvakrát.";
+      const which = b.kind === "spi_bus" && p === Number(b.v4 ?? b.miso) ? 5 : p === Number(b.pin4) && b.kind === "stepper" ? 4 : 3;
+      if (pinInputOnly(p) && !pinMayBeInputOnly(b, which)) return "GPIO " + p + " umí jen vstup — u „" + b.name + "“ nejde.";
+      if (p === Number(b.pin) || (!exList.includes(Number(b.pin2)) && p === Number(b.pin2)) || exList.indexOf(p) !== exList.lastIndexOf(p)) return "„" + b.name + "“ má jeden pin dvakrát.";
       if (exclusive.has(p)) return "GPIO " + p + " je u „" + exclusive.get(p) + "“ i u „" + b.name + "“.";
       exclusive.set(p, b.name);
     }
@@ -2824,7 +2836,7 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
       out[b.id] = { ready: true };
     } else if (b.kind === "pwm_group") {
       out[b.id] = { ready: true, mode: pwmGroupMode(b) };
-    } else if (b.kind === "board_rgb") {
+    } else if (b.kind === "board_rgb" || b.kind === "pixel_strip") {  // pásek stejně jako desková LED (jas, efekty, „zhasnout“)
       const c = boardRgbEffective(b, simSeconds);
       const count = Math.round(clamp(Number(b.pixelCount) || 1, 1, 64));
       out[b.id] = {
@@ -2875,8 +2887,6 @@ export function evaluate(config, secondOfDay, simSeconds, memory, opts) {
       out[b.id] = { output: !!b.on, valid: true };
     } else if (b.kind === "analog_channel") {
       out[b.id] = { temp: 0, valid: false };
-    } else if (b.kind === "pixel_strip") {
-      out[b.id] = { r: b.r, g: b.g, b: b.b, brightness: b.brightness || 100 };
     } else if (b.kind === "i2c_bus" || b.kind === "onewire_bus" || b.kind === "spi_bus" || b.kind === "ads1115" || b.kind === "analog_mux") {
       out[b.id] = { ready: true };
     } else if (b.kind === "thermostat") {
@@ -3350,7 +3360,9 @@ function applyAction(act, blocks, out) {
     return;
   }
   if (target.kind === "buzzer") {
-    if (act.act === "on" || (act.act === "pwm" && Number(act.value) > 0)) (out[target.id] || (out[target.id] = {})).buzzReq = true;
+    const bz = out[target.id] || (out[target.id] = {});
+    if (act.act === "off" || (act.act === "pwm" && !(Number(act.value) > 0))) { bz.buzzMute = true; bz.buzzReq = false; }
+    else if ((act.act === "on" || (act.act === "pwm" && Number(act.value) > 0)) && !bz.buzzMute) bz.buzzReq = true;
     return;
   }
   const writable = target.kind === "pwm_curve" || target.kind === "pwm_map" || target.kind === "digital_out" || target.kind === "digital_schedule" || target.kind === "doser";
@@ -3369,8 +3381,8 @@ function applyAction(act, blocks, out) {
     live.ml = ml;
     return;
   }
-  if (act.act === "pwm" && (target.kind === "pwm_curve" || target.kind === "pwm_map")) {
-    live.out = clamp(act.value, 0, 100);
+  if ((act.act === "pwm" || act.act === "on" || act.act === "off") && (target.kind === "pwm_curve" || target.kind === "pwm_map")) {
+    live.out = act.act === "on" ? 100 : act.act === "off" ? 0 : clamp(act.value, 0, 100);
   } else if (act.act === "pwm" && dig) {
     live.output = Number(act.value) > 0;
   } else if (act.act === "on" || act.act === "off") {

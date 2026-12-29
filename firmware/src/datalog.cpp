@@ -186,8 +186,9 @@ bool datalogEach(const String &id, void (*fn)(uint32_t t, float v, void *ctx), v
         if (run > h.count - done) run = h.count - done;
         if (run > 32) run = 32;
         f.seek(kHead + idx * kRec);
-        f.read((uint8_t *)chunk, run * kRec);
-        for (uint32_t i = 0; i < run; i++) fn(chunk[i].t, chunk[i].v, ctx);
+        size_t got = f.read((uint8_t *)chunk, run * kRec) / kRec;  // zkrácené čtení → jen celé záznamy, ne paměť zásobníku
+        for (uint32_t i = 0; i < got; i++) fn(chunk[i].t, chunk[i].v, ctx);
+        if (got < run) break;
         done += run;
       }
     }
@@ -195,6 +196,40 @@ bool datalogEach(const String &id, void (*fn)(uint32_t t, float v, void *ctx), v
   }
   for (int i = 0; i < s->bn; i++) fn(s->buf[i].t, s->buf[i].v, ctx);  // ještě nezapsané
   return true;
+}
+
+int datalogSlice(const String &id, uint32_t pos, uint32_t *t, float *v, int max) {
+  LogSer *s = find(id);
+  if (!s || max <= 0) return 0;
+  int n = 0;
+  uint32_t count = 0;
+  File f = LittleFS.open(pathFor(id), "r");
+  if (f) {
+    Hdr h;
+    if (readHdr(f, h)) {
+      count = h.count;
+      uint32_t start = (h.head + h.cap - h.count) % h.cap;
+      LogRec chunk[32];
+      while (n < max && pos + n < h.count) {
+        uint32_t idx = (start + pos + n) % h.cap;
+        uint32_t run = h.cap - idx;
+        if (run > h.count - pos - n) run = h.count - pos - n;
+        if (run > (uint32_t)(max - n)) run = max - n;
+        if (run > 32) run = 32;
+        f.seek(kHead + idx * kRec);
+        size_t got = f.read((uint8_t *)chunk, run * kRec) / kRec;
+        for (size_t i = 0; i < got; i++) { t[n] = chunk[i].t; v[n] = chunk[i].v; n++; }
+        if (got < run) { f.close(); return n; }
+      }
+    }
+    f.close();
+  }
+  // za souborem ještě nezapsané hodnoty v paměti
+  while (n < max && pos + n >= count && pos + n - count < (uint32_t)s->bn) {
+    const auto &r = s->buf[pos + n - count];
+    t[n] = r.t; v[n] = r.v; n++;
+  }
+  return n;
 }
 
 struct Decim {

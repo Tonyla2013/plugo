@@ -132,7 +132,8 @@ static void scanWants() {
   wantBh = wantVeml = wantL0 = wantL1 = wantPar = wantOled = false;
   wantAht = wantHtu = wantRtc = false;
   for (auto &b : gCfg.blocks) {
-    if (b.kind == Kind::Display) wantOled = true;
+    // jen OLED SSD1306 — TM1637, ST7735 a LCD by jinak každých 10 s dostávaly init pro OLED na 0x3C
+    if (b.kind == Kind::Display && (b.source == "ssd1306" || b.source.length() == 0)) wantOled = true;
     if (b.kind != Kind::Sensor) continue;
     if (b.source == "dht11" || b.source == "dht22") wantDht = true;
     else if (b.source == "sht31") wantSht = true;
@@ -1208,12 +1209,13 @@ bool sensorsAnalogRead(const Block &b, float &value, bool &valid) {
     }
     uint8_t addr = (uint8_t)((int)hub->offset);
     // Čte se nejvýš 2× za vteřinu a ne během měření BH1750 (dřív každých 100 ms → rušilo světlo)
-    struct AdsMem { String id; float raw; uint32_t at; bool ok; };
-    static AdsMem mem[8];
+    // klíč = adresa + kanál (ne id karty): změna kanálu/adresy nevrátí stará data a sloty se nevyčerpají
+    struct AdsMem { uint8_t addr; int8_t ch; bool used; float raw; uint32_t at; bool ok; };
+    static AdsMem mem[16];
     AdsMem *m = nullptr;
-    for (auto &x : mem) if (x.id == b.id) m = &x;
-    if (!m) for (auto &x : mem) if (!x.id.length()) { x.id = b.id; x.ok = false; m = &x; break; }
-    if (!m) { mem[0] = AdsMem{b.id, 0, 0, false}; m = &mem[0]; }
+    for (auto &x : mem) if (x.used && x.addr == addr && x.ch == b.channel) m = &x;
+    if (!m) for (auto &x : mem) if (!x.used) { x = AdsMem{addr, (int8_t)b.channel, true, 0, 0, false}; m = &x; break; }
+    if (!m) { static int rr = 0; m = &mem[rr++ & 15]; *m = AdsMem{addr, (int8_t)b.channel, true, 0, 0, false}; }
     bool fresh = m->ok && (millis() - m->at < 500 || sensorsI2cQuiet());
     if (!fresh) {
       if (sensorsI2cQuiet()) return false;

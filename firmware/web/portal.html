@@ -78,7 +78,7 @@ async function showNow() {
   if (s.wifiSsid && !$("ssid").value) $("ssid").value = s.wifiSsid;
 }
 let portalPin = "";  // zamčená deska: PIN se zeptá jednou a použije i pro uložení Wi‑Fi
-async function loadNets() {
+async function loadNets(auto) {
   $("scan").disabled = true;
   $("nets").innerHTML = '<p class="muted">Hledám sítě… (spojení s deskou může na pár sekund vypadnout)</p>';
   let data = { scanning: true, networks: [] };
@@ -86,9 +86,11 @@ async function loadNets() {
     let r = null;
     try { r = await fetch("/api/scan", { cache: "no-store", headers: portalPin ? { "X-Plugo-Pin": portalPin } : {} }); } catch (e) {}
     if (r && (r.status === 401 || r.status === 429)) {  // dřív mlčky „Žádná síť se nenašla“
-      const pin = r.status === 401 ? (prompt(portalPin ? "Špatný PIN. Zadej PIN desky:" : "Deska je zamčená PINem. Zadej PIN:") || "").replace(/\D/g, "") : "";
+      if (r.status === 401) portalPin = "";  // špatný PIN už nezkoušet znovu (ani při Připojit)
+      // při otevření stránky se neptá (okno prompt captive portál v mobilu často zablokuje) — až po klepnutí na Hledat
+      const pin = r.status === 401 && auto !== true ? (prompt(i ? "Špatný PIN. Zadej PIN desky:" : "Deska je zamčená PINem. Zadej PIN:") || "").replace(/\D/g, "") : "";
       if (!pin) {
-        $("nets").innerHTML = '<p class="muted">' + (r.status === 429 ? "Moc špatných pokusů o PIN — chvíli počkej." : "Bez PINu sítě nevyhledám — napiš název ručně.") + "</p>";
+        $("nets").innerHTML = '<p class="muted">' + (r.status === 429 ? "Moc špatných pokusů o PIN — chvíli počkej." : auto === true ? "Deska je zamčená PINem — klepni na Hledat a zadej ho, nebo napiš název sítě ručně." : "Bez PINu sítě nevyhledám — napiš název ručně.") + "</p>";
         $("scan").disabled = false;
         return;
       }
@@ -117,7 +119,7 @@ async function loadNets() {
   }
   $("scan").disabled = false;
 }
-$("scan").onclick = loadNets;
+$("scan").onclick = () => loadNets(false);
 $("eye").onclick = () => { const p = $("pass"); p.type = p.type === "password" ? "text" : "password"; };
 $("go").onclick = async () => {
   const name = $("ssid").value.trim();
@@ -137,9 +139,11 @@ $("go").onclick = async () => {
   try {
     res = await send(portalPin);
     if (res.status === 401) {
+      portalPin = "";
       const pin = (prompt("Deska je zamčená PINem. Zadej PIN:") || "").replace(/\D/g, "");
       if (!pin) { say("bad", "Bez PINu nejde Wi‑Fi změnit."); $("go").disabled = false; return; }
       res = await send(pin);
+      if (res.status !== 401 && res.status !== 429) portalPin = pin;  // správný PIN si pamatovat
     }
   } catch (e) {}
   if (res && res.status === 401) { say("bad", "Špatný PIN."); $("go").disabled = false; return; }
@@ -160,7 +164,7 @@ $("go").onclick = async () => {
   say("bad", "K síti <b>" + esc(name) + "</b> se deska nepřipojila. Zkontroluj heslo (záleží na velkých a malých písmenech) a že je to síť 2,4 GHz — ESP32 5 GHz neumí.");
   $("go").disabled = false;
 };
-showNow().then(loadNets);
+showNow().then(() => loadNets(true));
 </script>
 </body>
 </html>

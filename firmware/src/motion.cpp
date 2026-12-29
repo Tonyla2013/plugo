@@ -215,14 +215,22 @@ static void coverRelays(const Block &b, MotionMem &m, int dir) {
   m.dir = dir;
 }
 
-void motionRebind(const int *ledcFreq8) {
-  // servo úloha nesmí psát do kanálů, které se teď přepojují
+static bool servosHeld = false;
+void motionHold() {
+  // servo úloha nesmí psát do kanálů, které se teď přepojují — drží se po celou přestavbu
+  // (dřív až od motionRebind, takže mezi připojením stmívačů a servy mohla psát do cizího kanálu)
+  if (servosHeld) return;
   servoLockTake();
+  servosHeld = true;
   for (int i = 0; i < kMem; i++) {
     srt[i].ch = -1;
     if (srt[i].used && mem[i].used && srt[i].id == mem[i].id) mem[i].pos = srt[i].pos;
   }
+}
+void motionRebind(const int *ledcFreq8) {
+  motionHold();
   motionRebindLocked(ledcFreq8);
+  servosHeld = false;
   servoLockGive();
 }
 
@@ -631,6 +639,7 @@ static const Seg *buzzPattern(const String &mode, int &n, bool &loop) {
 struct BuzzMem {
   String id;
   bool req = false, prevReq = false;
+  bool mute = false;       // automatizace „ticho“ v tomto kroku — přebije „zahraj“
   bool playing = false;
   bool held = false;       // smyčka hraje, dokud platí automatizace
   uint32_t start = 0;
@@ -756,6 +765,11 @@ void buzzTick(uint32_t now) {
     int n;
     bool loop;
     buzzPattern(b.mode, n, loop);
+    if (z->mute) {
+      z->req = false;
+      if (z->playing && !z->testUntil) { z->playing = false; buzzOut(b, *z, 0); }
+      z->mute = false;
+    }
     if (loop) {
       if (z->req && !z->held) { z->playing = true; z->start = now; }
       z->held = z->req;
@@ -770,7 +784,12 @@ void buzzTick(uint32_t now) {
 
 void buzzRequest(const String &id) {
   BuzzMem *z = buzzOf(id, true);
-  if (z) z->req = true;
+  if (z && !z->mute) z->req = true;
+}
+
+void buzzSilence(const String &id) {
+  BuzzMem *z = buzzOf(id, true);
+  if (z) { z->mute = true; z->req = false; }
 }
 
 bool buzzActive(const String &id) {

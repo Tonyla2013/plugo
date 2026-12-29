@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include "config.h"
 
+void motionHold();                        // před přestavbou PWM: zastav servo úlohu (motionRebind ji pustí)
 void motionRebind(const int *ledcFreq8);   // ledcFreq8[c] = frekvence obsazeného kanálu, 0 = volný
 void motionFast(uint32_t now);            // volá se v každé smyčce — plynulý pohyb
 void motionTick(uint32_t now);            // po automatizacích — rozhodne cíl
@@ -20,6 +21,7 @@ void buzzRebind();                      // po motionRebind (sdílí kanály LEDC
 void buzzFast(uint32_t now);
 void buzzTick(uint32_t now);
 void buzzRequest(const String &id);     // automatizace „zapni“ v tomto ticku
+void buzzSilence(const String &id);     // automatizace „ticho“ v tomto ticku (přebije „zapni“)
 bool buzzActive(const String &id);
 bool buzzTest(const String &id);     // kam právě jede (0–100 %)
 // Impulzní spínač (digital_out s pulseMs): automatizace žádá „zapni“ → cvakne jen na náběžné hraně.

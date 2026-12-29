@@ -105,6 +105,12 @@ static bool hostAllowed(const String &hostHeader) { return webHostAllowed(hostHe
 bool webHostAllowed(const String &hostHeader) {
   String h = hostOnly(hostHeader);
   if (h.length() == 0) return true;  // HTTP/1.0 bez Host
+  if (h.startsWith("[")) {
+    // IPv6: jen tento počítač, lokální linka (fe80::) a soukromé (fc00::/7) — veřejná adresa = cizí web
+    String a = h.substring(1);
+    return a.startsWith("::1]") || a.startsWith("fe8") || a.startsWith("fe9") || a.startsWith("fea") || a.startsWith("feb") ||
+           a.startsWith("fc") || a.startsWith("fd");
+  }
   bool ip = true;
   for (size_t i = 0; i < h.length(); i++) if (!isdigit((unsigned char)h[i]) && h[i] != '.') { ip = false; break; }
   if (ip) return true;
@@ -271,6 +277,20 @@ static std::function<void()> guardedAuth(void (*fn)()) {
     runLocked(fn, true);
   };
 }
+/** Hledání (Wi‑Fi, BLE, ESP‑NOW, I2C) zapíná rádia a bere RAM: s PINem jen přihlášeným
+ *  a nikdy z cizího webu (<img src="http://plugo.local/api/ble"> pošle Sec-Fetch-Site: cross-site). */
+static std::function<void()> guardedScan(void (*fn)()) {
+  return [fn]() {
+    if (!requestAllowed() || server.header("Sec-Fetch-Site") == "cross-site") { sendForbidden(); return; }
+    String o = server.header("Origin");
+    if (o.length()) {
+      int s = o.indexOf("://");
+      if (s >= 0) o = o.substring(s + 3);
+      if (hostOnly(o) != hostOnly(server.hostHeader())) { sendForbidden(); return; }
+    }
+    runLocked(fn, true);
+  };
+}
 static bool otaRefused = false;
 static bool otaStarted = false;
 
@@ -358,19 +378,29 @@ static void handleConfigPost() {
     filter["espnow"]["groupSet"] = true;
     filter["blocks"][0]["id"] = true;
     filter["blocks"][0]["targetSet"] = true;
+    filter["blocks"][0]["tokenSet"] = true;
     bool fok = !deserializeJson(f, body, DeserializationOption::Filter(filter));
+    if (!fok) {  // málo paměti: radši neuložit než potichu smazat skrytá tajemství
+      sendJson(503, L("{\"ok\":false,\"error\":\"Deska má málo paměti — zkus uložit znovu.\"}", "{\"ok\":false,\"error\":\"The board is low on memory — try saving again.\"}"));
+      return;
+    }
     if (fok && ((f["wifi"]["apPassClear"] | false) || (f["apPassClear"] | false)))
       next.apPass = "";
     // Skupinu ESP-NOW a adresu webhooku stránka bez PINu nedostává — „…Set“ a prázdné = beze změny.
     if (fok && next.espnowGroup.length() == 0 && (f["espnow"]["groupSet"] | false)) next.espnowGroup = gCfg.espnowGroup;
     if (fok) {
       for (JsonObject fb : f["blocks"].as<JsonArray>()) {
-        if (!(fb["targetSet"] | false)) continue;
+        bool keepT = fb["targetSet"] | false, keepK = fb["tokenSet"] | false;
+        if (!keepT && !keepK) continue;
         String id = fb["id"] | "";
         for (auto &nb : next.blocks) {
-          if (nb.id != id || nb.kind != Kind::Notify || nb.nTarget.length()) continue;
-          for (auto &ob : gCfg.blocks)
-            if (ob.id == nb.id && ob.kind == Kind::Notify && ob.source == nb.source) { nb.nTarget = ob.nTarget; break; }
+          if (nb.id != id || nb.kind != Kind::Notify) continue;
+          for (auto &ob : gCfg.blocks) {
+            if (ob.id != nb.id || ob.kind != Kind::Notify || ob.source != nb.source) continue;
+            if (keepT && !nb.nTarget.length()) nb.nTarget = ob.nTarget;
+            if (keepK && !nb.nToken.length()) nb.nToken = ob.nToken;
+            break;
+          }
         }
       }
     }
@@ -427,52 +457,63 @@ static void handleLog() {
   serializeJson(doc, out);
   sendJson(200, out);
 }
-struct CsvCtx { String buf; };
-static void csvRow(uint32_t t, float v, void *c) {
-  CsvCtx *x = (CsvCtx *)c;
+static void csvAppend(String &buf, uint32_t t, float v) {
   time_t tt = t;
   struct tm lt;
   localtime_r(&tt, &lt);
   char row[48];
   strftime(row, sizeof(row), "%Y-%m-%d %H:%M;", &lt);
-  x->buf += row;
+  buf += row;
   String val = String(v, 2);
+#if !defined(PLUGO_LANG_EN)
   val.replace(".", ",");  // český Excel
-  x->buf += val;
-  x->buf += "\r\n";
-  if (x->buf.length() > 1400) {
-    // Pomalý klient nesmí držet zámek stavu (automatika, watchdog) — posílá se bez něj.
-    if (lockedByWeb) stateUnlock();
-    server.sendContent(x->buf);
-    if (lockedByWeb) stateLock();
-    x->buf = "";
-  }
+#endif
+  buf += val;
+  buf += "\r\n";
 }
 static void handleLogCsv() {
   String id = server.arg("id");
-  const Block *b = nullptr;
-  for (auto &x : gCfg.blocks) if (x.id == id) b = &x;
-  if (!b) { server.send(404, "text/plain", "nenalezeno"); return; }
+  String head;
+  {
+    const Block *b = nullptr;
+    for (auto &x : gCfg.blocks) if (x.id == id) b = &x;
+    if (!b) { server.send(404, "text/plain", "nenalezeno"); return; }
+    head = b->name;  // kopie — ukazatel do gCfg po puštění zámku neplatí
+  }
   String safe = id;
   for (size_t i = 0; i < safe.length(); i++) if (!isalnum((unsigned char)safe[i])) safe[i] = (char)95;
   server.sendHeader("Content-Disposition", "attachment; filename=\"zaznam-" + safe + ".csv\"");
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
-  if (lockedByWeb) stateUnlock();
-  server.send(200, "text/csv; charset=utf-8", "");
-  if (lockedByWeb) stateLock();
-  CsvCtx ctx;
-  String head = b->name;  // Excel: =,+,-,@ na začátku = vzorec; ; a konce řádků rozbijí sloupce
+  // Excel: =,+,-,@ na začátku = vzorec; ; a konce řádků rozbijí sloupce
   head.replace(";", ",");
   head.replace("\r", " ");
   head.replace("\n", " ");
   head.replace("\"", "'");
   if (head.length() && strchr("=+-@\t", head[0])) head = "'" + head;
-  ctx.buf = String("\xEF\xBB\xBF") + L("čas;", "time;") + head + "\r\n";
-  datalogEach(id, csvRow, &ctx);
-  if (lockedByWeb) stateUnlock();
-  if (ctx.buf.length()) server.sendContent(ctx.buf);
-  server.sendContent("");
-  if (lockedByWeb) stateLock();
+  String buf = String("\xEF\xBB\xBF") + L("čas;", "time;") + head + "\r\n";
+  // Čte se po kouscích pod zámkem, posílá bez něj (pomalý klient nesmí držet automatiku);
+  // soubor je mezi kousky zavřený, takže zápis/přestavba záznamů mezitím nic nerozbije.
+  static uint32_t ts[48];
+  static float vs[48];
+  uint32_t pos = 0;
+  bool started = false;
+  for (;;) {
+    int n = datalogSlice(id, pos, ts, vs, 48);
+    for (int i = 0; i < n; i++) csvAppend(buf, ts[i], vs[i]);
+    pos += n;
+    bool last = n == 0 || pos > 700000;
+    if (buf.length() > 1400 || last) {
+      if (lockedByWeb) stateUnlock();
+      if (!started) { server.send(200, "text/csv; charset=utf-8", ""); started = true; }
+      if (buf.length()) server.sendContent(buf);
+      if (last) server.sendContent("");
+      bool gone = !server.client().connected();
+      if (lockedByWeb) stateLock();
+      buf = "";
+      if (gone) return;  // klient odešel — nedočítat statisíce záznamů
+    }
+    if (last) return;
+  }
 }
 static void handleLogClear() {
   bool ok = datalogClear(server.arg("id"));
@@ -617,7 +658,8 @@ static void handleI2cScan() {
   int scl = server.hasArg("scl") ? server.arg("scl").toInt() : 9;
   bool busSet = false;
   for (auto &b : gCfg.blocks) {
-    if ((b.kind == Kind::Sensor && sensorIsI2c(b.source)) || b.kind == Kind::Display || b.kind == Kind::I2cExpander || b.kind == Kind::I2cBus || b.kind == Kind::Ads1115) busSet = true;
+    bool i2cDisplay = b.kind == Kind::Display && (b.source == "ssd1306" || b.source == "lcd1602" || b.source == "lcd2004" || b.source.length() == 0);
+    if ((b.kind == Kind::Sensor && sensorIsI2c(b.source)) || i2cDisplay || b.kind == Kind::I2cExpander || b.kind == Kind::I2cBus || b.kind == Kind::Ads1115) busSet = true;
   }
   if (!busSet && (!pinFree(sda) || !pinFree(scl))) {
     sendJson(409, L("{\"error\":\"Piny jsou obsazené jiným prvkem.\"}", "{\"code\":\"pins_busy\",\"error\":\"The pins are used by another part.\"}"));
@@ -806,10 +848,10 @@ void webBegin() {
   server.on("/api/time", HTTP_POST, guarded(handleTime));
   server.on("/api/wifi", HTTP_POST, guarded(handleWifi));
   server.on("/api/pwm-sim", HTTP_POST, guarded(handlePwmSim));
-  server.on("/api/scan", HTTP_GET, guardedAuth(handleScan));
-  server.on("/api/ble", HTTP_GET, guarded(handleBle));
-  server.on("/api/espnow", HTTP_GET, guarded(handleEspnow));
-  server.on("/api/i2c-scan", HTTP_GET, guardedAuth(handleI2cScan));
+  server.on("/api/scan", HTTP_GET, guardedScan(handleScan));
+  server.on("/api/ble", HTTP_GET, guardedScan(handleBle));
+  server.on("/api/espnow", HTTP_GET, guardedScan(handleEspnow));
+  server.on("/api/i2c-scan", HTTP_GET, guardedScan(handleI2cScan));
   server.on("/api/notify-test", HTTP_POST, guarded(handleNotifyTest));
   server.on("/api/cmd", HTTP_POST, guarded(handleCmd));
   server.on("/api/feed", HTTP_POST, guarded(handleFeed));
@@ -878,8 +920,8 @@ void webBegin() {
     journalPush("config", pin.length() ? L("PIN nastaven", "PIN set") : L("PIN zrusen", "PIN removed"));
     sendJson(200, String("{\"ok\":true,\"token\":\"") + (pin.length() ? newToken() : String()) + "\"}");
   }));
-  static const char *hdrs[] = {"Origin", "X-Plugo-Token", "X-Plugo-Pin"};
-  server.collectHeaders(hdrs, 3);
+  static const char *hdrs[] = {"Origin", "X-Plugo-Token", "X-Plugo-Pin", "Sec-Fetch-Site"};
+  server.collectHeaders(hdrs, 4);
   const char *captive[] = {"/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt", "/fwlink"};
   for (const char *path : captive) server.on(path, HTTP_ANY, redirectPortal);
   server.onNotFound([]() {

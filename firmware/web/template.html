@@ -351,7 +351,7 @@ main { overflow-x: clip; padding-bottom: 72px; }  /* místo pod posledním tlač
 .rule-sheet {
   position: absolute;
   top: 12px; right: 12px;
-  z-index: 20;
+  z-index: 15;  /* pod lepivou hlavičkou (20) — při rolování přes ni nepřejíždí */
   width: min(340px, calc(100% - 24px));
   max-height: calc(100% - 24px);
   overflow: auto;
@@ -606,7 +606,7 @@ input[type="range"] { width: 100%; accent-color: #FFB547; }
 .oled-item.sel { border-color: #FFB547; }
 .oled-item .row { flex-wrap: wrap; gap: 6px; align-items: center; }
 .oled-item-tools { margin-top: 6px; }
-.oled-item input[type=number] { width: 58px; }
+.oled-item input[type=number] { width: 76px; }  /* 3 číslice (127) se dřív ořízly */
 .oled-sizes { display: inline-flex; gap: 2px; }
 .oled-sizes button { min-width: 36px; padding: 4px 6px; }
 .oled-sizes button.on { background: #FFB547; color: #111; }
@@ -978,7 +978,7 @@ header > div:first-child { display: flex; align-items: center; gap: 22px; }
 .head-actions button:hover:not(:disabled) { color: #E8E6E1; }
 .head-actions button.cur { color: #FFB547; box-shadow: inset 0 -2px 0 #FFB547; }
 .head-actions button[data-act="undo"], .head-actions button[data-act="redo"] { font-size: 18px; letter-spacing: 0; padding: 10px 4px; }
-.head-actions button:disabled { opacity: .6; }  /* ↶ ↷ bez historie byly skoro neviditelné */
+.head-actions button:disabled { opacity: .75; color: #8E8C86; }  /* ↶ ↷ bez historie byly skoro neviditelné */
 button, select, input:not([type]), input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="time"] { border-radius: 3px; }
 button { background: #2A2A28; border-color: #2A2A28; font-weight: 600; }
 button:hover:not(:disabled) { background: #333331; }
@@ -1022,7 +1022,11 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
   input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; }
   /* hlavička na mobilu nižší: menší mezery a písmo v navigaci */
   header { row-gap: 2px; }
-  .head-actions button { min-height: 40px; padding: 6px 4px; font-size: 13px; }
+  /* navigace zůstává 44 px na prst; užší mezery, ať se ↶ ↷ vejdou na druhý řádek */
+  .head-actions { gap: 0 12px; }
+  .head-actions button { min-height: 44px; padding: 6px 2px; font-size: 13px; letter-spacing: .06em; }
+  .catalog-tabs button, .rule-sheet button.sheet-close, .chips button, .chip, .brand { min-height: 44px; }
+  input[type="checkbox"], input[type="radio"] { min-width: 22px; flex: none; }
 }
 
 /* ---------- Palubní deska (přehled nahoře na ploše) ---------- */
@@ -1136,7 +1140,7 @@ function pinDialog(msg) {
     document.body.appendChild(box);
     const input = box.querySelector("input");
     const esc0 = (e) => {
-      if (e.key === "Escape") { done(null); return; }
+      if (e.key === "Escape") { e.stopImmediatePropagation(); e.preventDefault(); done(null); return; }  // nezavřít i panel pod oknem
       if (e.key === "Tab") {  // fokus zůstává v okně
         const f = [...box.querySelectorAll("input,button")];
         const i = f.indexOf(document.activeElement);
@@ -1145,7 +1149,7 @@ function pinDialog(msg) {
         f[n].focus();
       }
     };
-    const done = (v) => { document.removeEventListener("keydown", esc0); box.remove(); if (back && back.focus) back.focus(); resolve(v); };
+    const done = (v) => { document.removeEventListener("keydown", esc0, true); box.remove(); if (back && back.focus) back.focus(); resolve(v); };
     box.querySelector("[data-x]").onclick = () => done(null);
     box.querySelector("form").onsubmit = (e) => {
       e.preventDefault();
@@ -1153,7 +1157,7 @@ function pinDialog(msg) {
       if (pin.length < 4) { box.querySelector("p").textContent = "PIN má 4–8 číslic."; input.focus(); return; }  // prázdný Enter nepálí pokus
       done(pin);
     };
-    document.addEventListener("keydown", esc0);
+    document.addEventListener("keydown", esc0, true);  // capture: dřív než Escape panelů
     setTimeout(() => input.focus(), 30);
   });
 }
@@ -1164,7 +1168,13 @@ async function askPin() {
     for (;;) {
       const pin = await pinDialog(msg);
       if (pin == null) { localStorage.removeItem(PIN_KEY); return false; }
-      const res = await window.__realFetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
+      let res;
+      try {
+        res = await window.__realFetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
+      } catch (e) {  // výpadek spojení — dřív neošetřená výjimka a okno zůstalo viset
+        msg = "Deska neodpovídá — zkontroluj spojení a zkus to znovu.";
+        continue;
+      }
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.ok) { if (body.token) localStorage.setItem(PIN_KEY, body.token); state.auth = true; return true; }
       msg = body.wait ? "Moc špatných pokusů — zkus to za " + body.wait + " s." : "Špatný PIN, zkus to znovu.";
@@ -1356,8 +1366,10 @@ function firstFree(prefer, block) {
     const bus = config.blocks.find((b) => pinRole(b) === "i2c");
     if (bus) return Number(bus.pin);
   }
-  if (prefer != null && USABLE.includes(Number(prefer)) && !pinBusy(probe, Number(prefer))) return Number(prefer);
-  const found = USABLE.find((p) => !pinBusy(probe, p));
+  // jen pin, který se na prvek hodí (analogové čidlo = ADC pin, výstup ne na „jen vstup“)
+  const ok = (p) => USABLE.includes(p) && !pinBusy(probe, p) && pinFits(probe, p, 1);
+  if (prefer != null && ok(Number(prefer))) return Number(prefer);
+  const found = USABLE.find(ok);
   return found == null ? null : found;
 }
 function formatSod(sod) {
@@ -1988,7 +2000,7 @@ function cardHtml(block, free) {
   } else if (block.kind === "thermostat") {
     body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><span data-live="temp:' + id + '">—</span><span data-live="mode:' + id + '"></span></div>';
   } else if (block.kind === "buzzer") {
-    body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong data-live="buzz:' + id + '">Ticho</strong></div>' +
+    body = '<div class="inline"><span class="lamp" data-lamp="' + id + '"></span><strong data-live="buzz:' + id + '">' + "Ticho" + '</strong></div>' +
       '<div class="muted">' + esc(buzzPattern(block).name) + (block.passive ? " · " + block.freq + " Hz" : "") + "</div>" +
       '<button type="button" class="switch pulse-btn" data-act="buzz-test" data-id="' + id + '">♪ Zkusit</button>';
   } else if (isPulseOut(block)) {
@@ -2119,7 +2131,12 @@ function pinOptions(block, field) {
   const current = Number(field === "pin2" ? block.pin2 : block.pin);
   // LED pásek smí i na datový pin LED na desce (např. GPIO 48 u S3)
   const extra = block.kind === "pixel_strip" && field !== "pin2" ? currentBoard().rgb.filter((p) => !USABLE.includes(p)) : [];
-  return extra.map((p) => '<option value="' + p + '"' + (current === p ? " selected" : "") + ">GPIO " + p + " · " + esc(currentBoard().rgbNames[p] || "LED na desce") + "</option>").join("") + USABLE.map((p) => {
+  // pin deskové LED je obsazený, když ho už má jiná RGB karta (Signalní LED nebo druhý pásek)
+  const rgbTaken = config.blocks.some((b) => b.id !== block.id && isBoardRgbBlock(b));
+  return extra.map((p) => {
+    const off = rgbTaken && current !== p;
+    return '<option value="' + p + '"' + (current === p ? " selected" : "") + (off ? " disabled" : "") + ">GPIO " + p + " · " + esc(currentBoard().rgbNames[p] || "LED na desce") + (off ? " · obsazeno" : "") + "</option>";
+  }).join("") + USABLE.map((p) => {
     const used = field === "pin2" ? sclBusy(block, p) : pinBusy(block, p);
     const fits = pinFits(block, p, field === "pin2" ? 2 : 1);
     const note = PIN_NOTES[p] ? " · " + PIN_NOTES[p] : "";
@@ -2135,7 +2152,7 @@ function sclBusy(block, pin) {
     if (role === "none") return false;
     if (role === "i2c") return pinRole(block) !== "i2c" && (Number(b.pin) === Number(pin) || Number(b.pin2) === Number(pin));
     return Number(b.pin) === Number(pin) || (role === "dual" && Number(b.pin2) === Number(pin)) || extraPins(b).includes(Number(pin));
-  }) || extraPins(block).includes(Number(pin));
+  }) || extraPins(Object.assign({}, block, { pin2: -1 })).includes(Number(pin));
 }
 function isBoardRgbBlock(block) { return !!block && (block.kind === "board_rgb" || block.kind === "pixel_strip"); }
 function rgbEffectLabel(fx) {
@@ -2355,7 +2372,7 @@ function ruleActText(list) {
   return rows.map((a) => {
     if (isBoardRgbBlock(blockById(a.id))) return ruleName(a.id) + " · " + rgbActLine(a);
     if (isNotifyBlock(blockById(a.id))) return "pošli zprávu „" + ruleName(a.id) + "“";
-    if (motionActUi(blockById(a.id))) return ruleName(a.id) + " " + actValueText(a, true);
+    if (motionActUi(blockById(a.id)) || isDoserBlock(blockById(a.id))) return ruleName(a.id) + " " + actValueText(a, true);
     if (a.act === "on") return ruleName(a.id) + " zapnout";
     if (a.act === "off") return ruleName(a.id) + " vypnout";
     if (a.act === "own") return ruleName(a.id) + " svoji úroveň";
@@ -2363,7 +2380,7 @@ function ruleActText(list) {
   }).join(", ");
 }
 function ruleCanDrive(block) {
-  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "board_rgb" || block.kind === "pixel_strip" || block.kind === "notify" || block.kind === "buzzer" || isMotionKind(block));
+  return !!block && (block.kind === "pwm_curve" || block.kind === "pwm_map" || block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "board_rgb" || block.kind === "pixel_strip" || block.kind === "notify" || block.kind === "buzzer" || block.kind === "doser" || isMotionKind(block));
 }
 function isNotifyBlock(block) { return !!block && block.kind === "notify"; }
 function isSwitchBlock(block) {
@@ -2652,6 +2669,7 @@ function graphActToRow(n, fallback) {
     };
   }
   if (isDoserBlock(blockById(n.cardId))) {
+    if (n.act === "own") return { id: n.cardId, act: "own", value: n.value };
     return { id: n.cardId, act: "dose", doseMl: Number(n.doseMl != null ? n.doseMl : n.value) || 1, value: n.value };
   }
   return { id: n.cardId, act: n.act || fallback, value: n.value, doseMl: n.doseMl };
@@ -2874,8 +2892,8 @@ function actNodeText(row) {
     return { title: ruleName(row.id), line: row.act === "off" ? "vypni" : "zapni" };
   }
   if (isNotifyBlock(blockById(row.id))) return { title: ruleName(row.id), line: "📱 pošli zprávu" };
-  if (motionActUi(blockById(row.id))) return { title: ruleName(row.id), line: actValueText(row, true) };
-  const line = row.act === "on" ? "zapni" : row.act === "off" ? "vypni" : row.act === "own" ? "svoje" : (row.value + " %");
+  if (motionActUi(blockById(row.id)) || isDoserBlock(blockById(row.id))) return { title: ruleName(row.id), line: actValueText(row, true) };
+  const line = row.act === "on" ? "zapni" : row.act === "off" ? "vypni" : row.act === "own" ? "nech" : (row.value + " %");
   return { title: ruleName(row.id), line: line };
 }
 function ruleRows(list, prefix, step, only, hideDelete) {
@@ -3160,6 +3178,12 @@ function ruleCardListHtml(selected, writable, nid, numericOnly) {
     filtered.forEach((b) => {
       const p = watchProfile(b);
       let hint = p.mode === "number" ? p.min + "…" + p.max + (p.unit ? " " + p.unit : "") : p.mode === "binary" ? "zap / vyp" : "";
+      if (writable) {  // u „Tak“ v jednotkách akce: servo ve stupních, dávkovač v ml
+        const m = motionActUi(b);
+        if (m && m.field) hint = (m.kind === "deg" ? m.min + "…" + m.max + "°" : m.min + "…" + m.max + " %");
+        else if (b.kind === "buzzer") hint = "zahraj / ticho";
+        else if (isDoserBlock(b)) hint = "dávka v ml";
+      }
       const conflicts = writable ? cardDriveConflicts(b.id, rule && rule.id, nid) : [];
       if (conflicts.length) hint = (hint ? hint + " · " : "") + "už ovládá " + conflicts.join(", ");
       html += '<button type="button" data-act="graph-set" data-nid="' + esc(nid) + '" data-key="cardId" data-val="' + esc(b.id) + '" class="' +
@@ -3218,7 +3242,7 @@ function motionActUi(t) {
     const lo = Math.round(servoAngle(t, 0)), hi = Math.round(servoAngle(t, 100));
     return {
       labels: { pwm: "natoč na úhel", on: "natoč na " + hi + "°", off: "natoč na " + lo + "°", own: "nech, jak je" },
-      sec: "Úhel", field: "Úhel (°)", min: Math.min(lo, hi), max: Math.max(lo, hi),
+      sec: "Úhel", field: "Úhel (°)", kind: "deg", min: Math.min(lo, hi), max: Math.max(lo, hi),
       toUi: (v) => Math.round(servoAngle(t, v)), fromUi: (x) => Math.round(servoPct(t, x) * 10) / 10,
       text: (v) => Math.round(servoAngle(t, v)) + "°", on: "na " + hi + "°", off: "na " + lo + "°"
     };
@@ -3232,7 +3256,13 @@ function motionActUi(t) {
 }
 /** Krátký popis akce („80°“, „otevřít“, „zapnout“…) podle druhu karty. */
 function actValueText(row, verb) {
-  const m = motionActUi(blockById(row.id));
+  const tb = blockById(row.id || row.cardId);
+  if (isDoserBlock(tb)) {
+    if (row.act === "own") return "beze změny";
+    const ml = Number(row.doseMl != null ? row.doseMl : row.value) || 0;
+    return String(Math.round(ml * 10) / 10).replace(".", decSep()) + " ml";
+  }
+  const m = motionActUi(tb);
   if (m) {
     if (row.act === "on") return m.on;
     if (row.act === "off") return m.off;
@@ -3244,6 +3274,31 @@ function actValueText(row, verb) {
   if (row.act === "own") return "svoji úroveň";
   return row.value + " %";
 }
+/** Jaké akce „Tak“ nabízí pro danou kartu (stejné v nabídce i při změně karty). */
+function actLabelsFor(target) {
+  const mUi = motionActUi(target);
+  if (isNotifyBlock(target)) return { on: "📱 pošli zprávu" };
+  if (mUi) return mUi.labels;
+  if (isDoserBlock(target)) return { dose: "nadávkuj ml", own: "nech být" };
+  if (isSwitchBlock(target)) return { on: "zapni", off: "vypni" };
+  return { pwm: "nastav jas %", own: "nech na své úrovni", on: "zapni", off: "vypni" };
+}
+/** Po výběru jiné karty: akce a hodnota musí dávat smysl pro novou kartu (dřív zůstalo
+ *  „pwm −50“ z motoru u bzučáku, nebo „zapni“ u dávkovače, který pak nikdy nedávkoval). */
+function normalizeActForTarget(n) {
+  const t = blockById(n.cardId);
+  if (!t || isBoardRgbBlock(t)) return;
+  const labels = actLabelsFor(t);
+  if (!labels[n.act]) n.act = isDoserBlock(t) ? "dose" : labels.on ? "on" : Object.keys(labels)[0];
+  if (isDoserBlock(t)) {
+    if (!(Number(n.doseMl) > 0)) n.doseMl = Number(n.value) > 0 ? Math.min(5000, Number(n.value)) : 10;
+    n.value = n.doseMl;
+    return;
+  }
+  delete n.doseMl;
+  const lo = t.kind === "motor" ? -100 : 0;
+  n.value = clamp(Number(n.value ?? 50), lo, 100);
+}
 function actMenuHtml(n) {
   const mark = ' data-nid="' + esc(n.id) + '"';
   const target = blockById(n.cardId);
@@ -3251,15 +3306,7 @@ function actMenuHtml(n) {
   const doserCard = isDoserBlock(target);
   const notifyCard = isNotifyBlock(target);
   const mUi = motionActUi(target);
-  const actLabels = notifyCard
-    ? { on: "📱 pošli zprávu" }
-    : mUi
-    ? mUi.labels
-    : doserCard
-    ? { dose: "nadávkuj ml", own: "nech být" }
-    : switchCard
-      ? { on: "zapni", off: "vypni" }
-      : { pwm: "nastav jas %", own: "nech na své úrovni", on: "zapni", off: "vypni" };
+  const actLabels = actLabelsFor(target);
   let act = n.act || "on";
   if ((switchCard || notifyCard) && act !== "on" && act !== "off") act = "on";
   if (mUi && !mUi.labels[act]) act = "on";
@@ -3954,7 +4001,12 @@ function addHtml() {
     const draft = preset ? preset.block : { kind: "digital_out" };
     const bus = config.blocks.find((b) => pinRole(b) === "i2c");
     const lock = pinRole(draft) === "i2c" && bus;
-    const buttons = USABLE.map((p) => {
+    // LED pásek smí i na datový pin LED na desce (S3: GPIO 48)
+    const rgbPins = draft.kind === "pixel_strip" ? currentBoard().rgb.filter((p) => !USABLE.includes(p)) : [];
+    const rgbTaken = config.blocks.some((b) => isBoardRgbBlock(b));
+    const buttons = rgbPins.map((p) =>
+      '<button type="button" data-act="pick-pin" data-pin="' + p + '" class="' + (w.pin === p ? "on" : "") + '"' + (rgbTaken ? " disabled" : "") + ">GPIO " + p +
+      "<small>" + esc(currentBoard().rgbNames[p] || "LED na desce") + "</small></button>").join("") + USABLE.map((p) => {
       const used = pinBusy(draft, p) || (lock && Number(bus.pin) !== p) || !pinFits(draft, p, 1);
       const note = PIN_NOTES[p] ? "<small>" + esc(PIN_NOTES[p]) + "</small>" : "";
       return '<button type="button" data-act="pick-pin" data-pin="' + p + '" class="' + (w.pin === p ? "on" : "") + '"' + (used ? " disabled" : "") + ">GPIO " + p + note + "</button>";
@@ -5366,7 +5418,10 @@ function onField(ev) {
   if (field === "pin" || field === "pin2") {
     const pin = Number(el.value);
     const busy = field === "pin2" ? sclBusy(block, pin) : pinBusy(block, pin);
-    if (busy || extraPins(block).includes(pin) || !USABLE.includes(pin) || ((pinRole(block) === "i2c" || pinRole(block) === "dual") && field === "pin" && pin === Number(block.pin2)) || (field === "pin2" && pin === Number(block.pin))) {
+    // vlastní další piny (bez právě měněného druhého pinu — u displeje a SPI je pin2 mezi nimi)
+    const ownEx = extraPins(Object.assign({}, block, { pin2: field === "pin2" ? -1 : block.pin2 }));
+    const rgbOk = block.kind === "pixel_strip" && field === "pin" && currentBoard().rgb.includes(pin) && !config.blocks.some((b) => b.id !== block.id && isBoardRgbBlock(b));
+    if (busy || ownEx.includes(pin) || (!USABLE.includes(pin) && !rgbOk) || ((pinRole(block) === "i2c" || pinRole(block) === "dual") && field === "pin" && pin === Number(block.pin2)) || (field === "pin2" && pin === Number(block.pin))) {
       toast("Tento pin nelze použít.");
       render();
       return;
@@ -5554,7 +5609,10 @@ function onField(ev) {
   }
   if (field === "pixelCount") {
     if (!isBoardRgbBlock(block)) return;
+    if (el.value === "") return;
     block.pixelCount = Math.round(clamp(el.value, 1, 64));
+    // při psaní nepřekreslovat (fokus by vypadl a z „12“ zbyla „1“) — překreslí se při opuštění pole
+    if (ev.type !== "change") { scheduleSave(); return; }
     if (block.pixelIndex == null) block.pixelIndex = 0;
     if (block.pixelIndex > block.pixelCount - 1) block.pixelIndex = block.pixelCount - 1;
     syncBoardRgbLive(block);
@@ -5644,9 +5702,13 @@ function onField(ev) {
   if (field === "dist-mode") { block.mode = el.value; normalizeDistance(block); scheduleSave(); render(); return; }
   if (field.startsWith("s-") && block.kind === "rule" && sentenceOf(block)) { if (ev.type === "change" || el.type === "checkbox" || el.tagName === "SELECT" || ev.type === "input") onSentenceField(field, el, block); return; }
   if (field === "sim-val") { simValues[block.id] = Number(el.value); if (HOST) recomputeHost(); else simEvaluate(); paintLive(); return; }
-  if (field === "n-service") { block.service = el.value; scheduleSave(); render(); return; }
+  if (field === "n-service") {
+    // jiná služba = jiné tajemství; uložené z minulé služby deska nepoužije
+    block.service = el.value; delete block.targetSet; delete block.tokenSet; block.target = ""; block.token = "";
+    scheduleSave(); render(); return;
+  }
   if (field === "n-target") { block.target = el.value.trim().slice(0, 160); if (block.target) delete block.targetSet; scheduleSave(); return; }
-  if (field === "n-token") { block.token = el.value.trim().slice(0, 64); scheduleSave(); return; }
+  if (field === "n-token") { block.token = el.value.trim().slice(0, 64); if (block.token) delete block.tokenSet; scheduleSave(); return; }
   if (field === "n-text") { block.text = el.value.slice(0, 160); scheduleSave(); paintNotifyPreview(block); return; }
   if (field === "n-cooldown") { block.cooldown = Math.round(clamp(el.value, 0, 1440)); scheduleSave(); return; }
   if (field === "n-input") { block.input = el.value; scheduleSave(); paintNotifyPreview(block); return; }
@@ -5745,12 +5807,14 @@ function onField(ev) {
         n.doseMl = n.value;
         syncLegacyFromGraph(block);
         scheduleSave();
+        if (ev.type === "change") render();  // uzel na plátně ukáže nové ml
         return;
       }
       if (field === "graph-value" && tgt && tgt.kind === "servo" && el.dataset.unit === "deg") {
         n.value = clamp(servoPct(tgt, Number(el.value)), 0, 100);  // zadáno ve stupních, uloží se % rozsahu
         syncLegacyFromGraph(block);
         scheduleSave();
+        if (ev.type === "change") render();  // nový úhel na plátně a oříznutí mimo rozsah v poli
         return;
       }
       if (n.kind === "cond") {
@@ -5914,7 +5978,7 @@ function openPreset(id) {
 }
 /** Druhý pin (SCK / Echo): ponech z předvolby, když je volný, jinak první volný. */
 function pickPin2(block) {
-  const taken = (p) => p === Number(block.pin) || pinBusy(block, p);
+  const taken = (p) => p === Number(block.pin) || pinBusy(block, p) || !pinFits(block, p, 2);
   if (USABLE.includes(Number(block.pin2)) && !taken(Number(block.pin2))) return true;
   const p2 = USABLE.find((p) => !taken(p));
   if (p2 == null) return false;
@@ -6460,8 +6524,10 @@ async function onClick(ev) {
         (g.steps || []).forEach((st) => {
           for (const k of ["when", "then", "else", "reset"]) if (Array.isArray(st[k])) st[k] = st[k].filter(keepRow);
         });
-        const sen = g.ux && g.ux.sentence;
-        if (sen) { if (sen.src === gone) sen.src = ""; if (sen.target === gone) sen.target = ""; }
+        // i záloha věty („↩ Zpět na větu“) — jinak by návrat obnovil smazanou kartu
+        for (const sen of [g.ux && g.ux.sentence, g.ux && g.ux.sentenceBak]) {
+          if (sen && typeof sen === "object") { if (sen.src === gone) sen.src = ""; if (sen.target === gone) sen.target = ""; }
+        }
       }
     });
     (config.panels || []).forEach((p) => { if (p && Array.isArray(p.blockIds)) p.blockIds = p.blockIds.filter((x) => x !== gone); });
@@ -6617,6 +6683,7 @@ async function onClick(ev) {
       if (n.kind === "act") {
         normalizeRgbAct(n);
         normalizeSwitchAct(n);
+        normalizeActForTarget(n);
         const conflicts = cardDriveConflicts(n.cardId, block.id, n.id);
         if (conflicts.length) {
           conflictMsg = "„" + ruleName(n.cardId) + "“ už ovládá: " + conflicts.join(", ") + ". Může dojít ke kolizi.";
@@ -6630,6 +6697,7 @@ async function onClick(ev) {
     } else if (key === "act") {
       n.act = val || "on";
       normalizeSwitchAct(n);
+      if (n.act === "dose") normalizeActForTarget(n);
     }
     if (ui.rulePick && ui.rulePick.id === n.id) ui.rulePick = { id: n.id };
     syncLegacyFromGraph(block);
@@ -7052,6 +7120,11 @@ async function onClick(ev) {
     render();
     return;
   }
+  if (act === "espnow-group-clear") {
+    if (config.espnow) { config.espnow.group = ""; delete config.espnow.groupSet; }
+    scheduleSave(); render(); toast("Skupina zrušena — deska bere zprávy od všech desek.");
+    return;
+  }
   if (act === "deck-hide" || act === "deck-show") {
     try { localStorage.setItem("espos-deck-hide", act === "deck-hide" ? "1" : "0"); } catch (e) {}
     render();
@@ -7106,12 +7179,36 @@ async function onClick(ev) {
           parsed.mqtt.password = config.mqtt.password;
         }
         migrateConfig(parsed);  // starší soubor převést na dnešní tvar jako při načtení
+        // skrytá tajemství z desky (skupina ESP‑NOW, adresa webhooku, tokeny) zůstanou, když je soubor nemá
+        if (config.espnow && config.espnow.groupSet && !(parsed.espnow && parsed.espnow.group)) {
+          parsed.espnow = Object.assign({}, parsed.espnow || {}, { group: "", groupSet: true });
+        }
+        for (const nb of parsed.blocks) {
+          if (!nb || nb.kind !== "notify") continue;
+          const ob = config.blocks.find((x) => x.id === nb.id && x.kind === "notify" && x.service === nb.service);
+          if (!ob) continue;
+          if (!nb.target && ob.targetSet) nb.targetSet = true;
+          if (!nb.token && ob.tokenSet) nb.tokenSet = true;
+        }
+        // na desce platí její čip — kontrola pinů proti ní (soubor z C3 na S3 se dřív falešně odmítl)
+        const prevBoard = config.board;
+        if (!HOST && state && BOARDS[state.board]) parsed.board = state.board;
+        setBoard(boardOf(parsed));
         const err = validate(parsed);
-        if (err) { toast(err); return; }
-        if (!confirm("Nahradit aktuální konfiguraci obsahem souboru?")) return;
+        if (err) { setBoard(boardOf(config)); toast(err); return; }
+        if (!confirm("Nahradit aktuální konfiguraci obsahem souboru?")) { setBoard(boardOf(config)); return; }
+        const backup = config;
         config = parsed;
         if (!config.wifi) config.wifi = { ssid: "", password: "" };
-        await save(true);
+        ensurePanels();
+        if (!(await save(true))) {  // deska návrh odmítla → zpět na původní
+          config = backup;
+          config.board = prevBoard;
+          syncBoard();
+          render();
+          return;
+        }
+        if (HOST) recomputeHost();
         ui.view = "dash";
         ui.editId = "";
         toast("Konfigurace nahrána");
@@ -7477,7 +7574,8 @@ async function scan(auto) {
     try { res = await getJson("/api/scan"); } catch (e) {
       if (e.message === "401" || e.message === "429") {  // bez PINu — neopakovat (dřív 12× okno s PINem)
         ui.scanning = false;
-        toast("Hledání sítí potřebuje PIN — odemkni v Systému → Zámek PINem.");
+        // 429: odpočet už ukázal toast z fetch — nepřepisovat ho obecnou hláškou
+        if (e.message === "401") toast("Hledání sítí potřebuje PIN — odemkni v Systému → Zámek PINem.");
         render();
         return;
       }
@@ -7673,8 +7771,19 @@ function helpEnabled() {
   try { return localStorage.getItem("espos-help") !== "off"; } catch (e) { return true; }
 }
 /** Výška lepivé hlavičky → CSS proměnná --head-h (lišta Přidat a náhled OLED lepí až pod ní). */
+let headObs = null, headObsEl = null;
 function syncHeadHeight() {
   const h = document.querySelector("header");
+  // hlavička se mění i bez render() (stav Wi‑Fi/IP v #net ji zalomí na 2 řádky) — hlídat její velikost
+  if (h && h !== headObsEl && typeof ResizeObserver !== "undefined") {
+    if (headObs) headObs.disconnect();
+    headObs = new ResizeObserver(() => {
+      const px = getComputedStyle(h).position === "sticky" ? Math.round(h.getBoundingClientRect().height) : 0;
+      document.documentElement.style.setProperty("--head-h", px + "px");
+    });
+    headObs.observe(h);
+    headObsEl = h;
+  }
   const px = h && getComputedStyle(h).position === "sticky" ? Math.round(h.getBoundingClientRect().height) : 0;
   document.documentElement.style.setProperty("--head-h", px + "px");
 }
@@ -8075,6 +8184,7 @@ function espnowSystemHtml() {
     '<label class="inline"><input type="checkbox" data-field="espnow-share"' + (e.share ? " checked" : "") + "> Posílat hodnoty jiným deskám (každých 5 s)</label>" +
     '<label>Jméno této desky<input data-field="espnow-name" value="' + esc(e.name || "") + '" maxlength="23" placeholder="např. Skleník"></label>' +
     '<label>Skupina (nepovinné)<input data-field="espnow-group" value="' + esc(e.group || "") + '" maxlength="24" placeholder="' + (e.groupSet && !e.group ? "•••••• uložená v desce — vyplň jen při změně" : "prázdné = všechny desky") + '"></label>' +
+    (e.groupSet && !e.group ? '<button type="button" data-act="espnow-group-clear">' + "Zrušit skupinu" + "</button>" : "") +
     '<p class="muted">Desky se slyší jen se stejnou skupinou. Není to heslo — data nejsou šifrovaná, ale sousedova deska ti je nepomíchá.</p>' +
     (HOST ? "" : '<div class="actions"><button type="button" data-act="espnow-status">Stav ESP-NOW</button></div>' +
       (st ? '<p class="muted">' + (st.error ? esc(st.error) : "Adresa desky " + esc(st.mac) + " · kanál " + st.channel + " · odesláno " + st.sent +
@@ -8181,7 +8291,7 @@ function discoverHtml() {
 async function runDiscover() {
   const bus = config.blocks.find((b) => pinRole(b) === "i2c");
   // výchozí piny podle desky (dřív vždy 8/9 jako S3 — na klasickém ESP32 je I²C na 21/22)
-  const def = (config.board || "esp32s3") === "esp32" ? [21, 22] : [8, 9];
+  const def = currentBoard().i2c || [8, 9];  // podle desky: S3 8/9, ESP32 21/22, S2 33/35, C3 4/5
   const sda = bus ? Number(bus.pin) : def[0];
   const scl = bus ? Number(bus.pin2) : def[1];
   if (HOST) {
@@ -9181,7 +9291,8 @@ function deckLists() {
     for (const mid of g.members || []) { const m = blockById(mid); if (m && DECK_OUTS.includes(m.kind) && !outs.includes(m)) outs.push(m); }
   }
   if (!outs.length) outs = config.blocks.filter((b) => DECK_OUTS.includes(b.kind));
-  return { sensors: pick(DECK_SENSORS, 8), outs: outs.slice(0, 8) };
+  // tlačítek „Ovládání“ až 12 (dřív 8 — přidaný bzučák vytlačil impulzní Vrata); časová osa „Dnešek“ jen 8
+  return { sensors: pick(DECK_SENSORS, 8), outs: outs.slice(0, 12) };
 }
 function deckFmt(v) {
   const n = Number(v);
@@ -9235,7 +9346,7 @@ function deckHtml() {
     return '<div class="deck-num" data-deck-num="' + esc(b.id) + '"><div class="v cond ' + st.cls + '">' + esc(st.v) + '</div>' +
       '<div class="l"><span title="' + esc(b.name) + '">' + esc(b.name) + (u ? " " + esc(u) : "") + '</span><span class="' + st.stc + '">' + esc(st.st) + "</span></div></div>";
   }).join("");
-  const rows = outs.map((b) => '<div class="deck-row"><span title="' + esc(b.name) + '">' + esc(b.name) + '</span><svg viewBox="0 0 960 36" preserveAspectRatio="none" aria-hidden="true" data-deck-day="' + esc(b.id) + '"></svg></div>').join("");
+  const rows = outs.slice(0, 8).map((b) => '<div class="deck-row"><span title="' + esc(b.name) + '">' + esc(b.name) + '</span><svg viewBox="0 0 960 36" preserveAspectRatio="none" aria-hidden="true" data-deck-day="' + esc(b.id) + '"></svg></div>').join("");
   const feedBtn = config.blocks.some((b) => b.feedPause) ? '<button type="button" data-act="feed"><span data-live="feed">🐟 Krmení</span><small>filtr a čerpadla stop</small></button>' : "";
   const btns = outs.map((b) => {
     const t = deckBtnText(b);
@@ -9257,7 +9368,7 @@ function deckHtml() {
 }
 function deckPlanAt(block, minute) {
   if (block.kind === "pwm_curve" && !block.manual) return clamp(curveValue(block.points, minute), 0, 100);
-  if (block.kind === "digital_schedule" && !block.manual) return scheduleOn(block.windows, minute, 127) ? 100 : 0;
+  if (block.kind === "digital_schedule" && !block.manual) return scheduleOn(block.windows, minute, block.weekdays ?? 127) ? 100 : 0;
   return null;
 }
 function deckPast(block) {
@@ -9385,7 +9496,7 @@ async function deckLoad() {
   deck.loading = true;
   deck.loadedAt = Date.now();
   try {
-    for (const b of deckLists().outs) {
+    for (const b of deckLists().outs.slice(0, 8)) {  // historie jen pro řádky „Dnešek“
       const res = await fetch("/api/history?id=" + encodeURIComponent(b.id) + "&range=long");
       const body = await res.json();
       deck.hist[b.id] = { values: body.values || [], step: body.step || 300, age: body.age || 0, minute: displayMinute() };
@@ -9751,7 +9862,8 @@ function hostNotifyEdges() {
 }
 async function notifyTest(block) {
   if (!block) return;
-  if (!block.target) { toast("Nejdřív vyplň, kam zprávy posílat."); return; }
+  // skrytá adresa (targetSet) je uložená v desce — zkoušku pošle deska
+  if (!block.target && !(block.targetSet && !HOST)) { toast("Nejdřív vyplň, kam zprávy posílat."); return; }
   const text = "Zkušební zpráva z Plugo — funguje to! 🎉";
   try {
     if (!HOST) {
@@ -9787,9 +9899,9 @@ function notifyEditor(block) {
       "<li>V aplikaci ntfy klepni na <b>+</b> (Subscribe to topic) a napiš přesně stejné téma.</li>" +
       "<li>Klepni na <b>Poslat zkušební zprávu</b>. Telefon by měl pípnout. 🎉</li></ol>" +
       "Téma je jako heslo — kdo ho zná, vidí tvoje zprávy. Proto ho nech vymyslet náhodně.</div>" +
-      '<label>' + lab("Téma (topic)", "n.topic") + '<input data-field="n-target" data-id="' + id + '" value="' + esc(block.target || "") + '" maxlength="64" placeholder="espos-…"></label>' +
+      '<label>' + lab("Téma (topic)", "n.topic") + '<input data-field="n-target" data-id="' + id + '" value="' + esc(block.target || "") + '" maxlength="64" placeholder="' + (block.targetSet && !block.target ? "•••••• uložené v desce — vyplň jen při změně" : "espos-…") + '"></label>' +
       '<button type="button" data-act="n-topic" data-id="' + id + '">🎲 Vymyslet téma</button>' +
-      '<details><summary class="muted">Vlastní ntfy server (pro pokročilé)</summary><label>Adresa serveru<input data-field="n-token" data-id="' + id + '" value="' + esc(block.token || "") + '" placeholder="https://ntfy.sh"></label></details>';
+      '<details><summary class="muted">Vlastní ntfy server (pro pokročilé)</summary><label>Adresa serveru<input data-field="n-token" data-id="' + id + '" value="' + esc(block.token || "") + '" placeholder="' + (block.tokenSet && !block.token ? "•••••• uložená v desce — vyplň jen při změně" : "https://ntfy.sh") + '"></label></details>';
   } else if (svc === "telegram") {
     how = '<div class="explain"><b>Jak na to:</b><ol>' +
       "<li>V Telegramu napiš <b>@BotFather</b> → <code>/newbot</code> → vymysli jméno. Dostaneš <b>token</b> (dlouhý kód s dvojtečkou).</li>" +
