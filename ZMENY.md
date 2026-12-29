@@ -1,6 +1,6 @@
 # Změny
 
-## Připravuje se (zatím nevydáno)
+## 3.3.8 — 29. 12. 2026
 
 Doplněné moduly ze sady KY. Firmware ověřený na ESP32-S3 jen tím, že se sestaví a deska s ním běží (návrh zůstal). Samotné moduly nebyly zapojené — **na hardwaru neověřeno**, karty jsou označené „neověřeno“.
 
