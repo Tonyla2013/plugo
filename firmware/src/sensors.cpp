@@ -372,6 +372,7 @@ static void v3ScanWants();
 static bool v3Missing();
 static void v3TryInits();
 static void v3Rebind();
+static void kyRebind();
 
 static void tryInits(bool force) {
   uint32_t now = millis();
@@ -408,6 +409,7 @@ void sensorsRebind() {
   wireOk = false;
   bhOk = shtOk = vemlOk = l0Ok = l1Ok = parOk = oledOk = ahtOk = htuOk = rtcOk = false;
   v3Rebind();
+  kyRebind();
   bindDht();
   for (auto &b : gCfg.blocks) {
     // první prvek, který opravdu má I2C piny (karta sběrnice, čidlo, displej I2C, PCF, ADS1115);
@@ -453,10 +455,11 @@ static float phFromVoltage(float volts, float v4, float v7) {
   return ph;
 }
 
-static float ntc10k(float volts) {
+// vccSide: NTC je mezi 3V3 a signálem, 10k k GND (KY-013, KY-028 AO) — jinak NTC k GND, 10k k 3V3
+static float ntc10k(float volts, bool vccSide = false) {
   auto at = [&](float vcc) -> float {
     if (volts < 0.05f || volts > vcc - 0.05f) return NAN;
-    float r = 10000.0f * volts / (vcc - volts);
+    float r = vccSide ? 10000.0f * (vcc - volts) / volts : 10000.0f * volts / (vcc - volts);
     if (r < 100.0f || r > 500000.0f) return NAN;
     float tK = 1.0f / (1.0f / 298.15f + logf(r / 10000.0f) / 3950.0f);
     return tK - 273.15f;
@@ -673,6 +676,7 @@ static bool readAht();
 static bool readHtu();
 
 #include "sensors_v3.inc"
+#include "sensors_ky.inc"
 #include "ble_sensors.h"
 #include "espnow_link.h"
 
@@ -687,6 +691,19 @@ void sensorsPoll(uint32_t now) {
     encFill(b, *e, readings[i]);
   }
   bhFast(now);
+  // KY: tep se vzorkuje pořád, IR a joystick reagují hned (ne až po 2,5 s)
+  kyFast(now);
+  static uint32_t kyAt = 0;
+  if (now - kyAt >= 50) {
+    kyAt = now;
+    for (int i = 0; i < (int)gCfg.blocks.size() && i < 32; i++) {
+      Block &b = gCfg.blocks[i];
+      if (b.kind != Kind::Sensor || (b.source != "ir" && b.source != "joystick" && b.source != "pulse")) continue;
+      Reading r = Reading{0, 0, false, false};
+      kyRead(b, r);
+      readings[i] = r;
+    }
+  }
   if (sensorsI2cQuiet()) return;  // BH1750 měří — ostatní čidla počkají, sběrnice je tichá
   if (lastPoll != 0 && now - lastPoll < 2500) return;
   lastPoll = now;
@@ -712,6 +729,7 @@ void sensorsPoll(uint32_t now) {
     r = Reading{0, 0, false, false};
     if (b.kind != Kind::Sensor) continue;
     if (v3Read(b, i, r)) continue;
+    if (kyRead(b, r)) continue;
     if (b.source == "espnow") {
       RemoteReading rr;
       // druhá deska posílá každých 5 s; po minutě ticha hodnotu zahodíme
@@ -750,7 +768,7 @@ void sensorsPoll(uint32_t now) {
       }
       r.valid = true;
     } else if (b.source == "ntc") {
-      float t = ntc10k(readVolts(b.pin));
+      float t = ntc10k(readVolts(b.pin), b.mode == "vcc");
       if (!isnan(t)) {
         ntcC = t;
         ntcValid = true;

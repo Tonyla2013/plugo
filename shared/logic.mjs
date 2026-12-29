@@ -154,6 +154,7 @@ export function pinMayBeInputOnly(b, which) {
   if (b.kind === "sensor") {
     const s = b.source;
     if (["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "level", "do", "winddir", "flow", "counter"].includes(s)) return which === 1;
+    if (KY_SOURCES.has(s)) return which === 1;
     if (s === "encoder") return true;
     if (s === "hx711") return which === 1;
     if (UART_SPI.has(s)) return which === 1;  // RX / SO
@@ -166,7 +167,7 @@ export function pinNeedsAnalog(b) {
   if (!b) return false;
   if (b.kind === "analog_mux") return true;
   if (b.kind === "analog_channel") return !b.input;
-  return b.kind === "sensor" && ["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "level", "do", "winddir"].includes(b.source);
+  return b.kind === "sensor" && ["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "level", "do", "winddir", "sound", "pulse", "joystick"].includes(b.source);
 }
 /** Piny, které na nové desce nejdou — [{block, field, pin}] (pro přechod na jinou desku). */
 export function pinsInvalidFor(config, boardId) {
@@ -872,6 +873,41 @@ export const PRESETS = [
     block: sensorBlock("Kvalita vzduchu", "mq", 5, { scale: 1 })
   },
   {
+    id: "clap", group: "Čidla", name: "Zvuk – tlesknutí (KY-037 / KY-038)",
+    text: "Výstup DO: ano/ne, když je hlasitěji než mez nastavená trimrem.",
+    block: { kind: "binary_sensor", name: "Tlesknutí", appearance: "kompakt", pin: 9, invert: false, source: "clap" }
+  },
+  {
+    id: "sound", group: "Čidla", name: "Hlasitost (KY-037 / KY-038)",
+    text: "Mikrofon s výstupem AO: jak hlasitě je kolem, 0–100 %. Tlesknutí ano/ne je karta „Zvuk – tlesknutí“.",
+    block: sensorBlock("Hlasitost", "sound", 6, { scale: 1 })
+  },
+  {
+    id: "ky039", group: "Čidla", name: "Tep (KY-039)",
+    text: "Tep z prstu v úderech za minutu. Na pokusy, ne jako zdravotní přístroj.",
+    block: sensorBlock("Tep", "pulse", 7, {})
+  },
+  {
+    id: "ky013", group: "Čidla", name: "Teploměr NTC (KY-013 / KY-028)",
+    text: "Modul s termistorem 10 kΩ na analogový pin (u KY-028 výstup AO). Rozsah −20…80 °C.",
+    block: sensorBlock("Teplota", "ntc", 8, { metric: "temp", mode: "vcc" })
+  },
+  {
+    id: "joystick-x", group: "Vstupy", name: "Joystick osa X (KY-023)",
+    text: "Páčka doleva/doprava −100…100 %. Osu Y přidej jako druhou kartu, stisk jako Tlačítko.",
+    block: sensorBlock("Joystick X", "joystick", 1, { invert: false })
+  },
+  {
+    id: "joystick-y", group: "Vstupy", name: "Joystick osa Y (KY-023)",
+    text: "Páčka nahoru/dolů −100…100 %.",
+    block: sensorBlock("Joystick Y", "joystick", 2, { invert: false })
+  },
+  {
+    id: "ir-rx", group: "Vstupy", name: "IR přijímač (KY-022)",
+    text: "Tlačítka z dálkového ovládání (NEC). Karta ukazuje kód drženého tlačítka.",
+    block: sensorBlock("Dálkové ovládání", "ir", 21, {})
+  },
+  {
     id: "hx711", group: "Čidla", name: "Váha (HX711)",
     text: "Tenzometr + převodník HX711. Po zapojení vynuluj (tára) a nastav násobič.",
     block: sensorBlock("Váha", "hx711", 15, { pin2: 16, scale: 400, kh: 0 })
@@ -1082,6 +1118,16 @@ export const PRESETS = [
     name: "Impulz (vrata, zvonek)",
     text: "Relé sepne jen na chvilku — jako stisk tlačítka. Pro garážová vrata, bránu, zvonek nebo bistabilní relé.",
     block: { kind: "digital_out", name: "Vrata", appearance: "spinac", pin: 5, on: false, activeLow: false, pulseMs: 500 }
+  },
+  {
+    id: "ir-tx", group: "Výstupy", name: "IR vysílač (KY-005)",
+    text: "Pošle kód jako dálkové ovládání (NEC) — zapne televizor, LED pásek, klimatizaci s NEC ovladačem. Kód opíšeš z karty IR přijímače.",
+    block: { kind: "digital_out", name: "IR ovladač", appearance: "spinac", pin: 4, on: false, activeLow: false, pulseMs: 300, source: "ir", irAddr: 0, irCmd: 0 }
+  },
+  {
+    id: "ky019", group: "Výstupy", name: "Relé KY-019 (5 V)",
+    text: "Modul s relé SRD-05VDC a tranzistorem. Napájení 5 V, řídí se z pinu 3,3 V.",
+    block: { kind: "digital_out", name: "Relé", appearance: "spinac", pin: 5, on: false, activeLow: false, source: "ky019" }
   },
   {
     id: "stepper",
@@ -1375,7 +1421,7 @@ const W = {
     { label: "GND (černý)", to: "GND", color: "#3b3f46" }
   ],
   relay: [
-    { label: "VCC", to: "5V", color: "#e5484d" },
+    { label: "VCC", to: "3V3", color: "#e5484d", note: "podle cívky relé" },
     { label: "GND", to: "GND", color: "#3b3f46" },
     { label: "IN", to: "pin", color: "#30c48d" }
   ],
@@ -1516,6 +1562,22 @@ export const SENSOR_SPECS = {
   ntc: { name: "NTC teploměr", what: "Jednoduchý teploměr (termistor) na analogovém pinu.", bus: "analog", wires: W.analog, metrics: { temp: { ...M_TEMP, min: -20, max: 80 } } },
   soil: { name: "Vlhkost půdy (kapacitní)", what: "Zapíchneš do květináče a víš, kdy zalít.", bus: "analog", wires: W.analog, notes: ["Kupuj „capacitive soil moisture v1.2“ — nekoroduje.", "Kalibrace: změř napětí na suchu a ve sklenici vody."], metrics: { value: { unit: "%", label: "Vlhkost půdy", min: 0, max: 100, step: 1, def: 30, def2: 60 } } },
   mq: { name: "Plyn / kouř (MQ-2, MQ-135)", what: "Ucítí kouř, plyn nebo zkažený vzduch. Ukazuje relativní míru.", bus: "analog", wires: [{ label: "VCC", to: "5V", color: "#e5484d" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "AO", to: "pin", color: "#b57bff", note: "přes dělič 10k/20k" }], notes: ["Po zapnutí se 1–2 minuty nahřívá, hodnoty jsou zprvu vyšší.", "Není to certifikovaný detektor — chraň život skutečným hlásičem."], metrics: { value: { unit: "%", label: "Znečištění", min: 0, max: 100, step: 1, def: 30, def2: 60 } } },
+  sound: { untested: true, name: "Hlasitost (KY-037 / KY-038)", what: "Jak hlasitě je kolem — hluk, pláč, štěkot, běžící stroj.", bus: "analog",
+    wires: [{ label: "+", to: "3V3", color: "#e5484d" }, { label: "G", to: "GND", color: "#3b3f46" }, { label: "AO", to: "pin", color: "#b57bff" }, { label: "DO", to: "", color: "#888", note: "nezapojovat" }],
+    notes: ["Napájej z 3V3 — z 5 V by výstup AO přetekl rozsah pinu.", "Modrým trimrem natoč klid kolem poloviny (zhasne LED L2), pak je nejcitlivější.", "Ukazuje relativní hlasitost 0–100 %, ne decibely."],
+    metrics: { value: { unit: "%", label: "Hlasitost", min: 0, max: 100, step: 1, def: 30, def2: 60 } } },
+  pulse: { untested: true, name: "Tep (KY-039)", what: "Tep srdce z prstu — pro hraní a pokusy, ne jako zdravotní přístroj.", bus: "analog",
+    wires: [{ label: "+", to: "3V3", color: "#e5484d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "S", to: "pin", color: "#b57bff" }],
+    notes: ["Prst polož lehce mezi LED a fototranzistor a nehýbej s ním. Ve tmě (zakrytý) měří líp.", "První hodnota asi po 5 s. Jen jedno čidlo tepu na desku.", "Není to zdravotnický přístroj."],
+    metrics: { value: { unit: "bpm", label: "Tep", min: 30, max: 200, step: 1, def: 60, def2: 100 } } },
+  joystick: { untested: true, name: "Joystick (KY-023)", what: "Páčka do dvou směrů — každá osa je jedna karta −100…100 %.", bus: "analog",
+    wires: [{ label: "+5V", to: "3V3", color: "#e5484d", note: "dej na 3V3, ne 5 V" }, { label: "GND", to: "GND", color: "#3b3f46" }, { label: "VRx / VRy", to: "pin", color: "#b57bff", note: "jedna osa na kartu" }, { label: "SW", to: "", color: "#888", note: "karta Tlačítko" }],
+    notes: ["Osa X a osa Y jsou dvě karty, každá na svém analogovém pinu.", "Stisk páčky (SW) přidej jako kartu Tlačítko — SW spíná na GND.", "V klidu ukazuje 0 (malé chvění se ignoruje)."],
+    metrics: { value: { unit: "%", label: "Výchylka", min: -100, max: 100, step: 1, def: 50, def2: -50 } } },
+  ir: { untested: true, name: "IR přijímač (KY-022)", what: "Přijme tlačítko z obyčejného dálkového ovládání (protokol NEC — většina levných ovladačů).", bus: "digital",
+    wires: [{ label: "+", to: "3V3", color: "#e5484d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "S", to: "pin", color: "#30c48d" }],
+    notes: ["Karta ukazuje kód tlačítka, dokud ho držíš; jinak −1.", "Kód zjistíš tak, že stiskneš tlačítko a opíšeš ho z nastavení karty. Pak dej automatizaci „když IR = kód“.", "Ovladače od televizí často používají jiný protokol (RC5, Sony) — ty karta nepozná."],
+    metrics: { value: { unit: "", label: "Kód tlačítka", min: -1, max: 255, step: 1, def: 12, def2: 24 } } },
   hx711: { name: "Váha (HX711 + tenzometr)", what: "Zváží krmivo, pelety, kanystr, včelí úl…", bus: "dual", wires: W.hx711, notes: ["Tenzometr (4 drátky) jde do svorek E+, E−, A+, A− na modulu HX711.", "Po zapojení stiskni „Vynulovat (tára)“ s prázdnou váhou, pak polož známé závaží a nastav násobič."], metrics: { value: { unit: "g", label: "Hmotnost", min: -100000, max: 200000, step: 1, def: 500, def2: 1000 } } },
   hcsr04: { name: "Ultrazvukový dálkoměr (HC-SR04 / SRF05)", what: "Levně změří vzdálenost — např. hladinu v nádrži.", bus: "dual", wires: W.hcsr04, notes: ["SRF05 má 5 pinů: VCC, Trig, Echo, MODE (OUT) a GND. Pin MODE (OUT) nech nezapojený — pak pracuje stejně jako HC-SR04."], metrics: { value: { unit: "cm", label: "Vzdálenost", min: 2, max: 400, step: 0.1, def: 30, def2: 100 } } },
   encoder: { name: "Otočný knoflík (KY-040)", what: "Točením nastavíš číslo — jas lampy, cílovou teplotu, rychlost motoru. Stiskem zapneš / vypneš.", bus: "dual", wires: W.encoder, notes: ["Modul KY-040 má vlastní pull-up odpory, holý enkodér zapoj mezi piny a GND (deska si zapne vnitřní pull-up).", "Točí se obráceně? Prohoď CLK a DT, nebo zaškrtni „Obrátit směr“."], metrics: { value: { unit: "", label: "Hodnota", min: -100000, max: 100000, step: 1, def: 50, def2: 80 } } },
@@ -1546,7 +1608,10 @@ export const BINARY_KINDS = {
     notes: ["Napájení 5 V; výstup musí být 3,3 V (nebo přes dělič). Hrot drž čistý — usazeniny ho matou."] },
   contactless: { untested: true, name: "Bezkontaktní hladina (XKC-Y25)", what: "Nalepí se zvenku na nádobu — pozná vodu přes stěnu z plastu nebo skla, nic nesahá do vody.", wires: W.digital5, on: "Voda je", off: "Bez vody",
     notes: ["Napájení 5–12 V, výstup přes dělič nebo verze s výstupem 3,3 V (XKC-Y25-NPN/PNP — zvol tu, co dává 3,3 V).", "Stěna nádoby max. ~20 mm, bez kovu. Lep čidlo do výšky hladiny, kterou chceš hlídat."] },
-  vibration: { name: "Otřesy (SW-420)", what: "Pozná otřes nebo vibrace — pračka dopere, někdo bouchá.", wires: W.digital, on: "Otřes", off: "Klid" }
+  vibration: { name: "Otřesy (SW-420)", what: "Pozná otřes nebo vibrace — pračka dopere, někdo bouchá.", wires: W.digital, on: "Otřes", off: "Klid" },
+  clap: { name: "Zvuk – tlesknutí (KY-037 / KY-038)", what: "Pozná hlasitý zvuk nad nastavenou mez — tlesknutí, bouchnutí dveří.",
+    wires: [{ label: "+", to: "3V3", color: "#e5484d" }, { label: "G", to: "GND", color: "#3b3f46" }, { label: "DO", to: "pin", color: "#30c48d" }],
+    notes: ["Mez nastavíš modrým trimrem: točíš, dokud LED L2 v tichu nezhasne.", "Hlasitost v % ukáže karta „Hlasitost“ (výstup AO)."], on: "Zvuk", off: "Ticho" }
 };
 
 /** Čítač pulzů jako srážkoměr nebo anemometr — jen jiné jednotky (firmware počítá stejně). */
@@ -1582,7 +1647,10 @@ export function specMetric(block) {
 }
 
 /** Zdroje, které jsou nové ve v3 — staré mají vlastní větve ve watchProfile. */
-export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec", "level", "do", "winddir", "ltr390", "ina226", "pzem", "pms5003", "ld2410", "max31855", "max31865"]);
+export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec", "level", "do", "winddir", "ltr390", "ina226", "pzem", "pms5003", "ld2410", "max31855", "max31865",
+  "sound", "pulse", "joystick", "ir"]);
+/** Čidla ze sady KY (zvuk, tep, joystick, IR přijímač) — jeden vlastní pin. */
+export const KY_SOURCES = new Set(["sound", "pulse", "joystick", "ir"]);
 /** Čidla na sériové lince (pin = RX, pin2 = TX) a na programovém SPI (pin = SO, pin2 = SCK, pin3 = CS, pin4 = SDI). */
 export const UART_SPI = new Set(["pzem", "pms5003", "ld2410", "max31855", "max31865"]);
 export const UART_ONLY = new Set(["pzem", "pms5003", "ld2410"]);
@@ -1632,10 +1700,18 @@ export function wiringFor(block) {
     wires = bk.wires;
     notes = bk.notes || [];
     title = bk.name;
+  } else if (block.kind === "digital_out" && block.source === "ir") {
+    wires = [{ label: "S", to: "pin", color: "#30c48d" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "střední", to: "", color: "#888", note: "nezapojovat" }];
+    title = "IR vysílač (KY-005)";
+    notes = ["Dosah z pinu asi 1–3 m. LED miř na přijímač spotřebiče.", "Na delší dosah: LED přes tranzistor (2N2222) a odpor 33–47 Ω z 5 V."];
+  } else if (block.kind === "digital_out" && block.source === "ky019") {
+    wires = [{ label: "+", to: "5V", color: "#e5484d", note: "jen tento modul s cívkou 05VDC" }, { label: "−", to: "GND", color: "#3b3f46" }, { label: "S", to: "pin", color: "#30c48d" }];
+    title = "Relé KY-019 (cívka 5 V)";
+    notes = ["Na relé musí být nápis SRD-05VDC. Relé s cívkou 03VDC nikdy nedávej na 5 V — shoří.", "Signál 3,3 V z pinu modul sepne přes svůj tranzistor. Když necvakne, chybí 5 V nebo společná zem.", "Na druhou stranu (COM a NO) zapojíš spotřebič. 230 V jen pokud víš, co děláš!"];
   } else if (block.kind === "digital_out" || block.kind === "digital_schedule" || block.kind === "thermostat") {
     wires = W.relay;
     title = "Relé modul";
-    notes = ["Na druhou stranu relé (svorky COM a NO) zapojíš spotřebič. 230 V jen pokud víš, co děláš!", "Když relé spíná obráceně, zaškrtni „Obrácená logika“."];
+    notes = ["VCC podle cívky relé (nápis na relé): 03VDC → 3V3, 05VDC → 5V. Cívku 3 V nikdy nedávej na 5 V.", "Na druhou stranu relé (svorky COM a NO) zapojíš spotřebič. 230 V jen pokud víš, co děláš!", "Když relé spíná obráceně, zaškrtni „Obrácená logika“."];
   } else if (block.kind === "pwm_curve" || block.kind === "pwm_map") {
     wires = W.mosfet;
     title = "LED pásek přes MOSFET modul";
@@ -1683,6 +1759,7 @@ export function wiringFor(block) {
     if (w.to === "pin") toText = pin >= 0 ? "GPIO " + pin : "pin";
     else if (w.to === "pin2") toText = pin2 >= 0 ? "GPIO " + pin2 : "druhý pin";
     else if (w.to === "pin3" || w.to === "pin4") toText = Number(block[w.to]) >= 0 ? "GPIO " + Number(block[w.to]) : "nepoužito";
+    else if (!w.to) toText = "nezapojeno";
     return { ...w, toText };
   });
   return { title, wires: out, notes };
@@ -2253,6 +2330,7 @@ export function pinRole(block) {
     if (source === "bme280" || source === "scd40" || source === "ina219" || source === "sht4x" || source === "ina226" || source === "ltr390") return "i2c";
     if (source === "hx711" || source === "hcsr04" || source === "encoder" || UART_SPI.has(source)) return "dual";
     if (source === "soil" || source === "mq" || source === "orp" || source === "ec" || source === "level" || source === "do" || source === "winddir" || source === "flow" || source === "counter") return "exclusive";
+    if (KY_SOURCES.has(source)) return "exclusive";
     return "none";
   }
   return "exclusive";
@@ -2388,6 +2466,10 @@ export function sourceLabel(block) {
     ina219: "INA219",
     soil: "Půda",
     mq: "MQ plyn",
+    sound: "Zvuk",
+    pulse: "Tep",
+    joystick: "Joystick",
+    ir: "IR přijímač",
     hx711: "HX711",
     hcsr04: "HC-SR04 / SRF05",
     flow: "Průtok",

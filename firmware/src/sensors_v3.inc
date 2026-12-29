@@ -994,7 +994,9 @@ static const char *v3Unit(const Block &b) {
   if (s == "do") return b.metric == "pct" ? "%" : "mg/l";
   if (s == "winddir") return "deg";
   if (s == "ina219" || s == "ina226") return b.metric == "volt" ? "V" : (b.metric == "power" ? "mW" : "mA");
-  if (s == "soil" || s == "mq") return "%";
+  if (s == "soil" || s == "mq" || s == "sound" || s == "joystick") return "%";
+  if (s == "pulse") return "bpm";
+  if (s == "ir") return "";
   if (s == "hx711") return "g";
   if (s == "hcsr04") return b.mode == "pct" ? "%" : "cm";
   if (s == "flow") return "l/min";

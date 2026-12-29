@@ -1,5 +1,22 @@
 # Změny
 
+## Připravuje se (zatím nevydáno)
+
+Doplněné moduly ze sady KY. Firmware ověřený na ESP32-S3 jen tím, že se sestaví a deska s ním běží (návrh zůstal). Samotné moduly nebyly zapojené — **na hardwaru neověřeno**, karty jsou označené „neověřeno“.
+
+### Nové karty
+- **IR přijímač (KY-022)** — tlačítka z dálkového ovládání (protokol NEC). Karta ukazuje kód drženého tlačítka (jinak −1), v nastavení je poslední přijatý kód (adresa + tlačítko). Automatizace „když Dálkové ovládání = 22“.
+- **IR vysílač (KY-005)** — spínač, který po zapnutí jednou pošle kód NEC (nosná 38 kHz z pinu, ~68 ms). Kód se zadá ručně nebo tlačítkem „Vzít poslední kód z IR přijímače“; „Poslat teď“ ho pošle hned.
+- **Tep (KY-039)** — údery za minutu z prstu; deska vzorkuje čidlo 50× za sekundu. Na pokusy, ne jako zdravotní přístroj.
+- **Hlasitost (KY-037 / KY-038)** — výstup AO, rozkmit zvuku za 30 ms jako 0–100 % (citlivost nastavitelná). Dřív šlo jen tlesknutí ano/ne.
+- **Zvuk – tlesknutí (KY-037 / KY-038)** — výstup DO jako vlastní druh karty s vlastním zapojením a texty.
+- **Joystick (KY-023)** — každá osa je karta −100…100 % s mrtvou zónou kolem středu a volbou „Obrátit směr“; stisk páčky je karta Tlačítko.
+- **Teploměr NTC (KY-013 / KY-028)** — u NTC karty nová volba „Zapojení termistoru“: NTC k GND (PH-4502C) nebo NTC k 3V3 (KY-013, analogový výstup KY-028). Dřív KY-013/KY-028 ukazovaly nesmysl, protože výpočet počítal jen s jedním zapojením.
+- **Relé KY-019 (5 V)** — předvolba s vlastním obrázkem zapojení (5 V na modul, signál 3,3 V z pinu přes tranzistor modulu) a upozorněním, že relé s cívkou 03VDC na 5 V nepatří.
+
+### Opraveno
+- Obecné zapojení relé ukazovalo VCC → 5V u každého relé. Teď VCC → 3V3 s poznámkou „podle cívky relé (03VDC → 3V3, 05VDC → 5V)“ — relé s cívkou 3 V by na 5 V shořelo.
+
 ## 3.3.7 — 29. 12. 2026
 
 Dodělání všeho, co zůstalo „na později“ z předchozích auditů. Ověřeno na ESP32-S3 (návrh, Wi‑Fi i záznamy po nahrání zůstaly); ostatní čipy jen sestavené.

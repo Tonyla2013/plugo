@@ -153,6 +153,8 @@ struct Block {
   float kh;
   String input;
   String mode;
+  uint16_t irAddr = 0;  // IR vysílač: adresa NEC
+  uint8_t irCmd = 0;    // IR vysílač: kód tlačítka
   float target;
   float hysteresis;
   float tmin;

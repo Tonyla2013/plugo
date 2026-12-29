@@ -822,7 +822,49 @@ static bool dayHit(const Block &b) {
 }
 static bool guardOff(const Block &b) { return (b.feedPause && feedActive()) || dayHit(b); }
 
+// IR vysílač (KY-005): nosná 38 kHz z pinu, rámec NEC (9 ms + 4,5 ms, 32 bitů, ~68 ms).
+static void irMark(int pin, uint32_t us) {
+  uint32_t t0 = micros();
+  uint32_t k = 0;
+  while (micros() - t0 < us) {
+    uint32_t at = t0 + k * 26;  // perioda 26 µs ≈ 38,5 kHz, střída 1/3
+    while ((int32_t)(micros() - at) < 0) {}
+    digitalWrite(pin, HIGH);
+    while ((int32_t)(micros() - (at + 9)) < 0) {}
+    digitalWrite(pin, LOW);
+    k++;
+  }
+  digitalWrite(pin, LOW);
+}
+static void irSpace(uint32_t us) { delayMicroseconds(us); }
+static void irSendNec(int pin, uint16_t addr, uint8_t cmd) {
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, LOW);
+  uint32_t data;
+  if (addr <= 0xFF) data = (uint32_t)addr | ((uint32_t)(uint8_t)~addr << 8);  // NEC: adresa + negace
+  else data = addr;                                                        // rozšířený NEC: 16 bitů
+  data |= ((uint32_t)cmd << 16) | ((uint32_t)(uint8_t)~cmd << 24);
+  irMark(pin, 9000);
+  irSpace(4500);
+  for (int i = 0; i < 32; i++) {
+    irMark(pin, 562);
+    irSpace((data >> i) & 1 ? 1687 : 562);
+  }
+  irMark(pin, 562);
+}
+static bool irPrev[49];
+
 static void writeDigOut(const Block &b, bool logicalOn) {
+  if (b.source == "ir") {
+    // IR vysílač: při zapnutí (náběžná hrana) jednou pošle kód; pin jinak drží LOW (LED nesvítí)
+    if (b.pin < 0 || b.pin > 48) return;
+    if (logicalOn && !irPrev[b.pin]) irSendNec(b.pin, b.irAddr, b.irCmd);
+    else if (!levelKnown[b.pin]) { pinMode(b.pin, OUTPUT); digitalWrite(b.pin, LOW); }
+    levelKnown[b.pin] = true;
+    lastLevel[b.pin] = 0;
+    irPrev[b.pin] = logicalOn;
+    return;
+  }
   if (logicalOn && guardOff(b)) logicalOn = false;
   if (b.autoOffSec > 0 && logicalOn) {
     AutoOffMem *m = autoOffOf(b.id, false);

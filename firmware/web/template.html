@@ -2264,8 +2264,11 @@ function sensorFields(block) {
       '<p class="muted">Rozsah 0–1000 ppm. Typická kalibrace 707 ppm @ 25 °C. Teplota z teploměru, jinak 25 °C. ' + analogPinsText() + '.</p>';
   }
   if (source === "ntc") {
-    return numField(block, "offset", "Posun (°C)", "0.1", "-20", "20") +
-      '<p class="muted">NTC 10 kΩ / β≈3950 z To na PH-4502C. Rozsah cca −20…80 °C. ' + analogPinsText() + '.</p>';
+    return '<label>Zapojení termistoru<select data-field="ntc-wiring" data-id="' + esc(block.id) + '">' +
+      '<option value=""' + (block.mode !== "vcc" ? " selected" : "") + '>NTC k GND (PH-4502C To)</option>' +
+      '<option value="vcc"' + (block.mode === "vcc" ? " selected" : "") + '>NTC k 3V3 (KY-013, KY-028 AO)</option></select></label>' +
+      numField(block, "offset", "Posun (°C)", "0.1", "-20", "20") +
+      '<p class="muted">NTC 10 kΩ / β≈3950, rozsah cca −20…80 °C. Když při ohřátí teplota klesá, přepni zapojení. Modul napájej z 3V3. ' + analogPinsText() + '.</p>';
   }
   if (source === "bh1750") {
     return numField(block, "scale", "Korekce okénka (1 = bez)", "0.01", "0.5", "2") +
@@ -3748,6 +3751,13 @@ function editHtml() {
           }).join("") + "</div>"
         : '<p class="muted">Nejdřív přidej denní křivku nebo „Výkon podle teploty“.</p>') +
       (curveIds.length ? pwmSimHtml(curveIds) : '<p class="muted">Simulace dne potřebuje aspoň jednu denní křivku ve skupině.</p>');
+  } else if (block.kind === "digital_out" && block.source === "ir") {
+    extra = pinSelect(block) +
+      "<h3>Kód z ovladače (NEC)</h3>" +
+      numField(block, "irAddr", "Adresa", "1", "0", "65535") + numField(block, "irCmd", "Tlačítko", "1", "0", "255") +
+      '<button type="button" data-act="ir-learn" data-id="' + id + '">📡 Vzít poslední kód z IR přijímače</button>' +
+      '<button type="button" class="switch pulse-btn" data-act="pulse" data-id="' + id + '" data-switch="' + id + '">Poslat teď</button>' +
+      '<p class="muted">Automatizace „zapni“ pošle kód jednou (držením se neopakuje). Kód zjistíš kartou IR přijímač (KY-022): stiskni tlačítko na původním ovladači a pak tady „Vzít poslední kód“.</p>';
   } else if (block.kind === "digital_out") {
     const pulse = isPulseOut(block);
     extra = expanderSelectHtml(block) + (!block.expanderId ? pinSelect(block) : "") +
@@ -5157,6 +5167,10 @@ function paintLive() {
       else if (s === "max31855" || s === "max31865") el.textContent = x == null ? "—" : String(Math.round(x));
       else if (s === "flow") el.textContent = x == null ? "—" : (Math.round(x * 10) / 10).toFixed(1);
       else if (s === "hx711") el.textContent = x == null ? "" : "surová hodnota " + Math.round(x);
+      else if (s === "sound") el.textContent = x == null ? "—" : Number(x).toFixed(2).replace(".", decSep()) + " V";
+      else if (s === "pulse") el.textContent = x == null ? "—" : String(Math.round(x));
+      else if (s === "joystick") el.textContent = x == null ? "—" : Number(x).toFixed(2).replace(".", decSep());
+      else if (s === "ir") el.textContent = x == null || x < 0 ? "zatím nic" : "tlačítko " + (Math.round(x) % 256) + " (adresa " + Math.floor(Math.round(x) / 256) + ")";
       else if (isDistanceSensor(block)) el.textContent = x == null ? "—" : (Math.round(x * 10) / 10).toFixed(1).replace(".", decSep());
       else el.textContent = x == null ? "CO2 —" : "CO2 " + (Math.round(x * 10) / 10).toFixed(1) + " ppm";
     });
@@ -5447,6 +5461,11 @@ function onField(ev) {
     if (!el.checked && field === "feedPause") delete block.feedPause;
     scheduleSave();
     if (field === "bootOff" || field === "feedPause") render();
+    return;
+  }
+  if (field === "ntc-wiring") {
+    if (el.value === "vcc") block.mode = "vcc"; else delete block.mode;
+    scheduleSave();
     return;
   }
   if (field === "rtd-wires") {
@@ -5921,6 +5940,11 @@ function onField(ev) {
     scheduleSave();
     return;
   }
+  if (field === "irAddr" || field === "irCmd") {
+    block[field] = clamp(Math.round(Number(el.value) || 0), 0, field === "irAddr" ? 65535 : 255);
+    scheduleSave();
+    return;
+  }
   const numeric = ["freq", "offset", "target", "hysteresis", "tmin", "tmax", "inMin", "inMax", "outMin", "outMax", "v4", "v7", "scale", "kh"];
   if (numeric.includes(field)) {
     block[field] = field === "freq" ? clamp(parseInt(el.value, 10) || 5000, 100, 20000) : Number(el.value);
@@ -6274,6 +6298,20 @@ async function onClick(ev) {
     scheduleSave();
     render();
     toast((el.dataset.which === "near" ? "Plno" : b.mode === "level" ? "Dno" : "Prázdno") + " = " + String(cm).replace(".", decSep()) + " cm.");
+    return;
+  }
+  if (act === "ir-learn") {
+    const b = blockById(el.dataset.id);
+    const rx = config.blocks.find((x) => x.kind === "sensor" && x.source === "ir");
+    const live = rx && liveOf(rx.id);
+    if (!b || !rx) { toast("Nejdřív přidej kartu IR přijímač (KY-022)."); return; }
+    if (!live || live.extra == null || Number(live.extra) < 0) { toast("Přijímač zatím nic nechytil — stiskni tlačítko na ovladači."); return; }
+    const x = Math.round(Number(live.extra));
+    b.irAddr = Math.floor(x / 256);
+    b.irCmd = x % 256;
+    scheduleSave();
+    render();
+    toast("Kód převzatý: adresa " + b.irAddr + ", tlačítko " + b.irCmd + ".");
     return;
   }
   if (act === "tare") {
@@ -7927,7 +7965,7 @@ function blockWhat(block) {
   if (spec) return spec.what;
   if (block.kind === "binary_sensor") return (BINARY_KINDS[block.source] || BINARY_KINDS.generic).what;
   const kinds = {
-    digital_out: isPulseOut(block) ? "Impulz: relé jen krátce cvakne, jako stisk tlačítka — vrata, brána, zvonek." : "Spínač: umí věc zapnout nebo vypnout (přes relé — zásuvka, čerpadlo, topení).",
+    digital_out: block.source === "ir" ? "IR vysílač: po zapnutí pošle jednou kód jako tlačítko dálkového ovládání." : isPulseOut(block) ? "Impulz: relé jen krátce cvakne, jako stisk tlačítka — vrata, brána, zvonek." : "Spínač: umí věc zapnout nebo vypnout (přes relé — zásuvka, čerpadlo, topení).",
     digital_schedule: "Spínač podle hodin: sám zapne a vypne v nastavených časech.",
     pwm_curve: "Stmívatelné světlo: přes den mění jas podle křivky, kterou si nakreslíš.",
     pwm_map: "Výstup, který se řídí čidlem: čím víc (třeba tepla), tím víc výkonu (třeba ventilátor).",
@@ -8008,6 +8046,12 @@ function sensorFieldsV3(block) {
     '<p class="muted">Kalibrace: sondu ponoř do kalibračního roztoku (např. 256 mV), počkej asi 2 minuty, až se hodnota ustálí, a rozdíl zadej sem. Na pinu teď: <b data-live="extra:' + esc(block.id) + '">—</b> V. ' + analogPinsText() + '.</p>';
   if (s === "ec") return numField(block, "scale", "Kalibrační K (1 = bez)", "0.01", "0.5", "2") +
     '<p class="muted">Kalibrace: sondu ponoř do roztoku 1413 µS/cm a K uprav, dokud karta neukáže 1413. Teplotu vody vezme z teploměru ve vodě (jinak počítá s 25 °C). Na pinu: <b data-live="extra:' + esc(block.id) + '">—</b> V. ' + analogPinsText() + '.</p>';
+  if (s === "sound") return numField(block, "scale", "Citlivost (1 = bez)", "0.1", "0.1", "20") +
+    '<p class="muted">Hlasitost 0–100 % z výstupu AO (ne decibely). Rozkmit teď: <b data-live="extra:' + esc(block.id) + '">—</b>. Tlesknutí ano/ne (výstup DO) přidej jako kartu „Zvuk – tlesknutí“. ' + analogPinsText() + '.</p>';
+  if (s === "pulse") return '<p class="muted">Prst polož lehce na čidlo a nehýbej. První hodnota asi po 5 s, bez prstu karta čeká. Síla signálu: <b data-live="extra:' + esc(block.id) + '">—</b> (pod 2 = prst nevidí). ' + analogPinsText() + '.</p>';
+  if (s === "joystick") return check(block, "invert", "Obrátit směr") +
+    '<p class="muted">Jedna osa páčky na kartu (VRx nebo VRy). Napětí teď: <b data-live="extra:' + esc(block.id) + '">—</b> V, v klidu kolem 1,65 V. Modul napájej z 3V3. ' + analogPinsText() + '.</p>';
+  if (s === "ir") return '<p class="muted">Poslední přijatý kód: <b data-live="extra:' + esc(block.id) + '">zatím nic</b>. Stiskni tlačítko na ovladači a opiš číslo tlačítka do automatizace („když ' + esc(block.name) + ' = číslo“). Kód pro IR vysílač převezme jeho nastavení samo.</p>';
   if (s === "ble") return bleFieldsHtml(block);
   if (s === "espnow") return espnowFieldsHtml(block);
   if (s === "flow") return numField(block, "scale", "Pulzů na litr", "1", "1", "100000") + '<p class="muted">YF-S201 ≈ 450, YF-B5 ≈ 660. Celkem proteklo: <b data-live="extra:' + esc(block.id) + '">—</b> l.</p>';

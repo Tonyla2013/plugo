@@ -157,6 +157,7 @@ static bool pinMayBeInputOnly(const Block &b, int which) {
   if (b.kind == Kind::Sensor) {
     const String &s = b.source;
     if (s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "level" || s == "do" || s == "winddir" || s == "flow" || s == "counter") return which == 1;
+    if (s == "sound" || s == "pulse" || s == "joystick" || s == "ir") return which == 1;
     if (s == "encoder") return true;
     if (s == "hx711") return which == 1;
     if (s == "pzem" || s == "pms5003" || s == "ld2410" || s == "max31855" || s == "max31865") return which == 1;  // RX / SO
@@ -168,7 +169,8 @@ static bool needsAnalog(const Block &b) {
   if (b.kind == Kind::AnalogMux) return true;
   if (b.kind != Kind::Sensor) return false;
   const String &s = b.source;
-  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "level" || s == "do" || s == "winddir";
+  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "level" || s == "do" || s == "winddir" ||
+         s == "sound" || s == "pulse" || s == "joystick";
 }
 
 static float clampRange(float v, float lo, float hi) {
@@ -251,7 +253,8 @@ enum class PinUse : uint8_t { None, Exclusive, SharedDht, I2c };
 static bool knownSensor(const char *source) {
   if (!source) return false;
   static const char *ok[] = {"dht11", "dht22", "sht31", "aht10", "htu21", "ds3231", "ph", "tds", "ntc", "bh1750", "veml7700", "vl53l0x", "vl53l1x", "as7341",
-                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec", "level", "do", "winddir", "ltr390", "ina226", "pzem", "pms5003", "ld2410", "max31855", "max31865"};
+                             "bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec", "level", "do", "winddir", "ltr390", "ina226", "pzem", "pms5003", "ld2410", "max31855", "max31865",
+                             "sound", "pulse", "joystick", "ir"};
   for (const char *s : ok) if (!strcmp(source, s)) return true;
   return false;
 }
@@ -268,7 +271,8 @@ bool sensorIsDual(const String &s) {
 }
 // v3: čidla na jednom vlastním pinu (analog / pulzy).
 static bool sensorIsSolo(const String &s) {
-  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "level" || s == "do" || s == "winddir" || s == "flow" || s == "counter" || sensorIsDual(s);
+  return s == "ph" || s == "tds" || s == "ntc" || s == "soil" || s == "mq" || s == "orp" || s == "ec" || s == "level" || s == "do" || s == "winddir" || s == "flow" || s == "counter" ||
+         s == "sound" || s == "pulse" || s == "joystick" || s == "ir" || sensorIsDual(s);
 }
 
 static bool usesExpander(const Block &b) {
@@ -874,7 +878,16 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.kh = clampRange(item["cs"] | item["kh"] | -1.0f, -1.0f, 48.0f);
     }
 
+    if (b.kind == Kind::Sensor && b.source == "ntc") b.mode = strcmp(item["mode"] | "", "vcc") == 0 ? "vcc" : "";  // NTC k 3V3 (KY-013/KY-028) nebo k GND
     if (b.kind == Kind::DigitalOut) {
+      // IR vysílač (KY-005): spínač, který při zapnutí pošle kód NEC (adresa + tlačítko)
+      if (strcmp(item["source"] | "", "ir") == 0) {
+        b.source = "ir";
+        b.irAddr = (uint16_t)clampRange(item["irAddr"] | 0.0f, 0, 65535);
+        b.irCmd = (uint8_t)clampRange(item["irCmd"] | 0.0f, 0, 255);
+      } else if (strcmp(item["source"] | "", "ky019") == 0) {
+        b.source = "ky019";  // jen pro obrázek zapojení na stránce
+      }
       int pm = item["pulseMs"] | 0;
       b.pulseMs = pm <= 0 ? 0 : (pm < 100 ? 100 : (pm > 60000 ? 60000 : pm));
       long ao = item["autoOffSec"] | 0L;
@@ -1563,6 +1576,14 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
       o["on"] = b.on;
     }
     if (b.kind == Kind::DigitalOut && b.pulseMs > 0) o["pulseMs"] = b.pulseMs;
+    if (b.kind == Kind::DigitalOut && b.source == "ir") {
+      o["source"] = "ir";
+      o["irAddr"] = b.irAddr;
+      o["irCmd"] = b.irCmd;
+    }
+    if (b.kind == Kind::DigitalOut && b.source == "ky019") o["source"] = "ky019";
+    if (b.kind == Kind::Sensor && b.source == "ntc" && b.mode.length()) o["mode"] = b.mode;
+    if (b.kind == Kind::Sensor && b.source == "joystick") o["invert"] = b.invert;
     if (b.kind == Kind::DigitalOut && b.autoOffSec > 0) o["autoOffSec"] = b.autoOffSec;
     if (b.also.length()) o["also"] = b.also;
     if (b.logEvery > 0) {
