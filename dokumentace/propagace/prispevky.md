@@ -1,7 +1,7 @@
 # Texty příspěvků o Plugo
 
 Odkazy: web https://plugo.nomix.cz/ · GitHub https://github.com/Tonyla2013/plugo
-Obrázky: `dokumentace/github/pridat.png`, `dokumentace/github/automatizace.png` (nejlépe zabere krátké video z mobilu: naklikám kartu → relé cvakne).
+Obrázky: `dokumentace/github/plocha.png`, `dokumentace/github/pridat.png`, `dokumentace/github/automatizace.png`, `dokumentace/github/mobil.png` (nejlépe zabere krátké video z mobilu: naklikám kartu → relé cvakne).
 
 ---
 
