@@ -95,3 +95,29 @@ Nechané: větový editor záměrně nenabízí LED pásek (barvu věta nastavit
 **Stránka:** uzel „Tak“ po změně karty nastaví platnou akci (dávkovač „nadávkuj ml“, bzučák „zahraj“), ukáže ml a stupně, servo i dávka se hned překreslí; skrytý webhook jde vyzkoušet z desky; zrušení skupiny ESP‑NOW; přepnutí služby zpráv smaže staré příznaky; kontrola pinů jako na desce (TM1637/ST7735 pin2, SPI, MUX); pixel strip v simulaci s jasem a efekty, pin 48 v průvodci, kolize s deskovou LED; I2C sken podle desky; výběr pinů jen vhodných (analog, ne „jen vstup“); import zálohy podle čipu desky, se skrytými tajemstvími, panely a kontrolou uložení; PIN v portálu (bez okna při načtení, špatný PIN se nezkouší znovu), okno PINu bez výjimky při výpadku a Escape nezavře panel pod ním; hlavička měřená i po načtení stavu; panel „Tak“ pod hlavičkou; anglické „zahraj/ticho/zastav/svoje“; počet LED při psaní neztratí kurzor; OLED X/Y pro 3 číslice; Ovládání až 12 tlačítek; mobil 44 px; install.html zaškrtne návrh ze souboru.
 
 Nechané: inline ovládání LED pásku na Přehledu, výběr SDA u OLED/expandéru a GPIO u analogového kanálu v editoru, TLS bez ověření (Telegram/webhook), ESP‑NOW bez šifrování, BLE provisioning, nešifrované FTP v lokálním skriptu.
+
+## Šesté kolo — dodělání odložených věcí, 29. 12. 2026 (verze 3.3.7)
+
+Bezpečnost:
+- **HTTPS u zpráv ověřuje certifikát** (Telegram, ntfy, webhook) — malý balík 17 hlavních kořenových autorit (`firmware/certs`, `scripts/make-cert-bundle.py`, 6,9 kB). Adresy v domácí síti (Home Assistant s vlastním certifikátem) bez ověření. Na desce: telegram, ntfy, Discord, Slack, IFTTT, Nabu Casa, Outlook projdou; prošlý, podepsaný sám sebou, cizí kořen i špatné jméno (badssl.com) deska odmítne. Výjimka: ESP32-C3 se 4 MB a OTA (ověření má 78 kB a nevejde se) — C3 s Bluetooth ho má.
+- **Starší chyba:** HTTPS na S3 nešlo vůbec (nedostatek souvislé paměti, „SSL – Memory allocation failed“). Historie grafů zabírala 24 kB v jednom bloku — teď body v 16 bitech (12 kB); největší volný blok 23–31 kB, odeslání projde, paměť po 7 spojeních stabilní. Naráz jen jedno odeslání.
+- **ESP‑NOW ve skupině podepsané** (HMAC-SHA256 heslem skupiny, počítadlo proti opakování) — cizí deska nepodvrhne hodnotu čidla. Bez skupiny beze změny (kompatibilní se staršími deskami); ve skupině musí mít všechny desky 3.3.7+.
+- **Wi‑Fi přes Bluetooth** (zatím vypnuté ve firmwaru): jen v režimu nastavení, prvních 10 minut a s PINem; zápis ve smyčce, ne ve vlákně BLE.
+- **Nahrávací skript** posílá přes FTPS (TLS, ověřený řetězec, jméno hostingu).
+
+Deska:
+- Víc karet z jednoho UART čidla (PZEM výkon + napětí) na stejných pinech — stránka už nehlásí kolizi; jiný typ na stejných pinech deska nečte.
+- Vyhlazení pH po pinech (dvě pH čidla se dřív nulovala), pól u východu slunce, počítadlo deníku 32 bitů.
+- Servo „uvolnit po dojetí“ se po startu neuvolní dřív, než dojede; „po zapnutí vypnuto“ i u DC motoru.
+- SHT4x se hledá dřív než INA219 (obě 0x44/0x45).
+- DS3231: přednost má čas z internetu, DS3231 se podle něj 1× za hodinu seřídí (dřív platil rozjetý čas navždy).
+- Krokový motor jede nastavenou rychlostí (dřív při 10 000 kroků/s jen ~6 700).
+- MAX31865 hlásí přerušený / zkratovaný drát (dřív se chyba před každým čtením smazala).
+- Páry „podmínka → akce“ jen u kroku bez vlastní spojky nebo s „a“ — krok s NEBO/XOR se vyhodnotí jako hradlo (deska, simulace, editor).
+
+Stránka:
+- Analogový kanál ve voltech (vstup min/max V, „ukáže při“ min/max); přímý GPIO deska opravdu čte; staré návrhy 0–4095 se přepočtou.
+- SDA u OLED a expandéru.
+- LED pásek na ploše: podoba „Barva“ s barvou, jasem a režimem (dřív vždy kompaktní bez ovládání).
+- Psaní ve větě nechá „Teď: Platí / Neplatí“.
+- Zpět / Znovu: když se krok do desky neuloží, stránka i historie zůstanou, jak byly.

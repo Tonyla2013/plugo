@@ -73,8 +73,15 @@ static bool oledOk = false;
 static uint8_t oledAddr = 0x3C;
 static uint8_t fb[1024];
 
-static int phPin = -1;
-static float phEma = NAN;
+// Vyhlazení pH po pinech — dřív jedno společné: dvě pH čidla se střídavě nulovala a míchala.
+struct PhEma { int pin; float ema; };
+static PhEma phEmas[4] = {{-1, NAN}, {-1, NAN}, {-1, NAN}, {-1, NAN}};
+static float *phEmaFor(int pin) {
+  for (auto &e : phEmas) if (e.pin == pin) return &e.ema;
+  for (auto &e : phEmas) if (e.pin < 0) { e.pin = pin; e.ema = NAN; return &e.ema; }
+  phEmas[0] = {pin, NAN};
+  return &phEmas[0].ema;
+}
 static float ntcC = 0;
 static bool ntcValid = false;
 
@@ -391,8 +398,7 @@ void sensorsRebind() {
   scanWants();
   v3ScanWants();
   for (int i = 0; i < 32; i++) readings[i] = Reading{0, 0, false, false};
-  phEma = NAN;
-  phPin = -1;
+  for (auto &e : phEmas) e = {-1, NAN};
   ntcValid = false;
   announced = false;
   lastInit = 0;
@@ -753,10 +759,7 @@ void sensorsPoll(uint32_t now) {
       }
     } else if (b.source == "ph") {
       float volts = readVolts(b.pin);
-      if (phPin != b.pin) {
-        phPin = b.pin;
-        phEma = NAN;
-      }
+      float &phEma = *phEmaFor(b.pin);
       phEma = isnan(phEma) ? volts : 0.2f * volts + 0.8f * phEma;
       r.value = phFromVoltage(phEma, b.v4, b.v7);
       r.valid = r.value >= 0.0f;
@@ -1022,6 +1025,25 @@ static bool readDs3231(int &sod) {
   return true;
 }
 
+static uint8_t toBcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
+
+/** Seřídí DS3231 podle času z internetu (24h režim). Volá se nejvýš 1× za hodinu. */
+void sensorsRtcSync(int sod) {
+  if (!wantRtc || !wireOk || sod < 0 || sensorsI2cQuiet() || !i2cPresent(0x68)) return;
+  int cur;
+  if (readDs3231(cur)) {
+    int d = abs(cur - sod);
+    if (d > 43200) d = 86400 - d;
+    if (d <= 2) return;  // sedí — nepřepisovat
+  }
+  Wire.beginTransmission(0x68);
+  Wire.write(0x00);
+  Wire.write(toBcd(sod % 60));
+  Wire.write(toBcd((sod / 60) % 60));
+  Wire.write(toBcd(sod / 3600));  // bit 6 = 0 → 24h
+  if (Wire.endTransmission() == 0) Serial.println("DS3231 serizeno podle NTP");
+}
+
 bool sensorsRtcSecond(int &sod) {
   if (!wantRtc) return false;
   // čte se nejvýš 1× za 10 s (dřív při každém dotazu na čas — desítkykrát za vteřinu na I2C),
@@ -1189,8 +1211,14 @@ static void muxSelect(const Block &mux, int ch) {
 bool sensorsAnalogRead(const Block &b, float &value, bool &valid) {
   valid = false;
   value = 0;
-  if (b.kind != Kind::AnalogChannel || !b.input.length()) return false;
+  if (b.kind != Kind::AnalogChannel) return false;
+  float raw = 0;
   const Block *hub = nullptr;
+  if (!b.input.length()) {  // přímý GPIO (ADC desky) — dřív stránka volbu nabízela, deska nečetla nic
+    if (b.pin < 0) return false;
+    raw = readVolts(b.pin);
+    goto mapped;
+  }
   for (auto &x : gCfg.blocks) {
     if (x.id == b.input) {
       hub = &x;
@@ -1198,7 +1226,6 @@ bool sensorsAnalogRead(const Block &b, float &value, bool &valid) {
     }
   }
   if (!hub) return false;
-  float raw = 0;
   if (hub->kind == Kind::Ads1115) {
     int sda = -1, scl = -1;
     if (!resolveI2cFromBus(*hub, sda, scl)) return false;
@@ -1230,6 +1257,7 @@ bool sensorsAnalogRead(const Block &b, float &value, bool &valid) {
   } else {
     return false;
   }
+mapped:
   float lo = b.inMin;
   float hi = b.inMax;
   if (!(hi > lo)) hi = lo + 0.01f;

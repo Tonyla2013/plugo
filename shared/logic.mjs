@@ -165,6 +165,7 @@ export function pinMayBeInputOnly(b, which) {
 export function pinNeedsAnalog(b) {
   if (!b) return false;
   if (b.kind === "analog_mux") return true;
+  if (b.kind === "analog_channel") return !b.input;
   return b.kind === "sensor" && ["ph", "tds", "ntc", "soil", "mq", "orp", "ec", "level", "do", "winddir"].includes(b.source);
 }
 /** Piny, které na nové desce nejdou — [{block, field, pin}] (pro přechod na jinou desku). */
@@ -233,6 +234,11 @@ export const LOOKS = {
     { id: "swatch", name: "Barva" },
     { id: "kompakt", name: "Kompakt" }
   ],
+  // LED pásek: stejné podoby jako LED na desce — dřív žádné, karta byla vždy kompaktní bez ovládání
+  pixel_strip: [
+    { id: "swatch", name: "Barva" },
+    { id: "kompakt", name: "Kompakt" }
+  ],
   i2c_expander: [
     { id: "kompakt", name: "Kompakt" }
   ],
@@ -284,6 +290,20 @@ export function extraPins(b) {
   return [Number(b.pin3), Number(b.pin4)].filter((p) => Number.isFinite(p) && p >= 0);
 }
 /** Otočný knoflík: rozsah inMin…inMax, krok scale na cvaknutí, start offset, v4 = impulzů na cvaknutí. */
+/** Analogový kanál: vstup ve voltech (deska čte V). Staré návrhy měly čísla převodníku 0–4095 → přepočet. */
+export function normalizeAnalogChannel(b) {
+  let lo = Number(b.inMin), hi = Number(b.inMax);
+  if (!Number.isFinite(lo)) lo = 0;
+  if (!Number.isFinite(hi)) hi = 3.3;
+  if (Math.abs(lo) > 10 || Math.abs(hi) > 10) { lo = lo / 4095 * 3.3; hi = hi / 4095 * 3.3; }
+  b.inMin = Math.round(clamp(lo, -10, 10) * 1000) / 1000;
+  b.inMax = Math.round(clamp(hi, -10, 10) * 1000) / 1000;
+  const oLo = Number(b.outMin), oHi = Number(b.outMax);
+  b.outMin = Number.isFinite(oLo) ? clamp(oLo, -100000, 100000) : Number.isFinite(Number(b.offset)) ? Number(b.offset) : 0;
+  b.outMax = Number.isFinite(oHi) ? clamp(oHi, -100000, 100000) : b.outMin + (Number.isFinite(Number(b.scale)) ? Number(b.scale) : 100);
+  delete b.offset;
+  delete b.scale;
+}
 export function normalizeEncoder(b) {
   const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);
   b.inMin = clamp(num(b.inMin, 0), -100000, 100000);
@@ -1265,8 +1285,8 @@ export const PRESETS = [
     id: "analog-channel",
     group: "Vstupy",
     name: "Analogový kanál",
-    text: "Obecný ADC s kalibrací min/max — vstup z GPIO nebo ADS1115/mux.",
-    block: { kind: "analog_channel", name: "Analog", appearance: "cislo", pin: 1, inMin: 0, inMax: 4095, outMin: 0, outMax: 100 }
+    text: "Napětí (V) přepočtené na tvoje čísla — z GPIO desky nebo z ADS1115/mux.",
+    block: { kind: "analog_channel", name: "Analog", appearance: "cislo", pin: 1, inMin: 0, inMax: 3.3, outMin: 0, outMax: 100 }
   },
   {
     id: "i2c-bus",
@@ -1565,6 +1585,7 @@ export function specMetric(block) {
 export const V3_SOURCES = new Set(["bme280", "scd40", "ina219", "soil", "mq", "hx711", "hcsr04", "flow", "encoder", "counter", "ble", "espnow", "sht4x", "orp", "ec", "level", "do", "winddir", "ltr390", "ina226", "pzem", "pms5003", "ld2410", "max31855", "max31865"]);
 /** Čidla na sériové lince (pin = RX, pin2 = TX) a na programovém SPI (pin = SO, pin2 = SCK, pin3 = CS, pin4 = SDI). */
 export const UART_SPI = new Set(["pzem", "pms5003", "ld2410", "max31855", "max31865"]);
+export const UART_ONLY = new Set(["pzem", "pms5003", "ld2410"]);
 
 /** Vzdálená karta ESP-NOW: „AA:BB:CC:DD:EE:FF/idKarty“. */
 export const REMOTE_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}\/[^\s\/]{1,16}$/;
@@ -2200,7 +2221,8 @@ export function scheduleWeekdayOn(weekdays, date = new Date()) {
 
 export function pinRole(block) {
   if (!block) return "none";
-  if (block.kind === "rule" || block.kind === "pwm_group" || block.kind === "schedule" || block.kind === "analog_channel" || block.kind === "notify") return "none";
+  if (block.kind === "rule" || block.kind === "pwm_group" || block.kind === "schedule" || block.kind === "notify") return "none";
+  if (block.kind === "analog_channel") return block.input ? "none" : "exclusive";  // bez hubu = přímý GPIO
   if (block.kind === "board_rgb") return "exclusive";
   if (block.kind === "cover" || block.kind === "motor" || block.kind === "stepper") return "dual";
   if (block.kind === "pixel_strip") return "exclusive";
@@ -2529,6 +2551,7 @@ export function validate(config) {
   const ids = new Set();
   const exclusive = new Map();
   const dhtPins = new Map();
+  const uartShared = new Map();
   let bus = null;
   for (const b of config.blocks) {
     if (!b.id || ids.has(b.id)) return "Duplicitní nebo prázdný prvek.";
@@ -2598,6 +2621,7 @@ export function validate(config) {
     if (b.kind === "motor") normalizeMotor(b);
     if (b.kind === "stepper") normalizeStepper(b);
     if (b.kind === "sensor" && b.source === "encoder") normalizeEncoder(b);
+    if (b.kind === "analog_channel") normalizeAnalogChannel(b);
     if (b.kind === "sensor" && b.source === "counter") normalizeCounter(b);
     if (isDistanceSensor(b)) normalizeDistance(b);
     if (b.kind === "digital_out") {
@@ -2629,7 +2653,11 @@ export function validate(config) {
         const p2 = Number(b.pin2);
         if (!USABLE.includes(p2)) return "Druhý pin u „" + b.name + "“ nelze použít.";
         if (p2 === pin) return "„" + b.name + "“ potřebuje dva různé piny.";
-        for (const p of [pin, p2]) {
+        // Víc karet z jednoho UART čidla (např. PZEM: výkon + napětí) sdílí stejné RX/TX — deska je čte jednou.
+        const uartKey = UART_ONLY.has(b.source) ? pin + ":" + p2 : "";
+        const sharedUart = uartKey && uartShared.get(uartKey) === b.source;
+        if (uartKey) uartShared.set(uartKey, b.source);
+        if (!sharedUart) for (const p of [pin, p2]) {
           if (exclusive.has(p)) return "GPIO " + p + " je u „" + exclusive.get(p) + "“ i u „" + b.name + "“.";
           exclusive.set(p, b.name);
         }
@@ -3513,7 +3541,7 @@ function applyRules(config, out, memory, secondOfDay, nowSec) {
           for (const act of (q ? step.then : step.else) || []) applyAction(act, config.blocks, out);
           continue;
         }
-        const paired = whens.length > 1 && whens.length === thens.length && elses.length === 0;
+        const paired = (!step.join || step.join === "and") && whens.length > 1 && whens.length === thens.length && elses.length === 0;
         if (paired) {
           let known = 0;
           let trues = 0;

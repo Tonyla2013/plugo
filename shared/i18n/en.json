@@ -3416,5 +3416,20 @@
  "<button type=\"button\" data-act=\"espnow-group-clear\">Zrušit skupinu</button>": "",
  "•••••• uložené v desce — vyplň jen při změně": "•••••• stored on the board — fill in only to change it",
  "Deska je zamčená PINem — klepni na Hledat a zadej ho, nebo napiš název sítě ručně.": "The board is locked with a PIN — tap Search and enter it, or type the network name by hand.",
- "Zrušit skupinu": "Remove group"
+ "Zrušit skupinu": "Remove group",
+ "Napětí (V) přepočtené na tvoje čísla — z GPIO desky nebo z ADS1115/mux.": "Voltage (V) converted to your own numbers — from a board GPIO or from ADS1115/mux.",
+ "Režim": "Mode",
+ "Svítí": "On",
+ "Bliká": "Blink",
+ "Dýchá": "Breathe",
+ "Vstup min (V)": "Input min (V)",
+ "Vstup max (V)": "Input max (V)",
+ "Ukáže při vstupu min": "Shows at input min",
+ "Ukáže při vstupu max": "Shows at input max",
+ "Přímý GPIO měří 0–3,3 V, ADS1115 až 6,1 V. Příklad: čidlo 0,5–4,5 V pro tlak 0–10 bar → vstup 0,5 a 4,5, ukáže 0 a 10.": "A direct GPIO measures 0–3.3 V, ADS1115 up to 6.1 V. Example: a 0.5–4.5 V sensor for 0–10 bar pressure → input 0.5 and 4.5, shows 0 and 10.",
+ "<label>Skupina — heslo (nepovinné)<input data-field=\"espnow-group\" value=\"": "<label>Group — password (optional)<input data-field=\"espnow-group\" value=\"",
+ "Desky se slyší jen se stejnou skupinou. Ve skupině je každá zpráva podepsaná tímto heslem — cizí deska nemůže podvrhnout hodnotu čidla. Hodnoty samotné šifrované nejsou. Všechny desky ve skupině potřebují Plugo 3.3.7 a novější.": "Boards only hear each other within the same group. In a group every message is signed with this password — a foreign board can't fake a sensor value. The values themselves aren't encrypted. All boards in the group need Plugo 3.3.7 or newer.",
+ "Čte se to takhle:": "It reads like this:",
+ "</span><br><span class=\"muted\">Teď: </span><b data-live=\"rule:": "</span><br><span class=\"muted\">Now: </span><b data-live=\"rule:",
+ "Krok se do desky neuložil — návrh zůstal, jak byl.": "The step wasn't saved to the board — the design stays as it was."
 }

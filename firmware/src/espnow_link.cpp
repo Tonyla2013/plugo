@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <mbedtls/md.h>
 
 #include "config.h"
 #include "engine.h"
@@ -24,7 +25,14 @@ struct __attribute__((packed)) Packet {
   char id[17];       // id karty na vysílající desce
   char name[33];     // jméno karty
   char unit[8];
+  // ver 2 (karty ve skupině): podpis HMAC-SHA256 heslem skupiny — bez něj mohl kdokoli v dosahu
+  // podvrhnout hodnotu čidla (termostat by topil podle cizího čísla). Počítadlo brání opakování starých paketů.
+  uint32_t boot;     // náhodné číslo od startu odesílatele
+  uint32_t seq;      // roste s každým paketem
+  uint8_t tag[8];    // zkrácený HMAC všeho před ním
 };
+static const size_t kSignedLen = offsetof(Packet, tag);
+static const size_t kV1Len = offsetof(Packet, boot);
 
 struct Entry {
   bool used;
@@ -37,6 +45,7 @@ struct Entry {
   bool valid;
   bool onOff;
   uint32_t lastMs;
+  uint32_t boot, seq;  // poslední přijatý podepsaný paket (proti opakování)
 };
 
 static const int MAX_ENTRIES = 32;
@@ -62,6 +71,19 @@ static uint32_t groupHash(const String &g) {
 // Skupina pro příjem: onRecv běží ve vlákně Wi‑Fi a nesmí sahat na gCfg (String se může zrovna přepisovat
 // při ukládání návrhu → pád). Hash se přepočítá ve smyčce a příjem čte jen tohle číslo.
 static volatile uint32_t rxGroup = 0;
+static uint8_t rxKey[32];                // klíč skupiny (SHA-256 hesla) — přepočte se ve smyčce
+static uint8_t txKey[32];
+static uint32_t keyFor = 0, myBoot = 0, mySeq = 0;
+
+static void deriveKey(const String &g, uint8_t out[32]) {
+  String s = "plugo-espnow:" + g;
+  mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), (const uint8_t *)s.c_str(), s.length(), out);
+}
+static void signTag(const uint8_t key[32], const uint8_t *data, size_t len, uint8_t out[8]) {
+  uint8_t full[32];
+  mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, 32, data, len, full);
+  memcpy(out, full, 8);
+}
 
 static void copyStr(char *dst, size_t n, const char *src) {
   strncpy(dst, src ? src : "", n - 1);
@@ -78,13 +100,26 @@ static void baseMac(uint8_t out[6]) {
 }
 
 static void onRecv(const uint8_t *, const uint8_t *data, int len) {
-  if (len != (int)sizeof(Packet) || memcmp(data, "EOS1", 4) != 0) {
+  if ((len != (int)sizeof(Packet) && len != (int)kV1Len) || memcmp(data, "EOS1", 4) != 0) {
     foreign = foreign + 1;
     return;
   }
-  Packet p;
-  memcpy(&p, data, sizeof(p));
-  if (p.ver != 1 || p.group != rxGroup) return;
+  Packet p = {};
+  memcpy(&p, data, len);
+  uint32_t grp = rxGroup;
+  if (p.group != grp) return;
+  if (grp) {
+    // ve skupině jen podepsané pakety (ver 2) se správným podpisem
+    if (p.ver != 2 || len != (int)sizeof(Packet)) return;
+    uint8_t key[32], tag[8];
+    portENTER_CRITICAL(&mux);
+    memcpy(key, rxKey, 32);
+    portEXIT_CRITICAL(&mux);
+    signTag(key, data, kSignedLen, tag);
+    uint8_t diff = 0;
+    for (int i = 0; i < 8; i++) diff |= tag[i] ^ p.tag[i];
+    if (diff) { foreign = foreign + 1; return; }
+  } else if (p.ver != 1) return;
   const uint8_t *mac = p.src;
   p.dev[sizeof(p.dev) - 1] = p.id[sizeof(p.id) - 1] = p.name[sizeof(p.name) - 1] = p.unit[sizeof(p.unit) - 1] = 0;
   received = received + 1;
@@ -97,8 +132,14 @@ static void onRecv(const uint8_t *, const uint8_t *data, int len) {
       if (table[i].lastMs < table[oldest].lastMs) oldest = i;
     } else if (freeSlot < 0) freeSlot = i;
   }
+  if (slot >= 0 && grp && table[slot].boot == p.boot && p.seq <= table[slot].seq) {  // opakovaný starý paket
+    portEXIT_CRITICAL(&mux);
+    return;
+  }
   if (slot < 0) slot = freeSlot >= 0 ? freeSlot : oldest;
   Entry &e = table[slot];
+  e.boot = p.boot;
+  e.seq = p.seq;
   e.used = true;
   memcpy(e.mac, mac, 6);
   copyStr(e.dev, sizeof(e.dev), p.dev);
@@ -113,6 +154,7 @@ static void onRecv(const uint8_t *, const uint8_t *data, int len) {
 }
 
 static bool parseRemote(const String &remote, uint8_t mac[6], String &id);
+static void refreshKey();
 
 // Autotest příjmu (sériový příkaz @CFG ESPNOWTEST): paket „z jiné desky“ projde stejnou cestou jako z rádia.
 String espnowSelfTest() {
@@ -122,24 +164,35 @@ String espnowSelfTest() {
   p.valid = 1;
   const uint8_t fake[6] = {0x7C, 0xDF, 0xA1, 0x3B, 0x90, 0x14};
   memcpy(p.src, fake, 6);
-  p.group = groupHash(gCfg.espnowGroup);
-  rxGroup = p.group;
+  refreshKey();
+  p.group = rxGroup;
+  if (p.group) { p.ver = 2; p.boot = 77; p.seq = 1; signTag(rxKey, (const uint8_t *)&p, kSignedLen, p.tag); }
+  const int plen = p.group ? (int)sizeof(p) : (int)kV1Len;
   p.value = 6.4f;
   copyStr(p.dev, sizeof(p.dev), "Sklenik");
   copyStr(p.id, sizeof(p.id), "tVenku");
   copyStr(p.name, sizeof(p.name), "Teplota venku");
   copyStr(p.unit, sizeof(p.unit), "C");
-  onRecv(fake, (const uint8_t *)&p, sizeof(p));
+  onRecv(fake, (const uint8_t *)&p, plen);
   RemoteReading r;
   bool a = espnowGet("7C:DF:A1:3B:90:14/tVenku", r) && r.valid && fabsf(r.value - 6.4f) < 0.001f;
   p.value = 7.5f;
-  onRecv(fake, (const uint8_t *)&p, sizeof(p));
+  if (p.group) { p.seq = 2; signTag(rxKey, (const uint8_t *)&p, kSignedLen, p.tag); }
+  onRecv(fake, (const uint8_t *)&p, plen);
   bool b = espnowGet("7C:DF:A1:3B:90:14/tVenku", r) && fabsf(r.value - 7.5f) < 0.001f;  // přepíše, nepřidá
   Packet q = p;
   q.group ^= 0x55AA;
   copyStr(q.id, sizeof(q.id), "cizi");
-  onRecv(fake, (const uint8_t *)&q, sizeof(q));
+  onRecv(fake, (const uint8_t *)&q, plen);
   bool c = !espnowGet("7C:DF:A1:3B:90:14/cizi", r);  // jiná skupina = ignorovat
+  if (p.group) {  // podvržený podpis a opakovaný paket = ignorovat
+    Packet f = p;
+    f.value = 99.0f;
+    f.seq = 3;
+    onRecv(fake, (const uint8_t *)&f, plen);
+    onRecv(fake, (const uint8_t *)&p, plen);  // seq 2 znovu
+    c = c && espnowGet("7C:DF:A1:3B:90:14/tVenku", r) && fabsf(r.value - 7.5f) < 0.001f;
+  }
   const uint8_t junk[10] = {1, 2, 3};
   onRecv(fake, junk, sizeof(junk));
   bool d = !espnowGet("7C:DF:A1:3B:90:14/x", r);
@@ -224,14 +277,37 @@ static void sendAll() {
     copyStr(p.dev, sizeof(p.dev), dev.c_str());
     copyStr(p.id, sizeof(p.id), b.id.c_str());
     copyStr(p.name, sizeof(p.name), b.name.c_str());
-    if (esp_now_send(BCAST, (const uint8_t *)&p, sizeof(p)) == ESP_OK) sent++;
+    size_t plen = kV1Len;
+    if (g) {
+      p.ver = 2;
+      p.boot = myBoot;
+      p.seq = ++mySeq;
+      signTag(txKey, (const uint8_t *)&p, kSignedLen, p.tag);
+      plen = sizeof(p);
+    }
+    if (esp_now_send(BCAST, (const uint8_t *)&p, plen) == ESP_OK) sent++;
     else sendFail++;
     delay(2);
   }
 }
 
+static void refreshKey() {
+  uint32_t g = groupHash(gCfg.espnowGroup);
+  if (!myBoot) myBoot = esp_random() | 1;
+  if (g != keyFor) {
+    uint8_t k[32];
+    deriveKey(gCfg.espnowGroup, k);
+    memcpy(txKey, k, 32);
+    portENTER_CRITICAL(&mux);
+    memcpy(rxKey, k, 32);
+    portEXIT_CRITICAL(&mux);
+    keyFor = g;
+  }
+  rxGroup = g;
+}
+
 void espnowLoop() {
-  rxGroup = groupHash(gCfg.espnowGroup);
+  refreshKey();
   uint32_t now = millis();
   if (now - lastCheck < 500) return;
   lastCheck = now;

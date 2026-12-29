@@ -236,17 +236,27 @@ int engineSecondOfDay() {
     if (sod < 0) sod += 86400;
     return (int)sod;
   }
-  int rtcSod = 0;
-  if (sensorsRtcSecond(rtcSod)) {
-    clockSource = ClockSource::Rtc;
-    return rtcSod;
-  }
+  // Čas z internetu má přednost; DS3231 je záloha bez sítě a podle NTP se seřizuje (dřív
+  // mělo přednost DS3231 a nikdy se neseřídilo — rozjeté nebo nenastavené hodiny platily navždy).
   if (ntpReady()) {
     clockSource = ClockSource::Ntp;
     time_t now = time(nullptr);
     struct tm ti;
     localtime_r(&now, &ti);
-    return ti.tm_hour * 3600 + ti.tm_min * 60 + ti.tm_sec;
+    int sod = ti.tm_hour * 3600 + ti.tm_min * 60 + ti.tm_sec;
+    static uint32_t lastRtcSync = 0;
+    static bool synced = false;
+    if (!synced || millis() - lastRtcSync > 3600000UL) {
+      synced = true;
+      lastRtcSync = millis();
+      sensorsRtcSync(sod);
+    }
+    return sod;
+  }
+  int rtcSod = 0;
+  if (sensorsRtcSecond(rtcSod)) {
+    clockSource = ClockSource::Rtc;
+    return rtcSod;
   }
   return -1;
 }
@@ -1681,7 +1691,9 @@ static void applyRules() {
           for (auto &act : acts) applyAction(act);
           continue;
         }
-        bool paired = step.when.size() > 1 && step.when.size() == step.thenDo.size() && step.elseDo.empty();
+        // páry „podmínka → akce“: starý zápis (krok bez vlastní spojky) nebo „a zároveň“. Krok s vlastní
+        // spojkou NEBO/XOR… se vyhodnotí jako hradlo — dřív se spojka ignorovala a ztratila.
+        bool paired = (!step.join.length() || step.join == "and") && step.when.size() > 1 && step.when.size() == step.thenDo.size() && step.elseDo.empty();
         if (paired) {
           int known = 0;
           int trues = 0;
@@ -1762,6 +1774,9 @@ void engineBegin() {
       changed = true;
     } else if ((b.kind == Kind::PwmCurve || b.kind == Kind::PwmMap) && b.manual) {
       b.manual = false;
+      changed = true;
+    } else if (b.kind == Kind::Motor && b.manualValue != 0) {  // DC motor se po výpadku sám nerozjede
+      b.manualValue = 0;
       changed = true;
     }
   }
@@ -2333,10 +2348,44 @@ void engineTick() {
 #define HIST_SLOTS 16
 #define HIST_SHORT 90
 #define HIST_LONG 288
+/* Body grafu v 16 bitech (IEEE half: 3 platné číslice, do ±65 000) — dřív float, 24 kB v jednom bloku
+   ubíralo paměť, kterou potřebuje HTTPS u zpráv. Pro graf přesnost stačí. */
+static uint16_t f2h(float f) {
+  if (isnan(f)) return 0x7E00;
+  uint32_t x;
+  memcpy(&x, &f, 4);
+  uint16_t sign = (x >> 16) & 0x8000;
+  int32_t e = (int32_t)((x >> 23) & 0xFF) - 127 + 15;
+  uint32_t m = x & 0x7FFFFF;
+  if (e >= 31) return sign | 0x7BFF;            // moc velké → největší číslo
+  if (e <= 0) {                                 // malé → subnormální / nula
+    if (e < -10) return sign;
+    m |= 0x800000;
+    return sign | (uint16_t)((m >> (14 - e)) + ((m >> (13 - e)) & 1));
+  }
+  uint16_t h = sign | (uint16_t)(e << 10) | (uint16_t)(m >> 13);
+  if (m & 0x1000) h++;                          // zaokrouhlení
+  return h;
+}
+static float h2f(uint16_t h) {
+  uint32_t sign = (uint32_t)(h & 0x8000) << 16;
+  int e = (h >> 10) & 0x1F;
+  uint32_t m = h & 0x3FF;
+  uint32_t x;
+  if (e == 31) return m ? NAN : (sign ? -65504.0f : 65504.0f);
+  if (e == 0) {
+    float v = ldexpf((float)m, -24);
+    return sign ? -v : v;
+  }
+  x = sign | ((uint32_t)(e - 15 + 127) << 23) | (m << 13);
+  float f;
+  memcpy(&f, &x, 4);
+  return f;
+}
 struct HistSeries {
   String id;
-  float s[HIST_SHORT];
-  float l[HIST_LONG];
+  uint16_t s[HIST_SHORT];
+  uint16_t l[HIST_LONG];
   uint16_t sHead, sCount, lHead, lCount;
   float acc;
   uint16_t accN;
@@ -2390,12 +2439,12 @@ static void historyTick(uint32_t now) {
     float v;
     if (isOut) v = (lives[i].flags & HasOut) ? lives[i].out : (lives[i].output ? 100.0f : 0.0f);
     else v = lives[i].valid ? lives[i].temp : NAN;
-    h->s[h->sHead] = v;
+    h->s[h->sHead] = f2h(v);
     h->sHead = (h->sHead + 1) % HIST_SHORT;
     if (h->sCount < HIST_SHORT) h->sCount++;
     if (!isnan(v)) { h->acc += v; h->accN++; }
     if (doLong) {
-      h->l[h->lHead] = h->accN ? h->acc / h->accN : NAN;
+      h->l[h->lHead] = f2h(h->accN ? h->acc / h->accN : NAN);
       h->lHead = (h->lHead + 1) % HIST_LONG;
       if (h->lCount < HIST_LONG) h->lCount++;
       h->acc = 0;
@@ -2413,9 +2462,9 @@ bool engineWriteHistory(const String &id, bool longRange, JsonObject out) {
   int len = longRange ? HIST_LONG : HIST_SHORT;
   int count = longRange ? h->lCount : h->sCount;
   int head = longRange ? h->lHead : h->sHead;
-  const float *buf = longRange ? h->l : h->s;
+  const uint16_t *buf = longRange ? h->l : h->s;
   for (int k = 0; k < count; k++) {
-    float v = buf[(head - count + k + len) % len];
+    float v = h2f(buf[(head - count + k + len) % len]);
     if (isnan(v)) arr.add(nullptr);
     else arr.add(roundf(v * 10.0f) / 10.0f);
   }

@@ -221,6 +221,12 @@ assert.equal(pairHot.pwm1.out, 100);
 const pairCold = evaluate(pairs, 12 * 3600, 90, {});
 assert.equal(pairCold.motor.output, false);
 assert.equal(pairCold.pwm1.out, 40);
+// krok s vlastní spojkou NEBO: hradlo, ne páry (obě akce podle „aspoň jedna podmínka platí“)
+const orStep = structuredClone(pairs);
+orStep.blocks.find((b) => b.id === "r1").steps[0].join = "or";
+const orHot = evaluate(orStep, 12 * 3600, 30, {});
+assert.equal(orHot.motor.output, true);
+assert.equal(orHot.pwm1.out, 40);
 
 const own = structuredClone(linked);
 const ownRule = own.blocks.find((b) => b.id === "r1");

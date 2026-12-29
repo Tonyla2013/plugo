@@ -206,6 +206,14 @@ static uint32_t pinWaitSec() {
   }
   return (uint32_t)(left / 1000 + 1);
 }
+static bool pinCheck(const String &pin);
+/** PIN pro nastavení Wi‑Fi přes Bluetooth (stejný PIN a stejné počítadlo špatných pokusů jako web). */
+bool webPinCheck(const String &pin) {
+  stateLock();
+  bool ok = pinCheck(pin);
+  stateUnlock();
+  return ok;
+}
 /** Ověří PIN; počítá špatné pokusy. */
 static bool pinCheck(const String &pin) {
   if (!pinOn()) return true;

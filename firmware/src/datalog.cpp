@@ -21,7 +21,7 @@ struct LogSer {
   String id;
   uint32_t every = 0, cap = 0;
   double acc = 0;
-  uint16_t n = 0;
+  uint32_t n = 0;            // počet hodnot v intervalu (uint16 by při častém volání přetekl)
   uint32_t startMs = 0;      // začátek právě sčítaného intervalu
   uint32_t lastFlushMs = 0;
   LogRec buf[kBuf];

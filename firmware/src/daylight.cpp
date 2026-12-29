@@ -60,7 +60,7 @@ float sunEventUtcHours(float lat, float lon, bool sunrise) {
   ra /= 15.0f;
   const float sinDec = 0.39782f * sinf(degToRad(trueLon));
   const float cosDec = cosf(asinf(sinDec));
-  const float latR = degToRad(lat);
+  const float latR = degToRad(fmaxf(-89.5f, fminf(89.5f, lat)));  // pól: cos(lat)=0 → dělení nulou
   const float cosHa =
       (cosf(degToRad(kZenithDeg)) - sinDec * sinf(latR)) / (cosDec * cosf(latR));
   if (cosHa < -1.0f || cosHa > 1.0f) return -1.0f;

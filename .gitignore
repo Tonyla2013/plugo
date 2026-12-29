@@ -30,6 +30,8 @@ host/project.json
 .env.*
 !.env.example
 *.pem
+# veřejné kořenové certifikáty pro ověření HTTPS (vstup scripts/make-cert-bundle.py) — žádné klíče
+!firmware/certs/*.pem
 *.key
 secrets/
 credentials.json

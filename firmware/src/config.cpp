@@ -285,7 +285,7 @@ static PinUse pinUse(const Block &b) {
     }
   }
   if (b.kind == Kind::Rule || b.kind == Kind::PwmGroup || b.kind == Kind::Schedule || b.kind == Kind::Notify) return PinUse::None;
-  if (b.kind == Kind::AnalogChannel) return PinUse::None;
+  if (b.kind == Kind::AnalogChannel) return b.input.length() || b.pin < 0 ? PinUse::None : PinUse::Exclusive;  // bez hubu = přímý GPIO
   if (b.kind == Kind::I2cBus || b.kind == Kind::I2cExpander || b.kind == Kind::Ads1115) return PinUse::I2c;
   if (b.kind == Kind::OneWireBus) return PinUse::Exclusive;
   if (b.kind == Kind::SpiBus) return PinUse::Exclusive;
@@ -829,6 +829,19 @@ bool parseConfig(const String &json, AppConfig &cfg, String &err) {
       b.input = cleanText(item["input"] | "", 16);
       if (b.channel < 0) b.channel = 0;
       if (b.channel > 15) b.channel = 15;
+      // vstup ve voltech (0–3,3 V na GPIO, do 6,1 V na ADS1115); výsledek = výstup min…max.
+      // Dřív obecné meze (vstup 22–32, posun ±50, násobek do 20) a výstup min/max ze stránky se zahodil.
+      b.inMin = clampRange(item["inMin"] | 0.0f, -10, 10);
+      b.inMax = clampRange(item["inMax"] | 3.3f, -10, 10);
+      if (!item["outMin"].isNull() || !item["outMax"].isNull()) {
+        float lo = clampRange(item["outMin"] | 0.0f, -100000, 100000);
+        float hi = clampRange(item["outMax"] | 100.0f, -100000, 100000);
+        b.offset = lo;
+        b.scale = hi - lo;
+      } else {
+        b.offset = clampRange(item["offset"] | 0.0f, -100000, 100000);
+        b.scale = clampRange(item["scale"] | 100.0f, -200000, 200000);
+      }
     }
     if (b.kind == Kind::BinarySensor) {
       b.on = item["on"] | false;
@@ -1516,8 +1529,8 @@ String configToJson(const AppConfig &cfg, bool hideSecrets) {
       o["channel"] = b.channel;
       o["inMin"] = b.inMin;
       o["inMax"] = b.inMax;
-      o["scale"] = b.scale;
-      o["offset"] = b.offset;
+      o["outMin"] = b.offset;
+      o["outMax"] = b.offset + b.scale;
     }
     if (b.kind == Kind::I2cBus || b.kind == Kind::OneWireBus || b.kind == Kind::SpiBus) {
       o["source"] = b.source;

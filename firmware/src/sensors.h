@@ -16,6 +16,7 @@ void sensorsOledText(int x, int y, int size, const String &text);
 void sensorsOledFlush(const Block &disp);
 void sensorsPaintLayout(const Block &disp, const String *texts, const int *xs, const int *ys, const int *ws, const int *pages, int n);
 bool sensorsRtcSecond(int &sod);
+void sensorsRtcSync(int sod);  // seřídit DS3231 podle NTP
 bool sensorsBinaryRead(const Block &b, bool &on);
 bool sensorsAnalogRead(const Block &b, float &value, bool &valid);
 int sensorsI2cProbe(int sda, int scl, uint8_t *out, int maxOut, int &lvSda, int &lvScl);

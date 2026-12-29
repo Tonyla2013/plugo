@@ -6,6 +6,13 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
+#ifndef PLUGO_CERT_VERIFY
+#define PLUGO_CERT_VERIFY 1
+#endif
+#if PLUGO_CERT_VERIFY
+#include "cert_bundle.h"
+#endif
+
 // Stav pro každý notify blok (max 8).
 struct NotifyMem {
   String id;
@@ -75,17 +82,45 @@ static String jsonEscape(const String &s) {
   return out;
 }
 
-// Najednou nejvýš 2 odesílání: každé je úloha s 8 kB zásobníkem + TLS (~40 kB) — dřív bez limitu,
+// Najednou jen 1 odesílání: každé je úloha s 8 kB zásobníkem + TLS (~40 kB) — dřív bez limitu,
 // opakované „Zkusit“ nebo víc poplachů naráz shodilo desku na nedostatek paměti.
 static volatile int sendRunning = 0;
 static portMUX_TYPE sendMux = portMUX_INITIALIZER_UNLOCKED;
+
+/** Adresa v domácí síti (Home Assistant s vlastním certifikátem) — tam se certifikát neověřuje. */
+static bool localHost(const String &url) {
+  int s = url.indexOf("://");
+  String h = s >= 0 ? url.substring(s + 3) : url;
+  int e = h.indexOf('/');
+  if (e >= 0) h = h.substring(0, e);
+  int at = h.lastIndexOf('@');
+  if (at >= 0) h = h.substring(at + 1);
+  int c = h.lastIndexOf(':');
+  if (c >= 0 && h.indexOf(']') < c) h = h.substring(0, c);
+  h.toLowerCase();
+  if (h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home") || h.endsWith(".home.arpa") || h.endsWith(".internal") || h.indexOf('.') < 0) return true;
+  IPAddress a;
+  if (!a.fromString(h)) return false;
+  return a[0] == 10 || a[0] == 127 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31) || (a[0] == 192 && a[1] == 168) || (a[0] == 169 && a[1] == 254);
+}
 
 static void sendTask(void *arg) {
   Job *job = (Job *)arg;
   int code = -1;
   if (WiFi.status() == WL_CONNECTED) {
     WiFiClientSecure tls;
-    tls.setInsecure();  // bez úložiště certifikátů; obsah zpráv není tajný
+    // Certifikát serveru se ověřuje (token Telegramu a adresa webhooku jsou tajné — bez ověření by je
+    // přečetl kdokoli „uprostřed“). Malý balík hlavních kořenů (cert_bundle.h); jen adresy v domácí síti
+    // (Home Assistant s vlastním certifikátem) bez ověření.
+    String dest = job->service == "telegram" ? String("https://api.telegram.org/") : job->service == "webhook" ? job->target
+                  : (job->token.length() ? job->token : String("https://ntfy.sh"));
+#if PLUGO_CERT_VERIFY
+    if (localHost(dest)) tls.setInsecure();
+    else tls.setCACertBundle(kCertBundle, kCertBundleLen);
+#else
+    (void)dest;
+    tls.setInsecure();  // ESP32-C3 (4 MB): ověření certifikátu se do programu nevejde
+#endif
     WiFiClient plain;
     HTTPClient http;
     http.setTimeout(8000);
@@ -138,14 +173,15 @@ void notifyForgetStale() {
   }
 }
 
-bool notifyBusy() { return sendRunning >= 2; }
+// HTTPS potřebuje ~35 kB souvislé paměti — naráz jen jedno odeslání (dvě by obě selhala)
+bool notifyBusy() { return sendRunning >= 1 || ESP.getMaxAllocHeap() < 20000; }
 
 bool notifySendNow(const Block &b, const String &text) {
   if (!b.nTarget.length()) return false;
   if (b.source == "telegram" && !b.nToken.length()) return false;
   bool busy = false;
   portENTER_CRITICAL(&sendMux);
-  if (busy || sendRunning >= 2) busy = true;
+  if (busy || sendRunning >= 1) busy = true;
   else sendRunning = sendRunning + 1;
   portEXIT_CRITICAL(&sendMux);
   if (busy) {

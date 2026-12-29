@@ -1973,7 +1973,12 @@ function cardHtml(block, free) {
       body = '<div class="rgb-swatch big" data-swatch="' + id + '" style="background:' + hex + '"></div>' +
         '<div class="muted" data-live="hex:' + id + '">' + hex.toUpperCase() + "</div>" +
         '<div class="muted" data-live="rgb:' + id + '">R — G — B —</div>' +
-        '<span class="rgb-mode-badge" data-live="rgbfx:' + id + '"></span>' + colorIn;
+        '<span class="rgb-mode-badge" data-live="rgbfx:' + id + '"></span>' + colorIn +
+        // rychlé ovládání přímo na ploše: jas a režim (dřív jen v Nastavení)
+        '<label class="rgb-quick">' + "Jas" + ' <input type="range" data-field="brightness" data-id="' + id + '" min="0" max="100" step="1" value="' + Math.round(block.brightness == null ? 100 : block.brightness) + '"></label>' +
+        '<label class="rgb-quick">' + "Režim" + '<select data-field="rgbEffect" data-id="' + id + '">' +
+        [["solid", "Svítí"], ["blink", "Bliká"], ["breathe", "Dýchá"], ["off", "Vypnuto"]].map(([v, t]) =>
+          '<option value="' + v + '"' + ((block.rgbEffect || "solid") === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select></label>";
     }
   } else if (block.kind === "pwm_curve" && look === "graf") {
     body = '<div class="num" data-live="out:' + id + '">—</div><div class="muted seg" data-live="seg:' + id + '"></div>' + curveSvg(block, false) + '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>';
@@ -2746,8 +2751,9 @@ function ensureSteps(block) {
     step.then = step.then || [];
     step.else = step.else || [];
     step.reset = step.reset || [];
-    step.join = knownJoin(step.join) ? step.join : (knownJoin(block.join) ? block.join : "and");
-    const paired = step.when.length > 1 && step.when.length === step.then.length && step.else.length === 0 && step.join !== "rs";
+    const ownJoin = knownJoin(step.join) ? step.join : "";
+    step.join = ownJoin || (knownJoin(block.join) ? block.join : "and");
+    const paired = (!ownJoin || ownJoin === "and") && step.join !== "rs" && step.when.length > 1 && step.when.length === step.then.length && step.else.length === 0;
     if (paired && flat.length + step.when.length <= 8) {
       step.when.forEach((cond, i) => flat.push({ when: [cond], then: [step.then[i]], else: [], reset: [], join: "and" }));
     } else flat.push(step);
@@ -3660,7 +3666,7 @@ function editHtml() {
           '<button type="button" data-act="add-point">Přidat bod</button>' +
           pwmSimHtml([block.id]));
   } else if (block.kind === "i2c_expander") {
-    extra = sclSelect(block) +
+    extra = pinSelect(block) + sclSelect(block) +
       '<label>Typ<select data-field="source" data-id="' + id + '">' +
       '<option value="pcf8574"' + (block.source !== "pcf8575" ? " selected" : "") + ">PCF8574 (8 kanálů)</option>" +
       '<option value="pcf8575"' + (block.source === "pcf8575" ? " selected" : "") + ">PCF8575 (16 kanálů)</option></select></label>" +
@@ -3672,7 +3678,7 @@ function editHtml() {
   } else if (block.kind === "buzzer") {
     extra = buzzEditorHtml(block);
   } else if (block.kind === "motor") {
-    extra = motorEditorHtml(block);
+    extra = motorEditorHtml(block) + bootOffHtml(block);
   } else if (block.kind === "stepper") {
     extra = stepperEditorHtml(block);
   } else if (block.kind === "doser") {
@@ -3793,7 +3799,7 @@ function editHtml() {
     extra = displaySourceSelect(block) +
       (src === "tm1637" || src === "st7735" || src === "lcd1602_pin" || src === "lcd2004_pin"
         ? pinSelect(block) + sclSelect(block)
-        : sclSelect(block)) +
+        : pinSelect(block) + sclSelect(block)) +  // I2C displej: SDA i SCL (dřív jen SCL)
       // návrhář displeje je pod oběma sloupci přes celou šířku (náhled vlevo, políčka vpravo)
       (src === "ssd1306" && oledItems(block) ? "" : "<p class=\"muted\">Řádky na displeji — pořadí řádků = pořadí na displeji.</p>") +
       (src === "ssd1306" && oledItems(block) ? "" : '<div class="disp-preview muted">' + (picked.length ? picked.slice(0, 4).map((m) => esc(m.name)).join(" · ") : "— žádný řádek —") + "</div>") +
@@ -3821,10 +3827,11 @@ function editHtml() {
       '<p class="muted">SIG na pinu, S0–S3 řeší firmware na následujících GPIO nebo přes bus.</p>';
   } else if (block.kind === "analog_channel") {
     extra = pinSelect(block) +
-      numField(block, "inMin", "Vstup min (ADC)", "1", "0", "65535") +
-      numField(block, "inMax", "Vstup max (ADC)", "1", "0", "65535") +
-      numField(block, "outMin", "Výstup min", "0.01", "-10000", "10000") +
-      numField(block, "outMax", "Výstup max", "0.01", "-10000", "10000") +
+      numField(block, "inMin", "Vstup min (V)", "0.01", "-10", "10") +
+      numField(block, "inMax", "Vstup max (V)", "0.01", "-10", "10") +
+      numField(block, "outMin", "Ukáže při vstupu min", "0.01", "-100000", "100000") +
+      numField(block, "outMax", "Ukáže při vstupu max", "0.01", "-100000", "100000") +
+      '<p class="muted">' + "Přímý GPIO měří 0–3,3 V, ADS1115 až 6,1 V. Příklad: čidlo 0,5–4,5 V pro tlak 0–10 bar → vstup 0,5 a 4,5, ukáže 0 a 10." + "</p>" +
       '<label>Zdroj hub (volitelně)<select data-field="input" data-id="' + id + '"><option value="">— přímý GPIO —</option>' +
       config.blocks.filter((b) => b.kind === "ads1115" || b.kind === "analog_mux").map((b) =>
         '<option value="' + esc(b.id) + '"' + (block.input === b.id ? " selected" : "") + ">" + esc(b.name) + "</option>"
@@ -5583,7 +5590,7 @@ function onField(ev) {
     block[field] = Math.round(clamp(el.value, 0, max));
     syncBoardRgbLive(block);
     scheduleSave();
-    if (field === "brightness" || ev.type === "change") {
+    if (ev.type === "change") {  // posuvník jasu: překreslit až po puštění (při tažení by se tažení přerušilo)
       const prev = document.activeElement;
       render();
       if (prev && prev.dataset && prev.dataset.field === field) {
@@ -8183,9 +8190,9 @@ function espnowSystemHtml() {
     "Na druhé desce pak přidej kartu <b>Čidlo z jiné desky</b>.</p>" +
     '<label class="inline"><input type="checkbox" data-field="espnow-share"' + (e.share ? " checked" : "") + "> Posílat hodnoty jiným deskám (každých 5 s)</label>" +
     '<label>Jméno této desky<input data-field="espnow-name" value="' + esc(e.name || "") + '" maxlength="23" placeholder="např. Skleník"></label>' +
-    '<label>Skupina (nepovinné)<input data-field="espnow-group" value="' + esc(e.group || "") + '" maxlength="24" placeholder="' + (e.groupSet && !e.group ? "•••••• uložená v desce — vyplň jen při změně" : "prázdné = všechny desky") + '"></label>' +
+    '<label>Skupina — heslo (nepovinné)<input data-field="espnow-group" value="' + esc(e.group || "") + '" maxlength="24" placeholder="' + (e.groupSet && !e.group ? "•••••• uložená v desce — vyplň jen při změně" : "prázdné = všechny desky") + '"></label>' +
     (e.groupSet && !e.group ? '<button type="button" data-act="espnow-group-clear">' + "Zrušit skupinu" + "</button>" : "") +
-    '<p class="muted">Desky se slyší jen se stejnou skupinou. Není to heslo — data nejsou šifrovaná, ale sousedova deska ti je nepomíchá.</p>' +
+    '<p class="muted">' + "Desky se slyší jen se stejnou skupinou. Ve skupině je každá zpráva podepsaná tímto heslem — cizí deska nemůže podvrhnout hodnotu čidla. Hodnoty samotné šifrované nejsou. Všechny desky ve skupině potřebují Plugo 3.3.7 a novější." + "</p>" +
     (HOST ? "" : '<div class="actions"><button type="button" data-act="espnow-status">Stav ESP-NOW</button></div>' +
       (st ? '<p class="muted">' + (st.error ? esc(st.error) : "Adresa desky " + esc(st.mac) + " · kanál " + st.channel + " · odesláno " + st.sent +
         (st.sendFail ? " (chyby " + st.sendFail + ")" : "") + " · přijato " + st.received + " · slyším " + (st.items || []).length + " karet") + "</p>" : ""));
@@ -8925,7 +8932,7 @@ function sentenceEditor(rule) {
     '<div class="sentence">' + line + "</div>" +
     (maxOpt ? '<div class="s-extra">' + maxOpt + "</div>" : "") +
     (problem ? '<p class="warn">✋ ' + esc(problem) + "</p>"
-      : '<div class="explain">📖 <b>Čte se to takhle:</b> ' + esc(sentenceText(s, config)) + '<br><span class="muted">Teď: </span><b data-live="rule:' + id + '">' + (!live.valid ? "Čekám" : live.output ? "Platí" : "Neplatí") + "</b>" + helpDot("rule.state") + "</div>") +
+      : '<div class="explain"><span data-sentence-read>📖 <b>' + "Čte se to takhle:" + '</b> ' + esc(sentenceText(s, config)) + '</span><br><span class="muted">Teď: </span><b data-live="rule:' + id + '">' + (!live.valid ? "Čekám" : live.output ? "Platí" : "Neplatí") + "</b>" + helpDot("rule.state") + "</div>") +
     whatIfHtml(rule) +
     "</div>";
 }
@@ -8995,8 +9002,19 @@ function onSentenceField(field, el, rule) {
   const typing = el.tagName === "INPUT" && el.type !== "checkbox";
   if (!typing) render();
   else document.querySelectorAll(".sentence-box .explain").forEach((box) => {
+    // při psaní přepsat jen větu — řádek „Teď: Platí / Neplatí“ zůstane (dřív zmizel do opuštění pole)
     const p = sentenceProblem(s, config);
-    if (!p) box.innerHTML = '📖 <b>Čte se to takhle:</b> ' + esc(sentenceText(s, config));
+    if (p) return;
+    let read = box.querySelector("[data-sentence-read]");
+    if (!read) {
+      read = document.createElement("span");
+      read.setAttribute("data-sentence-read", "");
+      const first = box.firstChild;
+      box.insertBefore(read, first);
+      // původní text věty (vše před <br>) nahradit
+      while (read.nextSibling && read.nextSibling.nodeName !== "BR") box.removeChild(read.nextSibling);
+    }
+    read.innerHTML = '📖 <b>' + "Čte se to takhle:" + '</b> ' + esc(sentenceText(s, config));
   });
 }
 
@@ -9781,7 +9799,7 @@ function noteSaved() {
   lastSnap = now;
   paintUndo();
 }
-function restoreSnap(snap) {
+function applySnap(snap) {
   const d = JSON.parse(snap);
   config.blocks = d.blocks;
   config.panels = d.panels;
@@ -9789,21 +9807,35 @@ function restoreSnap(snap) {
   lastSnap = snap;
   if (ui.editId && !blockById(ui.editId)) { ui.view = "dash"; ui.editId = null; }
   ui.rulePick = null;
-  save(true);
+}
+/** Zpět / Znovu se uloží do desky; když uložení selže, vrátí stránku i historii do stavu před krokem
+ *  (dřív stránka ukazovala vrácený návrh, deska jel dál s novým a historie se posunula). */
+let undoBusy = false;
+async function stepHistory(from, to, okText) {
+  if (undoBusy) return;
+  if (!from.length) { toast(from === undoStack ? "Není co vrátit." : "Není co zopakovat."); return; }
+  undoBusy = true;
+  const before = snapConfig();
+  const prevLast = lastSnap;
+  const snap = from.pop();
+  to.push(before);
+  applySnap(snap);
   render();
+  const ok = await save(true);  // ve frontě ukládání — ne souběžně s jiným uložením
+  if (ok) toast(okText);
+  else {
+    to.pop();
+    from.push(snap);
+    applySnap(before);
+    lastSnap = prevLast;
+    render();
+    toast("Krok se do desky neuložil — návrh zůstal, jak byl.");
+  }
+  paintUndo();
+  undoBusy = false;
 }
-function undo() {
-  if (!undoStack.length) { toast("Není co vrátit."); return; }
-  redoStack.push(snapConfig());
-  restoreSnap(undoStack.pop());
-  toast("↶ Vráceno o krok zpět.");
-}
-function redo() {
-  if (!redoStack.length) { toast("Není co zopakovat."); return; }
-  undoStack.push(snapConfig());
-  restoreSnap(redoStack.pop());
-  toast("↷ Zopakováno.");
-}
+function undo() { stepHistory(undoStack, redoStack, "↶ Vráceno o krok zpět."); }
+function redo() { stepHistory(redoStack, undoStack, "↷ Zopakováno."); }
 function paintUndo() {
   document.querySelectorAll('[data-act="undo"]').forEach((b) => { b.disabled = !undoStack.length; });
   document.querySelectorAll('[data-act="redo"]').forEach((b) => { b.disabled = !redoStack.length; });

@@ -10,6 +10,8 @@
 
 ![Automatizace](dokumentace/github/automatizace.png)
 
+Co je nového: [ZMENY.md](ZMENY.md) (poslední verze 3.3.7).
+
 ## Jak začít
 
 1. Otevři https://plugo.nomix.cz/ a vyzkoušej ukázku přímo v prohlížeči.

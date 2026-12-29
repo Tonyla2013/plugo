@@ -208,6 +208,7 @@ static void bindIna() {
   const uint8_t addrs[] = {0x40, 0x41, 0x44, 0x45};
   for (uint8_t a : addrs) {
     if ((a == 0x40 && wantHtu) || ((a == 0x44 || a == 0x45) && wantSht)) continue;  // sdílené adresy
+    if ((a == 0x44 || a == 0x45) && wantSht4 && (!sht4Ok || sht4Addr == a)) continue;  // tam je (nebo bude) SHT4x
     uint8_t r[2];
     if (!i2cReadRegs(a, 0x00, r, 2)) continue;
     uint8_t id[2];
@@ -322,7 +323,7 @@ static void bindUarts() {
   for (auto &b : gCfg.blocks) {
     if (b.kind != Kind::Sensor || !isUartSource(b.source) || b.pin < 0 || b.pin2 < 0) continue;
     bool dup = false;
-    for (int i = 0; i < n; i++) if (uarts[i].rx == b.pin) dup = true;
+    for (int i = 0; i < n; i++) if (uarts[i].rx == b.pin || uarts[i].tx == b.pin2) dup = true;
     if (dup || n >= kUartMax) continue;
     UartDev &u = uarts[n];
     u.type = b.source;
@@ -418,7 +419,7 @@ static void pollUarts() {
 }
 
 static UartDev *uartOf(const Block &b) {
-  for (auto &u : uarts) if (u.ser && u.rx == b.pin) return &u;
+  for (auto &u : uarts) if (u.ser && u.rx == b.pin && u.tx == b.pin2 && u.type == b.source) return &u;  // jiný typ na stejných pinech = nic
   return nullptr;
 }
 
@@ -472,22 +473,47 @@ static bool readMax31865(const Block &b, float &tc, uint8_t &fault) {
   if (b.pin < 0 || b.pin2 < 0 || b.pin3 < 0 || b.pin4 < 0) return false;
   spiPins(b);
   digitalWrite(b.pin2, LOW);
-  // konfigurace: VBIAS, automatické měření, 50 Hz filtr, 3vodič podle mode, smazat chyby
-  uint8_t cfg = 0xC1 | 0x02 | (b.mode == "3w" ? 0x10 : 0);
-  digitalWrite(b.pin3, LOW);
-  spi65Byte(b, 0x80);
-  spi65Byte(b, cfg);
-  digitalWrite(b.pin3, HIGH);
-  delayMicroseconds(5);
+  // konfigurace: VBIAS, automatické měření, 50 Hz filtr, 3vodič podle mode. Zapisuje se jen při
+  // změně (nebo po poruše se smazáním chyby) — dřív se chyba mazala před každým čtením a přerušený
+  // drát se nikdy neohlásil (ukazoval nesmyslnou teplotu).
+  uint8_t cfg = 0xC1 | (b.mode == "3w" ? 0x10 : 0);
+  static int8_t cfgCs[4] = {-1, -1, -1, -1};
+  static uint8_t cfgVal[4];
+  int slot = -1;
+  for (int i = 0; i < 4 && slot < 0; i++) if (cfgCs[i] == b.pin3) slot = i;
+  if (slot < 0) for (int i = 0; i < 4 && slot < 0; i++) if (cfgCs[i] < 0) slot = i;
+  if (slot < 0) slot = 0;
+  auto writeCfg = [&](uint8_t v) {
+    digitalWrite(b.pin3, LOW);
+    spi65Byte(b, 0x80);
+    spi65Byte(b, v);
+    digitalWrite(b.pin3, HIGH);
+    delayMicroseconds(5);
+  };
+  if (cfgCs[slot] != b.pin3 || cfgVal[slot] != cfg) {
+    writeCfg(cfg | 0x02);
+    cfgCs[slot] = b.pin3;
+    cfgVal[slot] = cfg;
+    delay(70);  // první převod (50 Hz filtr ~ 63 ms)
+  }
   digitalWrite(b.pin3, LOW);
   spi65Byte(b, 0x01);
   uint8_t hi = spi65Byte(b, 0xFF);
   uint8_t lo = spi65Byte(b, 0xFF);
   digitalWrite(b.pin3, HIGH);
   uint16_t raw = ((uint16_t)hi << 8) | lo;
-  if (raw == 0xFFFF || raw == 0) { fault = 8; return false; }
-  fault = raw & 1;
-  if (fault) return false;
+  if (raw == 0xFFFF || raw == 0) { fault = 8; cfgCs[slot] = -1; return false; }
+  if (raw & 1) {
+    // porucha: přečti registr chyb (0x07 — přerušený / zkratovaný drát, přepětí) a smaž ji pro další čtení
+    digitalWrite(b.pin3, LOW);
+    spi65Byte(b, 0x07);
+    uint8_t f = spi65Byte(b, 0xFF);
+    digitalWrite(b.pin3, HIGH);
+    fault = f ? f : 1;
+    writeCfg(cfg | 0x02);
+    return false;
+  }
+  fault = 0;
   float rref = b.kh > 1 ? b.kh : 430.0f;
   float r0 = rref > 2000 ? 1000.0f : 100.0f;
   float rt = (raw >> 1) * rref / 32768.0f;
@@ -498,6 +524,7 @@ static bool readMax31865(const Block &b, float &tc, uint8_t &fault) {
     float rp = rt / r0 * 100.0f;
     t = -242.02f + 2.2228f * rp + 2.5859e-3f * rp * rp - 4.8260e-6f * rp * rp * rp - 2.8183e-8f * rp * rp * rp * rp + 1.5243e-10f * rp * rp * rp * rp * rp;
   }
+  if (t < -200 || t > 850) { fault = 0x80; return false; }  // mimo rozsah PT100 = drát / odpor nesedí
   tc = t;
   return true;
 }
@@ -704,8 +731,8 @@ static bool v3Missing() {
 static void v3TryInits() {
   if (wantBme && !bmeOk) bindBme();
   if (wantScd && !scdOk) bindScd();
+  if (wantSht4 && !sht4Ok) bindSht4();  // dřív než INA: obě umí 0x44/0x45 a zápis INA by SHT4x zmátl
   if (wantIna && !inaOk) bindIna();
-  if (wantSht4 && !sht4Ok) bindSht4();
   if (wantUv && !uvOk) bindUv();
 }
 

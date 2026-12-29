@@ -115,6 +115,7 @@ static void servoRtStep(ServoRt &s, uint32_t now) {
   if (s.fresh) {
     s.pos = s.target;
     s.fresh = false;
+    s.reachedAt = now;  // „uvolnit po dojetí“ až za 1,5 s — dřív hned po startu, servo nestihlo dojet
   }
   float diff = s.target - s.pos;
   if (fabsf(diff) > 0.01f) {
@@ -834,6 +835,11 @@ static void IRAM_ATTR stepIsr() {
     if (s.high) {
       gpioFast(s.pin, false);
       s.high = false;
+      // i takt se sestupnou hranou se počítá do rychlosti (dřív ne → při 10 000 kroků/s jen ~6 700)
+      if (s.rate) {
+        s.acc += s.rate;
+        if (s.acc > 2 * kStepHz) s.acc = 2 * kStepHz;
+      }
       continue;
     }
     if (!s.rate) continue;
