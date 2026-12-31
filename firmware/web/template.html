@@ -7091,6 +7091,13 @@ async function onClick(ev) {
       })
     });
     if (!sent) return;
+    // pevná IP jiná než adresa stránky → stránka by zůstala na staré adrese a deska „zmizela“; přejít na novou
+    if (config.wifi.static && location.hostname !== config.wifi.ip) {
+      const target = "http://" + config.wifi.ip + "/";
+      toast("Deska přechází na " + config.wifi.ip + " — za 10 s tě tam přesunu.");
+      setTimeout(() => { location.href = target; }, 10000);
+      return;
+    }
     toast(config.wifi.static ? ("Připojuji na " + config.wifi.ip + "…") : "Připojuji…");
     return;
   }

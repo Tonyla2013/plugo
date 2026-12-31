@@ -3517,5 +3517,7 @@
  " = číslo“). Kód pro IR vysílač převezme jeho nastavení samo.</p>": " = number”). The IR transmitter's settings take the code over by themselves.</p>",
  "Tep (KY-039)": "Heart rate (KY-039)",
  "Tep": "Heart rate",
- "IR vysílač: po zapnutí pošle jednou kód jako tlačítko dálkového ovládání.": "IR transmitter: when turned on it sends the code once, like a remote-control button."
+ "IR vysílač: po zapnutí pošle jednou kód jako tlačítko dálkového ovládání.": "IR transmitter: when turned on it sends the code once, like a remote-control button.",
+ "Deska přechází na ": "The board is moving to ",
+ " — za 10 s tě tam přesunu.": " — I'll take you there in 10 s."
 }
