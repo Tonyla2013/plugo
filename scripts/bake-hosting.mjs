@@ -73,7 +73,7 @@ let htmlEn = assemble({ ...sources, mode: "demo", demo, variant: "full", lang: "
 
 // Ochrana autorství: skript stránky na webu zhustit a zamaskovat (terser). Terser není součást
 // projektu — cestu k jeho node_modules dá proměnná ESPOS_TERSER (bez ní se stránka nezamaskuje).
-const NOTICE = "/*! Plugo © 2026 Tonda Školas. Všechna práva vyhrazena. Šíření, úpravy, prodej a vydávání za vlastní bez písemného svolení autora zakázáno. */";
+const NOTICE = "/*! Plugo © 2026 Tonda Školas. Licence GNU GPL v3, zdroj: https://github.com/Tonyla2013/plugo */";
 async function protect(page) {
   const dir = process.env.ESPOS_TERSER;
   if (!dir) { console.warn("POZOR: ESPOS_TERSER nenastaveno — stránka NENÍ zamaskovaná"); return page; }

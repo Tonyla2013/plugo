@@ -85,6 +85,7 @@ Deska ESP32 stojí pár stovek a umí hlídat teplotu, spínat relé, řídit sv
 
 - 🐛 **Chyba nebo nápad?** Napiš do [Issues](https://github.com/Tonyla2013/plugo/issues). Hodí se i fotka zapojení.
 - 🔌 **Chybí ti čidlo?** Napiš, které. Přidává se podle toho, o co je zájem.
+- 🛠️ **Umíš programovat?** Pošli pull request — opravy i nová čidla jsou vítané.
 - ⭐ **Líbí se ti Plugo?** Dej mu hvězdičku, ať ho najdou i další.
 
 ---
@@ -126,8 +127,8 @@ Testy: `node shared/logic.test.mjs` (a další `shared/*.test.mjs`).
 
 ## Licence
 
-Plugo je zdarma k použití pro vlastní potřebu, ale **není open source**. Kopírování, úpravy a další šíření jen s písemným svolením autora. Podrobnosti v [LICENSE.txt](LICENSE.txt).
+Plugo je **open source** pod licencí [GNU GPL v3](LICENSE). Smíš ho zdarma používat, upravovat a šířit dál, i komerčně — upravenou verzi ale musíš zveřejnit pod stejnou licencí, se zdrojovým kódem a s uvedením autora. Bez záruky.
 
-*Free for personal use, not open source. See [LICENSE.txt](LICENSE.txt).*
+*Open source under the [GNU GPL v3](LICENSE): use, modify and share it freely; modified versions must stay GPL with their source code and credit the author. No warranty.*
 
 © 2026 Tonda Školas

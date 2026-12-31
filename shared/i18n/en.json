@@ -2048,7 +2048,7 @@
  "<ol><li>Automatizace → <b>Prázdná tabule s bloky</b>.</li><li><b>+ vstup</b> = co hlídáš, <b>+ funkce</b> = jak rozhodnout, <b>+ Tak</b> = co se stane.</li>": "<ol><li>Automations → <b>Empty board with blocks</b>.</li><li><b>+ input</b> = what you watch, <b>+ function</b> = how to decide, <b>+ Then</b> = what happens.</li>",
  "<li>Čáru táhni z pravé tečky na levou. Oranžová tečka = když platí, zelená = když neplatí.</li></ol>": "<li>Drag a line from the right dot to the left one. Orange dot = when true, green = when false.</li></ol>",
  "<h3>Funkce podle toho, co chceš vyřešit</h3>": "<h3>Functions by what you want to solve</h3>",
- "<p class=\"muted\" style=\"margin-top:24px\">Plugo © 2026 Tonda Školas. Všechna práva vyhrazena.</p>": "<p class=\"muted\" style=\"margin-top:24px\">Plugo © 2026 Tonda Školas. All rights reserved.</p>",
+ "<p class=\"muted\" style=\"margin-top:24px\">Plugo © 2026 Tonda Školas. Open source, licence GNU GPL v3.</p>": "<p class=\"muted\" style=\"margin-top:24px\">Plugo © 2026 Tonda Školas. Open source, GNU GPL v3 license.</p>",
  "<section class=\"quick\"><div class=\"inline\" style=\"justify-content:space-between\"><h2>✨ Co chceš udělat?": "<section class=\"quick\"><div class=\"inline\" style=\"justify-content:space-between\"><h2>✨ What do you want to do?",
  "<div class=\"actions\"><button type=\"button\" data-act=\"guide\">📘 Návod</button>": "<div class=\"actions\"><button type=\"button\" data-act=\"guide\">📘 Guide</button>",
  "<button type=\"button\" data-act=\"quick-hide\">Skrýt</button>": "<button type=\"button\" data-act=\"quick-hide\">Hide</button>",
